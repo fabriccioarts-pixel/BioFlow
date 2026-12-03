@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=39">
+    <link rel="stylesheet" href="style.css?v=40">
     <script src="theme.js?v=7"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -908,7 +908,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
                         <legend class="dsp-section-title">Destinatários</legend>
                     <div class="utm-field">
                         <label for="campaign-target">Público</label>
-                        <select id="campaign-target" onchange="updateCampaignLeadCount()">
+                        <select id="campaign-target" onchange="onCampaignTargetChange()">
                             <option value="col-entrada">Entrada</option>
                             <option value="col-contatado">Contatado</option>
                             <option value="col-orcado">Orçado</option>
@@ -917,10 +917,21 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
                             <option value="col-perdido">Follow Up</option>
                             <option value="all">⚠️ Todos os Leads (Cuidado)</option>
                             <optgroup label="Públicos Salvos" id="campaign-audience-optgroup"></optgroup>
+                            <option value="lista">Lista importada (arquivo CSV)</option>
                         </select>
                     </div>
 
-                    <div class="utm-field">
+                    <div class="utm-field dsp-lista" id="campaign-lista-box" hidden>
+                        <label for="campaign-lista-file">Arquivo da lista</label>
+                        <input type="file" id="campaign-lista-file" accept=".csv,text/csv" onchange="onCampaignListaFile(this)" aria-describedby="campaign-lista-hint">
+                        <span class="utm-hint" id="campaign-lista-hint" aria-live="polite">CSV com as colunas "nome" e "telefone". O nome entra na variável do template.</span>
+                        <label class="dsp-consent">
+                            <input type="checkbox" id="campaign-lista-consent" onchange="updateDispatchSummary()">
+                            <span>Confirmo que essas pessoas aceitaram receber mensagens da clínica no WhatsApp.</span>
+                        </label>
+                    </div>
+
+                    <div class="utm-field" id="campaign-ad-box">
                         <label for="campaign-ad-campaign">Filtrar por anúncio <span class="dsp-optional">opcional</span></label>
                         <select id="campaign-ad-campaign" onchange="onCampaignAdSegmentChange('campaign')" aria-describedby="campaign-ad-hint">
                             <option value="">Qualquer origem (não filtrar)</option>
@@ -5515,7 +5526,8 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
     <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.min.js"></script>
     <script src="wa_chat_logic.js?v=34"></script>
-    <script src="app.js?v=40"></script>
+    <script src="disparo-lista.js?v=1"></script>
+    <script src="app.js?v=41"></script>
     <script src="hoje.js?v=1"></script>
     <script src="procedimentos.js?v=2"></script>
     <script src="personalizacao.js?v=4"></script>

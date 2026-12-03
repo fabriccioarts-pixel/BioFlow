@@ -8890,7 +8890,17 @@ function renderCharts(origemMap = {}, isInPeriod = () => true) {
 // não repetir o mesmo template pra quem já recebeu ele antes.
 async function getEligibleCampaignLeads(targetCol, templateName, skipRepeated, adSegment) {
     let candidateLeads;
-    if (targetCol === 'all') {
+    const ehLista = targetCol === 'lista';
+    if (ehLista) {
+        // Quem está na lista pode não ter ficha nem conversa no CRM; o que vale é o
+        // aceite confirmado na tela. Opt-out da ficha continua bloqueando — por isso
+        // a lista só anda com as fichas carregadas.
+        if (campaignLista && !leads.length) throw new Error('Fichas do CRM ainda não carregadas; não dá pra conferir quem pediu pra não receber.');
+        const bloqueados = new Set(leads.filter(l => Number(l.campaign_opt_out) === 1).map(l => canonicalPhoneBR(l.telefone)));
+        candidateLeads = (campaignLista ? campaignLista.contatos : [])
+            .map(c => ({ ...c, campaign_opt_out: bloqueados.has(canonicalPhoneBR(c.telefone)) ? 1 : 0 }));
+        adSegment = null;
+    } else if (targetCol === 'all') {
         candidateLeads = leads.filter(l => l.telefone && l.telefone.trim() !== '');
     } else if (targetCol.startsWith('audience:')) {
         const audienceId = targetCol.slice('audience:'.length);
@@ -8911,17 +8921,21 @@ async function getEligibleCampaignLeads(targetCol, templateName, skipRepeated, a
     const optedOutCount = candidateLeads.filter(l => Number(l.campaign_opt_out) === 1).length;
     let result = candidateLeads.filter(l => Number(l.campaign_opt_out) !== 1);
 
-    const chatsRes = await fetch('/api/whatsapp/chats');
-    const chatsJson = await chatsRes.json();
-    const contactedPhones = new Set((chatsJson.data || []).map(c => canonicalPhoneBR(c.phone)));
-    const beforeHistory = result.length;
-    result = result.filter(l => contactedPhones.has(canonicalPhoneBR(l.telefone)));
-    const noHistoryCount = beforeHistory - result.length;
+    let noHistoryCount = 0;
+    if (!ehLista) {
+        const chatsRes = await fetch('/api/whatsapp/chats');
+        const chatsJson = await chatsRes.json();
+        const contactedPhones = new Set((chatsJson.data || []).map(c => canonicalPhoneBR(c.phone)));
+        const beforeHistory = result.length;
+        result = result.filter(l => contactedPhones.has(canonicalPhoneBR(l.telefone)));
+        noHistoryCount = beforeHistory - result.length;
+    }
 
     let repeatedCount = 0;
     if (skipRepeated && templateName) {
         const sendsRes = await fetch(`/api/whatsapp/template-sends/${encodeURIComponent(templateName)}`);
         const sendsJson = await sendsRes.json();
+        if (ehLista && !sendsRes.ok) throw new Error('Não deu pra conferir quem já recebeu este template.');
         const alreadySent = new Set((sendsJson.phones || []).map(p => canonicalPhoneBR(p)));
         const beforeRepeat = result.length;
         result = result.filter(l => !alreadySent.has(canonicalPhoneBR(l.telefone)));
@@ -8929,6 +8943,38 @@ async function getEligibleCampaignLeads(targetCol, templateName, skipRepeated, a
     }
 
     return { eligible: result, optedOutCount, noHistoryCount, repeatedCount };
+}
+
+// Lista importada de um CSV (disparo-lista.js). Fica só na memória desta aba.
+let campaignLista = null; // { arquivo, contatos, invalidos, repetidos }
+
+function onCampaignTargetChange() {
+    const ehLista = document.getElementById('campaign-target')?.value === 'lista';
+    const box = document.getElementById('campaign-lista-box');
+    const adBox = document.getElementById('campaign-ad-box');
+    if (box) box.hidden = !ehLista;
+    if (adBox) adBox.hidden = ehLista; // quem vem de arquivo não tem anúncio de origem
+    updateCampaignLeadCount();
+}
+
+async function onCampaignListaFile(input) {
+    const hint = document.getElementById('campaign-lista-hint');
+    const consent = document.getElementById('campaign-lista-consent');
+    const file = input.files && input.files[0];
+    campaignLista = null;
+    if (consent) consent.checked = false; // o aceite vale pra um arquivo só
+    let msg = 'CSV com as colunas "nome" e "telefone". O nome entra na variável do template.', erro = false;
+    if (file) {
+        try {
+            const r = DisparoLista.lerListaDisparo(DisparoLista.decodificarCsv(await file.arrayBuffer()));
+            campaignLista = { arquivo: file.name, ...r };
+            msg = `${r.contatos.length} contato(s) na lista.`;
+            if (r.repetidos) msg += ` ${r.repetidos} repetido(s) ignorado(s).`;
+            if (r.invalidos) msg += ` ${r.invalidos} linha(s) sem nome ou sem celular válido ignorada(s).`;
+        } catch (e) { msg = e.message; erro = true; }
+    }
+    if (hint) { hint.textContent = msg; hint.classList.toggle('is-error', erro); }
+    updateCampaignLeadCount();
 }
 
 async function updateCampaignLeadCount() {
@@ -8971,7 +9017,11 @@ async function updateCampaignLeadCount() {
     }
     updateDispatchSummary();
     if (hint) {
-        if (eligibleCount === 0) {
+        if (targetCol === 'lista' && !campaignLista) {
+            hint.textContent = 'Escolha o arquivo da lista.';
+        } else if (targetCol === 'lista' && eligibleCount === 0) {
+            hint.textContent = 'Ninguém da lista pode receber: já receberam esse template ou pediram pra não receber campanhas.';
+        } else if (eligibleCount === 0) {
             hint.textContent = 'Nenhum lead elegível nesse público (sem opt-in confirmado, todos já receberam esse template, ou pediram pra não receber campanhas).';
         } else if (eligibleCount > CAMPAIGN_DISPATCH_LIMIT) {
             hint.textContent = `${eligibleCount} leads elegíveis, mas o disparo é limitado a ${CAMPAIGN_DISPATCH_LIMIT} por vez (limite diário da Meta pra contas Tier 1). Repita o disparo depois pra alcançar o restante.`;
@@ -9033,7 +9083,8 @@ async function updateDispatchSummary() {
     const label = document.getElementById('dsp-start-label');
     const btn = document.getElementById('btn-start-campaign');
     if (label) label.textContent = qtd ? `Disparar para ${qtd} lead${qtd === 1 ? '' : 's'}` : 'Iniciar disparo';
-    if (btn && !btn.querySelector('.amicro-loader')) btn.disabled = !tpl || !qtd;
+    const faltaAceite = document.getElementById('campaign-target')?.value === 'lista' && !document.getElementById('campaign-lista-consent')?.checked;
+    if (btn && !btn.querySelector('.amicro-loader')) btn.disabled = !tpl || !qtd || faltaAceite;
 }
 
 // === CUSTO DO DISPARO (tarifa por mensagem, por categoria de template) ===
@@ -9394,6 +9445,7 @@ function dispatchTargetLabel(raw) {
     const [base, ...resto] = String(raw).split(' · anúncio: ');
     let label = base;
     if (base === 'all') label = 'Todos os leads';
+    else if (base.startsWith('lista:')) label = `Lista: ${base.slice(6)}`;
     else if (base.startsWith('audience:')) label = (cachedAudiences.find(a => a.id === base.slice(9)) || {}).name || 'Público salvo';
     else if (base.startsWith('relacionamento:')) label = `Relacionamento (${base.slice(15)})`;
     else if (base.startsWith('stage:')) { const [, pid, sid] = base.split(':'); label = (kanbanStageInfo(sid, pid) || {}).label || sid; }
@@ -9486,8 +9538,13 @@ async function startCampaign() {
     const statusText = document.getElementById('campaign-status');
     const progressText = document.getElementById('campaign-progress-text');
     const progressBar = document.getElementById('campaign-progress-bar');
-    const adSegment = readCampaignAdSegment();
-    const adSegLabel = adSegmentLabel(adSegment);
+    const ehLista = targetCol === 'lista';
+    if (ehLista && !document.getElementById('campaign-lista-consent')?.checked) {
+        await customAlert('Confirme que as pessoas da lista aceitaram receber mensagens da clínica.', 'Falta confirmar');
+        return;
+    }
+    const adSegment = ehLista ? null : readCampaignAdSegment();
+    const adSegLabel = ehLista ? '' : adSegmentLabel(adSegment);
 
     // Com segmento de anúncio, "Todos os Leads" vira "todos dessa campanha" — não é o disparo geral.
     if (targetCol === 'all' && !adSegment.campaign) {
@@ -9530,6 +9587,7 @@ async function startCampaign() {
     }
 
     let confirmMsg = `Você está prestes a disparar o template "${templateName}" para ${targetLeads.length} leads.`;
+    if (ehLista) confirmMsg += `\nLista importada: ${escapeHtml(campaignLista.arquivo)}.`;
     if (adSegLabel) confirmMsg += `\nSó leads que vieram de: ${adSegLabel}.`;
     if (optedOutCount > 0) confirmMsg += `\n${optedOutCount} lead(s) pulado(s) por terem pedido pra não receber campanhas.`;
     if (noHistoryCount > 0) confirmMsg += `\n${noHistoryCount} lead(s) pulado(s) por nunca terem mandado mensagem no WhatsApp (sem opt-in confirmado).`;
@@ -9548,7 +9606,7 @@ async function startCampaign() {
     await dispatchTemplateCampaign(targetLeads, {
         templateName, languageCode, templateCategory, costPerMessage,
         bodyVarCount, isNamedParam, bodyVarName,
-        targetLabel: adSegLabel ? `${targetCol} · anúncio: ${adSegLabel}`.slice(0, 250) : targetCol,
+        targetLabel: ehLista ? `lista:${campaignLista.arquivo}`.slice(0, 250) : adSegLabel ? `${targetCol} · anúncio: ${adSegLabel}`.slice(0, 250) : targetCol,
         els: { btn, logBox, statusText, progressText, progressBar, costText }
     });
 }
