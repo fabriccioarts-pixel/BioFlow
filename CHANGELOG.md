@@ -1,5 +1,13 @@
 # Changelog - CRM Natuclinic
 
+## 2026-12-03 — Disparo para uma lista importada
+
+### Adicionado
+* **Na tela de Disparo, o público agora pode ser uma lista em CSV** (colunas "nome" e "telefone"), mesmo para quem ainda não tem ficha nem conversa no CRM. Antes o disparo só alcançava quem já tinha conversado pelo WhatsApp do CRM.
+  * Quem pediu para não receber campanhas continua de fora, assim como quem já recebeu o mesmo template. Telefones repetidos ou inválidos são ignorados e contados na tela.
+  * O botão só libera depois de confirmar que as pessoas aceitaram receber mensagens da clínica (exigência da Meta). O aceite precisa ser refeito a cada arquivo.
+  * A lista não é gravada no banco e não cria fichas.
+
 ## 2026-11-11 — A IA acha o preço pelo nome que o paciente fala
 
 ### Corrigido

@@ -5467,6 +5467,24 @@ select.form-control option,
 }
 #view-campanhas .utm-field select:disabled { opacity: 0.55; cursor: not-allowed; }
 
+/* Lista importada (CSV) */
+#view-campanhas .dsp-lista[hidden],
+#view-campanhas #campaign-ad-box[hidden] { display: none; }
+#view-campanhas .dsp-lista input[type="file"] { height: auto; padding: 0.5rem; max-width: 100%; }
+#view-campanhas .dsp-lista .utm-hint.is-error { color: var(--accent-danger); }
+#view-campanhas .dsp-consent {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+    font-size: 0.82rem;
+    font-weight: 500;
+    line-height: 1.4;
+    color: var(--text-main);
+    cursor: pointer;
+}
+#view-campanhas .dsp-consent input { width: 16px; height: 16px; flex: none; margin: 0.15rem 0 0; accent-color: var(--accent-primary); }
+
 /* Quantidade: controle deslizante + número exato */
 #view-campanhas .dsp-qty { display: flex; align-items: center; gap: 0.85rem; }
 #view-campanhas .dsp-qty input[type="range"] { flex: 1; accent-color: var(--accent-primary); cursor: pointer; }
