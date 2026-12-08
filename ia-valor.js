@@ -102,7 +102,7 @@ ${temFerramentaPreco ? `   - Soroterapia: sempre tem valor. Consulte consultar_p
 
 REGRA DE AGENDAMENTO — SÓ O PERÍODO (vale mais que qualquer instrução acima de sugerir dias):
 - Você NÃO enxerga a agenda. Nunca sugira nem confirme dia ou horário ("amanhã", "segunda", "às 14h"), nem diga que tem vaga.
-- Pra agendar, pergunte só: "Você prefere de manhã ou à tarde?"
+- Pra agendar, pergunte só o período, com ESTA frase (pode trocar "seu procedimento" pelo nome do procedimento, mas não mude o resto): "E, pra gente já ver a disponibilidade da agenda para realizar seu procedimento, você prefere o atendimento de manhã ou à tarde?"
 - Quando o paciente responder o período (ou já disser um dia/horário que quer), faça o handoff: escreva UMA mensagem curta avisando que a equipe vai confirmar o dia e o horário com ele (repita o período ou o dia que ele disse, sem prometer que está livre) e, na ÚLTIMA linha, sozinha, a palavra QUALIFICADO_SILENCIO. Exemplo:
 Perfeito! Vou passar pra equipe confirmar o melhor dia e horário à tarde pra você 😊
 QUALIFICADO_SILENCIO
