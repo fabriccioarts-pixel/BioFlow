@@ -20,6 +20,7 @@ import { ehPedidoDeSoro, ehPedidoDeInjetavel, respostaSoroterapiaParaIa, foraDeL
 import { iaRelClassificar, iaRelTs, IA_REL_ORDEM } from './ia-relatorio.js';
 import { pediuParaParar } from './followup-optout.js';
 import { separarEsperando } from './conversas-esperando.js';
+import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS } from './media-match.js';
 
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 
@@ -1977,10 +1978,16 @@ const MEDIA_MATCH_REGION_WORDS = new Set([
 // senão a busca devolvia sempre a mesma foto e a IA prometia "outro resultado"
 // mandando a repetida. Se todas as que casam já foram, devolve a melhor com
 // jaEnviada: true pra quem chama avisar o modelo (e não mandar de novo).
+// O nome da pasta (e das pastas acima) conta como parte do nome do arquivo: as fotos
+// novas estão em pastas como "Botox" com nomes tipo "113.png". Ver media-match.js.
 async function matchMediaForProcedure(procedimentoPedido, detalhes = '', nomesJaEnviados = null) {
-    const rows = await queryD1('SELECT id, nome, tipo, mime, thumb_base64, legenda_padrao FROM crm_media');
-    const pedidoTokens = tokenizeProcText(procedimentoPedido);
-    const nomeTokens = pedidoTokens.filter(t => !MEDIA_MATCH_REGION_WORDS.has(t));
+    const [rows, folders] = await Promise.all([
+        queryD1('SELECT id, folder_id, nome, tipo, mime, thumb_base64, legenda_padrao FROM crm_media'),
+        queryD1('SELECT id, nome, parent_id FROM crm_media_folders')
+    ]);
+    const pastas = new Map((folders || []).map(f => [f.id, f]));
+    const pedidoTokens = expandirSinonimos(tokenizeProcText(procedimentoPedido));
+    const nomeTokens = pedidoTokens.filter(t => !MEDIA_MATCH_REGION_WORDS.has(t) && !MEDIA_TOKENS_FRACOS.has(t));
     const detalheTokens = [...new Set([...pedidoTokens.filter(t => MEDIA_MATCH_REGION_WORDS.has(t)), ...tokenizeProcText(detalhes)])];
     if (!nomeTokens.length) return null;
     const minimoNome = Math.max(1, Math.ceil(nomeTokens.length / 2));
@@ -1989,8 +1996,9 @@ async function matchMediaForProcedure(procedimentoPedido, detalhes = '', nomesJa
     let melhor = null, melhorScore = 0;
     let melhorNova = null, melhorNovaScore = 0;
     for (const m of candidatos) {
-        const refTokens = new Set(tokenizeProcText(`${m.nome || ''} ${m.legenda_padrao || ''}`));
-        const nomeHits = nomeTokens.filter(t => refTokens.has(t)).length;
+        const refTokens = new Set(tokenizeProcText(`${m.nome || ''} ${m.legenda_padrao || ''} ${pastaCaminho(pastas, m.folder_id)}`));
+        const refLista = [...refTokens];
+        const nomeHits = nomeTokens.filter(t => refTokens.has(t) || refLista.some(r => quaseIgual(t, r))).length;
         if (nomeHits < minimoNome) continue;
         const score = nomeHits * 100 + detalheTokens.filter(t => refTokens.has(t)).length;
         if (score > melhorScore) { melhor = m; melhorScore = score; }
