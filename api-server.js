@@ -21,6 +21,7 @@ import { iaRelClassificar, iaRelTs, IA_REL_ORDEM } from './ia-relatorio.js';
 import { pediuParaParar } from './followup-optout.js';
 import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS } from './media-match.js';
+import { regraDddParaIa } from './ddd-regiao.js';
 
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 
@@ -2394,7 +2395,8 @@ async function callGeminiForWhatsappReply(phone) {
     // Anti-repetição por último, pra valer sobre "sempre termine com pergunta"
     // (contexto editável) e "termine com o próximo passo" (modo vendas).
     const valorRule = valorAntesDeAgendarRule({ temFerramentaPreco: precoAtivo, temFerramentaFoto: mediaEnabled });
-    const systemPrompt = context + nowContext + adContext + brainRule + behaviorRule + mediaRule + precoRule + valorRule + WHATSAPP_AI_RETORNO_RULE + WHATSAPP_AI_FORMAT_RULE
+    // DDD depois das regras de valor: vale sobre o "você é de Brasília ou região?" do contexto.
+    const systemPrompt = context + nowContext + adContext + brainRule + behaviorRule + mediaRule + precoRule + valorRule + regraDddParaIa(phone) + WHATSAPP_AI_RETORNO_RULE + WHATSAPP_AI_FORMAT_RULE
         + WHATSAPP_AI_NAO_REPETIR_RULE + perguntaPendenteRule(historyMeta.rows);
 
     const body = {
