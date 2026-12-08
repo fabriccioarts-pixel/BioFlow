@@ -87,3 +87,9 @@ test('ativos fora de linha não são oferecidos', () => {
     assert.ok(!foraDeLinha('POOL DE COENZIMA Q10 INJETAVEL'));
     assert.ok(!foraDeLinha('Vitamina B12 Injetável'));
 });
+
+test('preço perguntado vai na mesma resposta, antes de perguntar o nome', () => {
+    const regra = valorAntesDeAgendarRule({ temFerramentaPreco: true });
+    assert.match(regra, /PRIMEIRA mensagem da conversa\), o valor vai NESTA MESMA resposta/);
+    assert.match(regra, /nunca segure o valor pra perguntar nome/);
+});
