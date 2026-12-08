@@ -60,3 +60,15 @@ test('regra de valor não manda mais a soroterapia pra equipe', () => {
     assert.match(regra, /Soroterapia: sempre tem valor/);
     assert.doesNotMatch(regra, /ozonioterapia, soroterapia etc/);
 });
+
+test('regra de prescrição e consulta vão junto com os valores', () => {
+    for (const pedido of ['soroterapia energia', 'soroterapia']) {
+        const r = respostaSoroterapiaParaIa(tabela, pedido, deps);
+        assert.match(r.como_funciona.soro_na_veia, /prescrição médica/);
+        assert.match(r.como_funciona.sem_prescricao, /R\$\s200,00/);
+        assert.match(r.como_funciona.sem_prescricao, /NÃO é abatida/);
+        assert.match(r.como_funciona.sem_prescricao, /intramusculares/);
+        assert.match(r.como_funciona.sessoes, /2 a 10 sessões/);
+        assert.match(r.instrucao, /prescrição/);
+    }
+});

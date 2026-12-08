@@ -77,8 +77,24 @@ function acharNaTabela(tabela, nome) {
     return tabela.find(r => norm(r.nome) === alvo) || tabela.find(r => norm(r.nome).startsWith(alvo)) || null;
 }
 
+// Como a clínica trabalha com injetáveis (resposta da clínica em 08/12/2026).
+export const SORO_CONSULTA_VALOR = 200;
+export const SORO_SESSOES = 'de 2 a 10 sessões, conforme a necessidade avaliada';
+
+function comoFunciona(formatar) {
+    return {
+        soro_na_veia: 'O soro na veia (endovenoso) só é aplicado com prescrição médica do ativo, que o paciente já precisa ter.',
+        sem_prescricao: `Quem não tem prescrição faz a consulta na clínica (${formatar(SORO_CONSULTA_VALOR)}) e os exames pedidos nela; com o resultado, a clínica prescreve os injetáveis intramusculares (IM). A consulta NÃO é abatida do valor dos injetáveis.`,
+        sessoes: `Depois da avaliação, a clínica indica protocolos ${SORO_SESSOES}.`,
+        valores: 'Os valores das opções são por aplicação.'
+    };
+}
+
+const REGRA_PRESCRICAO = 'Antes de convidar pra agendar, pergunte se ele já tem prescrição médica do soro e explique "como_funciona": com prescrição, aplica na veia; sem prescrição, consulta (valor em "sem_prescricao", não abatida) + exames, e a clínica prescreve injetáveis intramusculares. Diga que o protocolo costuma ser de 2 a 10 sessões, definido na avaliação. Nunca diga que a consulta é abatida, nunca invente o valor dos exames e nunca prometa soro na veia sem prescrição. Ainda NÃO está confirmado quem faz a consulta nem se a clínica coleta os exames: diga só "consulta aqui na clínica" (sem "médico", "médica" ou nome) e que os exames são pedidos na consulta; se perguntarem onde fazer os exames ou quem atende, diga que vai confirmar com a equipe.';
+
 // formatar e podeInformar vêm de ia-valor.js (mesma regra de teto da tabela).
 export function respostaSoroterapiaParaIa(tabela, pedido, { formatar, podeInformar }) {
+    const como_funciona = comoFunciona(formatar);
     const objetivo = objetivoDoPedido(pedido);
     const opcoesDe = (o) => o.itens
         .map(n => acharNaTabela(tabela, n))
@@ -100,7 +116,8 @@ export function respostaSoroterapiaParaIa(tabela, pedido, { formatar, podeInform
             objetivos: SORO_OBJETIVOS.map(o => o.rotulo),
             a_partir_de: menor !== null ? formatar(menor) : null,
             pacote,
-            instrucao: 'O valor do soro depende do objetivo. Se o paciente ainda não disse o que busca, pergunte (energia, imunidade, pele e cabelo, detox, emagrecimento ou recuperação) e consulte de novo com "soroterapia <objetivo>". Se ele quiser um número já, diga que as aplicações começam em "a_partir_de". Nunca diga que a equipe passa o valor depois.'
+            como_funciona,
+            instrucao: 'O valor do soro depende do objetivo. Se o paciente ainda não disse o que busca, pergunte (energia, imunidade, pele e cabelo, detox, emagrecimento ou recuperação) e consulte de novo com "soroterapia <objetivo>". Se ele quiser um número já, diga que as aplicações começam em "a_partir_de". Nunca diga que a equipe passa o valor depois. ' + REGRA_PRESCRICAO
         };
     }
 
@@ -118,6 +135,7 @@ export function respostaSoroterapiaParaIa(tabela, pedido, { formatar, podeInform
         objetivo: objetivo.rotulo,
         opcoes,
         pacote,
-        instrucao: 'Indique ao paciente 1 ou 2 destas opções para o objetivo dele, cada uma com o valor EXATO (por aplicação), em linguagem simples (ex.: "pra energia, o mais indicado costuma ser o Pool Fadiga: R$ 257 a aplicação"), sem inventar a composição de cada um. Se houver "pacote", cite a condição. Diga que a equipe confirma na avaliação qual combinação é melhor pro caso dele. Não invente desconto, parcelamento nem outro valor.'
+        como_funciona,
+        instrucao: 'Indique ao paciente 1 ou 2 destas opções para o objetivo dele, cada uma com o valor EXATO (por aplicação), em linguagem simples (ex.: "pra energia, o mais indicado costuma ser o Pool Fadiga: R$ 257 a aplicação"), sem inventar a composição de cada um. Se houver "pacote", cite a condição. Diga que a combinação certa é definida na avaliação. Não invente desconto, parcelamento nem outro valor. ' + REGRA_PRESCRICAO
     };
 }
