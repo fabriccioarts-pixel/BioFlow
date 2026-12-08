@@ -22,7 +22,7 @@ import { pediuParaParar } from './followup-optout.js';
 import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS } from './media-match.js';
 import { regraDddParaIa } from './ddd-regiao.js';
-import { respostaGrupoParaIa } from './ia-grupos-preco.js';
+import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
 
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 
@@ -2203,6 +2203,8 @@ async function consultarPrecoParaIa(procedimento) {
     // "quanto custa o botox?" sem região: as opções principais com valor (ver ia-grupos-preco.js).
     const grupo = respostaGrupoParaIa(tabela, procedimento, soro);
     if (grupo) return grupo;
+    const depilacao = respostaDepilacaoParaIa(tabela, procedimento, soro);
+    if (depilacao) return depilacao;
     const busca = buscarPrecoNaTabela(tabela, procedimento);
     if (busca.tipo === 'achou' && foraDeLinha(busca.row.nome)) {
         return { encontrado: false, fora_de_linha: true, procedimento: busca.row.nome, aviso: 'A clínica NÃO trabalha mais com este ativo. Diga isso com naturalidade, não cite valor e, se for pra energia, consulte "soroterapia energia" pra oferecer as opções atuais.' };

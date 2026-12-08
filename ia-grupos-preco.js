@@ -42,3 +42,47 @@ export function respostaGrupoParaIa(tabela, pedido, { formatar, podeInformar }) 
         instrucao: 'O paciente não disse a região. Informe AS DUAS opções, cada uma com o valor EXATO (e a condição, se houver), numa frase curta cada, e depois pergunte qual região ele quer tratar. Não invente desconto, parcelamento ou outro valor.'
     };
 }
+
+// Depilação a laser (Acruss): a tabela tem um item por região ("Laser Axilas") e os
+// pacotes em linhas próprias ("Laser Axilas — 5 sessões", "Laser Axilas — 10 sessões").
+// Sem isto, "depilação na axila" casava com o item genérico "Depilação a Laser"
+// (valor de outro tipo de cobrança) em vez da região. Aqui a IA recebe a tabela de
+// regiões inteira e escolhe a linha que o paciente pediu. Pedido em 08/12/2026.
+const DEPILACAO_ITEM = /^Laser (.+?)(?: — (5|10) sessões)?$/;
+const DEPILACAO_FORA = new Set(['led therapy', 'led', 'contorno da barba']); // "Laser Led - Therapy" não é depilação
+
+export function ehPedidoDeDepilacao(pedido) {
+    const p = norm(pedido);
+    return /\bdepila/.test(p) || /\bepila/.test(p);
+}
+
+export function respostaDepilacaoParaIa(tabela, pedido, { formatar, podeInformar }) {
+    const p = norm(pedido);
+    if (!ehPedidoDeDepilacao(pedido) && !/(^| )laser( |$)/.test(p)) return null;
+    const porRegiao = new Map();
+    for (const row of tabela || []) {
+        const m = DEPILACAO_ITEM.exec(String(row.nome || '').trim());
+        if (!m || !podeInformar(row)) continue;
+        const regiao = m[1].trim();
+        if (DEPILACAO_FORA.has(norm(regiao))) continue;
+        const r = porRegiao.get(regiao) || { regiao };
+        const chave = m[2] === '5' ? 'pacote_5_sessoes' : m[2] === '10' ? 'protocolo_10_sessoes' : 'sessao_avulsa';
+        r[chave] = formatar(row.valor) + (row.condicao ? ` (${row.condicao})` : '');
+        porRegiao.set(regiao, r);
+    }
+    // Só regiões com os pacotes cadastrados: é o que diferencia a tabela de depilação.
+    const regioes = [...porRegiao.values()].filter(r => r.sessao_avulsa && r.protocolo_10_sessoes);
+    if (!regioes.length) return null;
+    // "laser" sozinho também é ILIB, CO2, LED...: sem "depilação" no pedido, só vale se citar uma região da tabela.
+    if (!ehPedidoDeDepilacao(pedido)) {
+        const palavras = new Set(p.split(' '));
+        const citaRegiao = regioes.some(r => norm(r.regiao).split(' ').some(t => t.length > 3 && (palavras.has(t) || palavras.has(t.replace(/s$/, '')))));
+        if (!citaRegiao) return null;
+    }
+    return {
+        encontrado: true,
+        procedimento: 'Depilação a laser (Acruss)',
+        regioes,
+        instrucao: 'Use só a linha da região que o paciente pediu (se ele não disse a região, pergunte qual é, sem citar valores). Apresente nesta ordem: o protocolo de 10 sessões como o mais indicado (valor total, valor por sessão e o bônus de 1 sessão extra), depois o pacote de 5 sessões e, por último, a sessão avulsa. Valores EXATOS; não faça outras contas. Região fora da lista: diga que confirma com a equipe.'
+    };
+}
