@@ -2038,7 +2038,7 @@ REGRA DE RETORNO COMBINADO:
 Você tem a ferramenta agendar_retorno, que programa uma mensagem para o paciente numa data futura.
 - Use quando o paciente concordar em ser chamado depois (ele disse que agora não dá e aceitou que você chame numa data).
 - Só diga que vai chamar, que "anotou" ou que "programou" DEPOIS de usar a ferramenta e ela devolver agendado: true. Nunca prometa retorno sem usar a ferramenta.
-- Se ela devolver agendado: false, não prometa data: diga que ele pode chamar por aqui quando quiser.
+- Se ela devolver agendado: false, não prometa data e não deixe "pra quando ele quiser": acolha e retome o convite pro agendamento, perguntando o período.
 - Nunca domingo, nunca fora do horário de atendimento, no máximo 60 dias à frente.`;
 
 const MEDIA_TOOL_DECLARATION = {

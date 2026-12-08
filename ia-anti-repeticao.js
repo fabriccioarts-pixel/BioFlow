@@ -10,6 +10,8 @@
 // não repetir informação de uma resposta pra outra (a regra de formato só
 // proibia repetir dentro da MESMA resposta).
 
+export const FRASE_CONVITE_AGENDAMENTO = 'E, pra gente já ver a disponibilidade da agenda para realizar seu procedimento, você prefere o atendimento de manhã ou à tarde?';
+
 // Sempre anexada, em qualquer modo.
 export const WHATSAPP_AI_NAO_REPETIR_RULE = `
 
@@ -18,7 +20,11 @@ NÃO SE REPITA ENTRE UMA RESPOSTA E OUTRA (vale mais que qualquer instrução ac
 - Pergunta sua que ficou sem resposta: se o paciente não respondeu e só pediu ou perguntou outra coisa, responda SÓ o que ele pediu agora e NÃO refaça a pergunta, nem com outras palavras. Ela continua na tela dele. Nesse caso a resposta termina SEM pergunta nenhuma.
 - Informação que você acabou de dar (endereço, horário, formas de pagamento, explicação de procedimento): não escreva de novo. Só repita se o paciente pedir explicitamente de novo ou mostrar que não entendeu.
 - Pedido de localização ("manda a localização", "me manda o mapa", "como chego"): se o contexto tiver o link do mapa da unidade, mande o link, numa mensagem curta. Se você já escreveu o endereço nas suas últimas mensagens, mande SÓ o link, sem reescrever o endereço. Se não houver link no contexto, passe o endereço uma única vez; nunca invente link.
-- "Vou ver", "vou confirmar com fulano", "depois te falo": acolha em uma frase e espere. Não insista na mesma pergunta nas respostas seguintes.`;
+- "Vou ver", "vou confirmar com fulano", "depois te falo": acolha em uma frase e espere. Não insista na mesma pergunta nas respostas seguintes.
+
+CONDUZA, NUNCA DEIXE SOLTO (vale mais que qualquer instrução acima):
+- Quem conduz pro agendamento é você; não deixe a decisão nas mãos do paciente. PROIBIDO: "quando quiser", "é só me avisar", "é só me chamar", "quando decidir, me fala", "fico à disposição", "qualquer dúvida estou aqui" e parecidas.
+- Se a conversa esfriou (o paciente só reagiu ou não tem mais dúvida), conduza de volta com o convite do agendamento. Se ele disse que agora não dá, ofereça chamar numa data (REGRA DE RETORNO).`;
 
 // Uma pergunta feita há mais tempo que isso pode ser retomada normalmente.
 export const PERGUNTA_PENDENTE_MAX_HORAS = 12;
@@ -59,7 +65,11 @@ export function ultimaPerguntaFeita(rows, agoraMs = Date.now()) {
             .filter(x => x.direction === 'in')
             .map(x => textoDaMensagem(x.message))
             .filter(Boolean);
-        return { pergunta, depois };
+        // A clínica já respondeu alguma coisa depois da pergunta (ex.: mandou a
+        // foto de antes e depois que o paciente pediu)? Então o desvio já foi
+        // atendido e a pergunta pode ser retomada.
+        const desvioAtendido = lista.slice(i + 1).some(x => x.direction === 'out');
+        return { pergunta, depois, desvioAtendido };
     }
     return null;
 }
@@ -67,6 +77,11 @@ export function ultimaPerguntaFeita(rows, agoraMs = Date.now()) {
 // Bloco dinâmico do prompt: mostra à IA, com todas as letras, a pergunta que
 // ela mesma já fez e o que o paciente escreveu depois. Quem decide se aquilo
 // responde ou não a pergunta é o modelo — aqui só se garante que ele veja.
+// Pergunta do convite pra agendar ("...manhã ou à tarde?").
+export function ehConviteAgendamento(pergunta) {
+    return /manh[ãa].*\btarde/i.test(String(pergunta || ''));
+}
+
 export function perguntaPendenteRule(rows, agoraMs = Date.now()) {
     const p = ultimaPerguntaFeita(rows, agoraMs);
     if (!p || !p.depois.length) return '';
@@ -77,5 +92,6 @@ export function perguntaPendenteRule(rows, agoraMs = Date.now()) {
 [SUA ÚLTIMA PERGUNTA] Você já perguntou ao paciente: "${cortar(p.pergunta, 300)}"
 Depois disso ele escreveu: ${falas}
 - Se isso RESPONDE a sua pergunta, siga a conversa a partir da resposta dele.
-- Se NÃO responde (ele pediu outra coisa, fez outra pergunta ou disse que vai ver/confirmar depois), a pergunta continua pendente e visível pra ele: atenda só o que ele pediu agora, NÃO refaça essa pergunta nem uma parecida, e termine a resposta SEM pergunta.`;
+- Se NÃO responde (ele pediu outra coisa, fez outra pergunta ou disse que vai ver/confirmar depois), a pergunta continua pendente e visível pra ele: atenda só o que ele pediu agora, NÃO refaça essa pergunta nem uma parecida, e termine a resposta SEM pergunta.${ehConviteAgendamento(p.pergunta) && p.desvioAtendido ? `
+- EXCEÇÃO (esta é o convite pra agendar e você JÁ atendeu o que ele pediu depois dela): se agora ele só reagiu ("legal", "ok", "entendi", "show", emoji) ou não trouxe nada novo, NÃO termine sem pergunta: retome a condução pro agendamento em uma ou duas frases curtas, terminando com: "${FRASE_CONVITE_AGENDAMENTO}". Se ele disse que vai pensar/ver depois, acolha e siga a REGRA DE RETORNO (ofereça chamar numa data), sem deixar a decisão solta.` : ''}`;
 }
