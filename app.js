@@ -9298,6 +9298,100 @@ async function renderRetomadaTemplateSelect(selected, selectId = 'retomada-templ
     }
 }
 
+// ============================================================================
+// RELATÓRIO DA IA — conversas reais em que a IA respondeu, separadas pelo
+// desfecho (rota /api/ai-agent/relatorio, lógica em ia-relatorio.js).
+// ============================================================================
+const IAREL_TIPOS = {
+    sem_resposta: { label: 'Sem resposta', resumo: 'Paciente ficou sem resposta' },
+    assumiu: { label: 'Equipe assumiu', resumo: 'Equipe entrou no meio' },
+    sumiu: { label: 'Paciente sumiu', resumo: 'Paciente parou de responder' },
+    passou: { label: 'IA passou', resumo: 'IA passou para a equipe' },
+};
+let iarelDados = null;
+let iarelFiltro = null;
+
+function openIaRelatorio() {
+    closeModals();
+    document.getElementById('modalIaRelatorio').classList.add('active');
+    loadIaRelatorio(7);
+}
+
+async function loadIaRelatorio(dias) {
+    document.querySelectorAll('#iarel-dias-chips .aix-chip')
+        .forEach(c => c.classList.toggle('active', Number(c.dataset.dias) === Number(dias)));
+    const resumoEl = document.getElementById('iarel-resumo');
+    const casosEl = document.getElementById('iarel-casos');
+    resumoEl.innerHTML = '';
+    casosEl.innerHTML = '<div class="iarel-vazio"><span class="amicro-loader"></span> Montando o relatório...</div>';
+    iarelFiltro = null;
+    try {
+        const res = await fetch('/api/ai-agent/relatorio?dias=' + encodeURIComponent(dias));
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'Erro');
+        iarelDados = json;
+        renderIaRelatorio();
+    } catch (e) {
+        casosEl.innerHTML = `<div class="iarel-vazio">Não foi possível montar o relatório. ${escapeHtml(e.message || '')}</div>`;
+    }
+}
+
+function iarelFiltrar(tipo) {
+    iarelFiltro = iarelFiltro === tipo ? null : tipo;
+    renderIaRelatorio();
+}
+
+function iarelQuando(ts) {
+    const d = parseSqlDate(ts);
+    if (!d) return '';
+    return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+function renderIaRelatorio() {
+    const { resumo, casos } = iarelDados || { resumo: {}, casos: [] };
+    const resumoEl = document.getElementById('iarel-resumo');
+    resumoEl.innerHTML = Object.entries(IAREL_TIPOS).map(([tipo, t]) => `
+        <button type="button" class="iarel-stat${iarelFiltro === tipo ? ' active' : ''}" data-tipo="${tipo}" onclick="iarelFiltrar('${tipo}')">
+            <span class="iarel-stat-num">${Number(resumo[tipo] || 0)}</span>
+            <span class="iarel-stat-label">${t.resumo}</span>
+        </button>`).join('');
+    const meta = `<div class="iarel-meta">${Number(resumo.conversas || 0)} conversas com a IA nos últimos ${Number(resumo.dias || 0)} dias · ${Number(resumo.respostas_ia || 0)} respostas da IA${resumo.andamento ? ` · ${Number(resumo.andamento)} em andamento` : ''}</div>`;
+
+    const lista = (casos || []).filter(c => !iarelFiltro || c.tipo === iarelFiltro);
+    const casosEl = document.getElementById('iarel-casos');
+    if (!lista.length) {
+        casosEl.innerHTML = meta + '<div class="iarel-vazio">Nenhum caso neste período.</div>';
+        return;
+    }
+    const linha = (rotulo, itens) => itens && itens.length
+        ? `<div class="iarel-linha"><b>${rotulo}</b><span>${itens.map(i => escapeHtml(i.texto)).join('<br>')}</span></div>` : '';
+    casosEl.innerHTML = meta + lista.map((c, idx) => {
+        const t = IAREL_TIPOS[c.tipo] || { label: c.tipo };
+        const nome = c.nome || c.phone;
+        const extra = c.tipo === 'sem_resposta' && c.ia_passou ? ' · IA já tinha passado' : '';
+        return `
+        <div class="iarel-caso">
+            <div class="iarel-caso-top">
+                <span class="iarel-caso-nome">${escapeHtml(nome)}</span>
+                <span class="iarel-tag" data-tipo="${c.tipo}">${t.label}${extra}</span>
+                <span class="iarel-caso-quando">${iarelQuando(c.quando)}</span>
+            </div>
+            ${linha('Paciente', c.paciente)}
+            ${linha('IA', c.ia ? [c.ia] : [])}
+            ${linha(c.atendente ? 'Equipe (' + escapeHtml(c.atendente) + ')' : 'Equipe', c.humano)}
+            <div class="iarel-caso-acoes"><button type="button" onclick="iarelAbrir(${idx})"><i class="fa-brands fa-whatsapp"></i> Abrir conversa</button></div>
+        </div>`;
+    }).join('');
+    casosEl._lista = lista;
+}
+
+function iarelAbrir(idx) {
+    const c = (document.getElementById('iarel-casos')._lista || [])[idx];
+    if (!c) return;
+    closeModals();
+    notifOpenChat(c.phone);
+}
+
 async function openWhatsappAiSettingsModal() {
     try {
         const [toggleRes, contextRes, oppsRes, horarioRes, retomadaRes] = await Promise.all([

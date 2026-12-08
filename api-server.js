@@ -16,6 +16,8 @@ import { Readable } from 'stream';
 import webpush from 'web-push';
 import { WHATSAPP_AI_NAO_REPETIR_RULE, perguntaPendenteRule } from './ia-anti-repeticao.js';
 import { respostaPrecoParaIa, valorAntesDeAgendarRule, separarHandoff } from './ia-valor.js';
+import { iaRelClassificar, iaRelTs, IA_REL_ORDEM } from './ia-relatorio.js';
+import { pediuParaParar } from './followup-optout.js';
 
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 
@@ -566,12 +568,22 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                     } catch (e) {}
                 }
 
+                // Paciente pediu pra parar (botão "Parar de receber mensagens" do
+                // template de follow-up, ou escreveu o equivalente): sai do follow-up e
+                // dos disparos, e nem fluxo, nem IA, nem a resposta pronta do botão
+                // respondem essa mensagem. Ver followup-optout.js.
+                let pediuParar = false;
+                if (resolvedLeadId && (msg_type === 'text' || msg_type === 'button' || msg_type === 'interactive') && pediuParaParar(msg_body)) {
+                    pediuParar = true;
+                    await aplicarOptOutFollowup(resolvedLeadId, from, msg_body).catch(e => console.error('opt-out do follow-up falhou:', e.message));
+                }
+
                 // Agente de IA de pré-qualificação — precisa de "await" aqui: na Vercel
                 // (serverless), a função é congelada assim que a resposta HTTP é
                 // enviada, então um "fire-and-forget" sem await nunca chegava a
                 // terminar (a chamada ao Gemini era interrompida no meio). A Meta
                 // tolera alguns segundos de resposta antes de reentregar a mensagem.
-                if ((msg_type === 'text' || msg_type === 'audio' || msg_type === 'voice' || msg_type === 'image') && msg_body && resolvedLeadId) {
+                if (!pediuParar && (msg_type === 'text' || msg_type === 'audio' || msg_type === 'voice' || msg_type === 'image') && msg_body && resolvedLeadId) {
                     // Motor de fluxo roda ANTES da IA. Se um fluxo assumir a conversa,
                     // a IA não responde esse turno.
                     let handledByFlow = false;
@@ -588,7 +600,7 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                 // Clique no botão de um template: manda a mensagem que o atendente
                 // deixou pronta no envio, ou — no template de retomada — a IA responde
                 // na hora o que tinha ficado pendente na conversa.
-                if (msg_type === 'button' && quoted_id && resolvedLeadId) {
+                if (!pediuParar && msg_type === 'button' && quoted_id && resolvedLeadId) {
                     await handleTemplateButtonClick(resolvedLeadId, from, msg_id, msgTimestamp, quoted_id).catch(e => console.error('Erro na resposta ao clique do template:', e));
                 }
             } catch(e) {
@@ -4528,6 +4540,17 @@ queryD1("CREATE INDEX IF NOT EXISTS idx_lead_events_lead ON crm_lead_events(lead
 
 // Registra um evento no histórico do lead. Nunca lança — histórico é
 // observabilidade, não pode derrubar a ação principal que o gerou.
+// Paciente pediu pra parar de receber mensagens automáticas: marca o opt-out
+// (que o follow-up e os disparos já respeitam) e encerra o follow-up em curso.
+async function aplicarOptOutFollowup(leadId, phone, texto) {
+    const v = phoneVariants(phone);
+    const ph = v.map(() => '?').join(', ');
+    await queryD1('UPDATE leads SET campaign_opt_out = 1 WHERE id = ?', [leadId]);
+    await queryD1(
+        `UPDATE crm_followup_runs SET status = 'opt_out', updated_at = CURRENT_TIMESTAMP WHERE status IN ('agendado','enviando') AND phone IN (${ph})`, v);
+    logLeadEvent(leadId, 'opt_out_followup', 'paciente', String(texto || '').slice(0, 120));
+}
+
 async function logLeadEvent(leadId, tipo, actor, detalhe) {
     try {
         const id = 'ev-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -13747,6 +13770,71 @@ Regras: cada item das listas em no máximo 1 linha direta; no máximo 5 itens po
     dbg.digest = digest;
     return dbg;
 }
+
+// RELATÓRIO DA IA DO WHATSAPP — conversas em que a IA respondeu no período,
+// classificadas pelo desfecho (lógica e tipos em ia-relatorio.js). Só leitura.
+app.get('/api/ai-agent/relatorio', async (req, res) => {
+    try {
+        const dias = Math.min(60, Math.max(1, parseInt(req.query.dias, 10) || 7));
+        const janela = `-${dias} days`;
+        const conversas = await queryD1(
+            `SELECT phone, COUNT(*) AS respostas FROM wa_messages
+             WHERE sent_by = 'ia' AND direction = 'out' AND timestamp >= datetime('now', ?)
+             GROUP BY phone ORDER BY MAX(timestamp) DESC LIMIT 150`, [janela]) || [];
+        const phones = conversas.map(c => c.phone);
+        const resumo = { dias, conversas: phones.length, respostas_ia: conversas.reduce((s, c) => s + Number(c.respostas || 0), 0),
+            assumiu: 0, sem_resposta: 0, sumiu: 0, passou: 0, andamento: 0 };
+        if (!phones.length) return res.json({ resumo, casos: [] });
+
+        const porPhone = new Map(phones.map(p => [p, []]));
+        const nomes = new Map();
+        const qualif = new Map();
+        for (let i = 0; i < phones.length; i += 20) { // D1 aceita até 100 variáveis por consulta (telefone vira ~4 variantes)
+            const lote = phones.slice(i, i + 20);
+            const ph = lote.map(() => '?').join(',');
+            const msgs = await queryD1(
+                `SELECT phone, direction, sent_by, timestamp, substr(message, 1, 600) AS message FROM wa_messages
+                 WHERE phone IN (${ph}) AND timestamp >= datetime('now', ?) ORDER BY timestamp ASC`, [...lote, janela]) || [];
+            for (const m of msgs) porPhone.get(m.phone)?.push(m);
+
+            const variantes = [...new Set(lote.flatMap(p => phoneVariants(p)))];
+            const vh = variantes.map(() => '?').join(',');
+            const leads = await queryD1(`SELECT id, nome, telefone FROM leads WHERE telefone IN (${vh})`, variantes) || [];
+            const leadPorId = new Map();
+            for (const l of leads) {
+                const dono = lote.find(p => phoneVariants(p).includes(l.telefone));
+                if (dono) { nomes.set(dono, { id: l.id, nome: l.nome }); leadPorId.set(l.id, dono); }
+            }
+            if (leadPorId.size) {
+                const ids = [...leadPorId.keys()];
+                const evs = await queryD1(
+                    `SELECT lead_id, MIN(created_at) AS em FROM crm_lead_events
+                     WHERE tipo = 'lead_qualificado_ia' AND created_at >= datetime('now', ?) AND lead_id IN (${ids.map(() => '?').join(',')})
+                     GROUP BY lead_id`, [janela, ...ids]) || [];
+                for (const e of evs) {
+                    const t = iaRelTs(e.em);
+                    if (t) qualif.set(leadPorId.get(e.lead_id), t);
+                }
+            }
+        }
+
+        const agora = Date.now();
+        const casos = [];
+        for (const phone of phones) {
+            const c = iaRelClassificar(porPhone.get(phone) || [], qualif.has(phone) ? qualif.get(phone) : null, agora);
+            if (!c) continue;
+            resumo[c.tipo]++;
+            if (c.tipo === 'andamento') continue;
+            const lead = nomes.get(phone);
+            casos.push({ phone, nome: lead ? lead.nome : null, lead_id: lead ? lead.id : null, ...c });
+        }
+        casos.sort((a, b) => (IA_REL_ORDEM[a.tipo] - IA_REL_ORDEM[b.tipo]) || String(b.quando).localeCompare(String(a.quando)));
+        res.json({ resumo, casos });
+    } catch (e) {
+        console.error('ai-agent/relatorio:', e);
+        res.status(500).json({ error: 'Erro ao montar o relatório da IA.' });
+    }
+});
 
 app.get('/api/ai-agent/digest', async (req, res) => {
     try {

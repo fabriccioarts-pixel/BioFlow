@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=40">
+    <link rel="stylesheet" href="style.css?v=41">
     <script src="theme.js?v=7"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -2014,9 +2014,37 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
             </div>
 
             <div class="modal-actions aix-footer">
+                <button class="btn-cancel iarel-open-btn" onclick="openIaRelatorio()"><i class="fa-solid fa-clipboard-list"></i>
+                    Relatório da IA</button>
                 <button class="btn-cancel" onclick="closeModals()">Cancelar</button>
                 <button class="btn-save" onclick="saveWhatsappAiSettings()"><i class="fa-solid fa-floppy-disk"></i>
                     Salvar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Relatório da IA do WhatsApp: conversas reais pra melhorar instruções e Segundo Cérebro -->
+    <div class="modal-overlay" id="modalIaRelatorio">
+        <div class="modal aix-modal iarel-modal">
+            <div class="aix-head">
+                <span class="aix-head-icon"><i class="fa-solid fa-clipboard-list"></i></span>
+                <div>
+                    <h2>Relatório da IA</h2>
+                    <p class="aix-sub">Conversas em que a IA respondeu e como terminaram. Use os casos para corrigir as
+                        instruções principais e o Segundo Cérebro: o que a equipe respondeu é o exemplo do que faltou.</p>
+                </div>
+            </div>
+            <div class="aix-body">
+                <div class="aix-chips" id="iarel-dias-chips">
+                    <button type="button" class="aix-chip active" data-dias="7" onclick="loadIaRelatorio(7)">7 dias</button>
+                    <button type="button" class="aix-chip" data-dias="14" onclick="loadIaRelatorio(14)">14 dias</button>
+                    <button type="button" class="aix-chip" data-dias="30" onclick="loadIaRelatorio(30)">30 dias</button>
+                </div>
+                <div class="iarel-resumo" id="iarel-resumo"></div>
+                <div id="iarel-casos" class="iarel-casos"></div>
+            </div>
+            <div class="modal-actions aix-footer">
+                <button class="btn-cancel" onclick="closeModals()">Fechar</button>
             </div>
         </div>
     </div>
@@ -5527,7 +5555,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.min.js"></script>
     <script src="wa_chat_logic.js?v=35"></script>
     <script src="disparo-lista.js?v=1"></script>
-    <script src="app.js?v=42"></script>
+    <script src="app.js?v=43"></script>
     <script src="hoje.js?v=1"></script>
     <script src="procedimentos.js?v=2"></script>
     <script src="personalizacao.js?v=4"></script>
