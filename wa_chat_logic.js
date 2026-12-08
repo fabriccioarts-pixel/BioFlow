@@ -4,6 +4,19 @@ let editingQuickReplyShortcut = null;
 let activeQuickReplyIndex = 0;
 
 // ============================================
+// OCIOSIDADE — a tela do CRM fica aberta o dia todo no computador da recepção,
+// e cada consulta automática gasta CPU na Vercel (o plano Hobby bloqueia por
+// CPU). Sem mexer no mouse/teclado há 3 min, os polls mais frequentes
+// desaceleram; qualquer interação volta ao ritmo normal na hora.
+// ============================================
+const CRM_OCIOSO_APOS_MS = 3 * 60 * 1000;
+let _crmUltimaInteracao = Date.now();
+['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart', 'focus'].forEach(ev => {
+    window.addEventListener(ev, () => { _crmUltimaInteracao = Date.now(); }, { passive: true, capture: true });
+});
+window.crmUsuarioOcioso = () => (Date.now() - _crmUltimaInteracao) > CRM_OCIOSO_APOS_MS;
+
+// ============================================
 // TRAVA DE ATENDIMENTO (evita atropelo entre atendentes na mesma conversa)
 // ============================================
 const LEAD_LOCK_RENEW_INTERVAL_MS = 60 * 1000; // renova a posse a cada 60s enquanto a conversa está aberta
@@ -134,6 +147,8 @@ function enterChatPresence(leadId) {
     fetch(`/api/leads/${leadId}/viewing`, { method: 'POST' }).catch(() => {});
     clearInterval(_chatPresencePingTimer);
     _chatPresencePingTimer = setInterval(() => {
+        // Aba escondida não está "vendo" a conversa: não renova a presença.
+        if (document.hidden) return;
         if (_chatPresenceLeadId) {
             fetch(`/api/leads/${_chatPresenceLeadId}/viewing`, { method: 'POST' }).catch(() => {});
         }
@@ -6623,6 +6638,12 @@ function startGlobalChatCheck() {
     let globalChatTick = 0;
     window.globalChatCheckInterval = setInterval(() => {
         globalChatTick++;
+        // Ninguém mexendo na tela: só a lista, a cada 60s (traz mensagem nova e o
+        // ponto de notificação); conversa aberta e presença esperam a volta.
+        if (window.crmUsuarioOcioso && window.crmUsuarioOcioso()) {
+            if (globalChatTick % 6 === 1 && typeof loadChats === 'function') loadChats(true);
+            return;
+        }
         const chatView = document.getElementById('view-chat');
         const chatVisivel = !!chatView && chatView.style.display !== 'none';
         if (chatVisivel) {

@@ -322,7 +322,7 @@ function initApp() {
         initKanbanSSE();
         if (!window.kanbanSyncInterval) {
             window.kanbanSyncInterval = setInterval(() => {
-                if (loggedUser) fetchLeadsFromServer(true);
+                if (loggedUser && !(window.crmUsuarioOcioso && window.crmUsuarioOcioso())) fetchLeadsFromServer(true);
             }, 90000);
         }
         // Só re-renderiza a lista de conversas em memória (sem bater no servidor)
@@ -6568,6 +6568,8 @@ function startHeartbeat() {
     if (window.heartbeatInterval) return;
     fetch('/api/heartbeat', { method: 'POST' }).catch(() => {});
     window.heartbeatInterval = setInterval(() => {
+        // Ocioso (ninguém mexendo há 3 min): para de marcar "online" e poupa a chamada.
+        if (window.crmUsuarioOcioso && window.crmUsuarioOcioso()) return;
         if (loggedUser) fetch('/api/heartbeat', { method: 'POST' }).catch(() => {});
     }, 30000);
 }
@@ -10141,7 +10143,7 @@ document.addEventListener('visibilitychange', () => {
     } else {
         if (loggedUser && !window.kanbanSyncInterval) {
             window.kanbanSyncInterval = setInterval(() => {
-                if (loggedUser) fetchLeadsFromServer(true);
+                if (loggedUser && !(window.crmUsuarioOcioso && window.crmUsuarioOcioso())) fetchLeadsFromServer(true);
             }, 90000);
         }
         // Voltou pra aba: busca a lista na hora (pode ter chegado mensagem com ela

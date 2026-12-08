@@ -3781,9 +3781,15 @@ async function getWaChatsList() {
 // pagava a consulta cara na hora, travando a tela em "Carregando conversas...".
 // Renova com folga (metade do TTL) pra tolerar algum tick perdido sem a lista
 // nunca chegar perto de expirar de fato.
+// Custo de CPU (o plano Hobby da Vercel bloqueia por CPU): lê só a linha pequena
+// 'wa_chats_rev' pra saber a idade, em vez de baixar e fazer parse da lista
+// inteira a cada minuto; e só mantém quente no horário em que a equipe usa o
+// CRM (7h–21h de Brasília). Fora disso a primeira abertura monta a lista uma vez.
 async function waChatsCacheTick() {
     try {
-        const row = await queryD1("SELECT value FROM crm_settings WHERE key = 'wa_chats_cache'");
+        const horaBR = (new Date().getUTCHours() + 21) % 24;
+        if (horaBR < 7 || horaBR >= 21) return { skipped: 'fora do horario' };
+        const row = await queryD1("SELECT value FROM crm_settings WHERE key = 'wa_chats_rev'");
         const cached = (row && row[0] && row[0].value) ? JSON.parse(row[0].value) : null;
         const ageMs = (cached && cached.built_at) ? (Date.now() - cached.built_at) : Infinity;
         if (ageMs < WA_CHATS_CACHE_TTL_MS / 2) return { skipped: true, age_sec: Math.round(ageMs / 1000) };
