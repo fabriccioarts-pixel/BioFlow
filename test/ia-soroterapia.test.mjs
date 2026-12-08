@@ -74,6 +74,8 @@ test('regra de prescrição e consulta vão junto com os valores', () => {
         assert.match(r.como_funciona.sem_prescricao, /intramusculares/);
         assert.match(r.como_funciona.sessoes, /2 a 10 sessões/);
         assert.match(r.instrucao, /prescrição/);
+        assert.match(r.como_funciona.sem_prescricao, /primeiro a clínica manda a solicitação dos exames/);
+        assert.match(r.como_funciona.sem_prescricao, /Planaltina.*Débora/);
     }
 });
 
