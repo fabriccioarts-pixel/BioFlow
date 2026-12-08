@@ -1287,7 +1287,9 @@ function showChatContextMenu(event, phone, displayName) {
         '<div style="height: 1px; background: var(--border-color); margin: 0.3rem 0;"></div>',
         item(archived ? 'fa-solid fa-box-open' : 'fa-solid fa-box-archive', archived ? 'Desarquivar conversa' : 'Arquivar conversa', `hideChatContextMenu(); toggleArchivedChat('${phone}')`),
         item('fa-solid fa-ban', blocked ? 'Desbloquear contato' : 'Bloquear contato', `hideChatContextMenu(); toggleBlockedChat('${phone}')`, true),
-        item('fa-solid fa-trash-can', 'Apagar conversa', `hideChatContextMenu(); deleteConversation('${phone}', ${JSON.stringify(displayName)})`, true)
+        // O nome vai entre aspas duplas dentro de onclick="...": sem escapar, as
+        // aspas fechavam o atributo e o clique em "Apagar conversa" não fazia nada.
+        item('fa-solid fa-trash-can', 'Apagar conversa', `hideChatContextMenu(); deleteConversation('${phone}', ${JSON.stringify(String(displayName ?? '')).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')})`, true)
     ].join('');
 
     const margin = 8;
