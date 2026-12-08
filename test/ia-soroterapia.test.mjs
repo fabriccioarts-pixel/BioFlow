@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ehPedidoDeSoro, ehPedidoDeInjetavel, objetivoDoPedido, respostaSoroterapiaParaIa } from '../ia-soroterapia.js';
+import { foraDeLinha, ehPedidoDeSoro, ehPedidoDeInjetavel, objetivoDoPedido, respostaSoroterapiaParaIa } from '../ia-soroterapia.js';
 import { formatarReais, podeInformarValor, valorAntesDeAgendarRule } from '../ia-valor.js';
 
 const deps = { formatar: formatarReais, podeInformar: podeInformarValor };
@@ -8,6 +8,8 @@ const tabela = [
     { nome: 'POOL FADIGA INJETÁVEL', valor: 257, informar: true },
     { nome: 'Booster ATP injetável', valor: 197, informar: true },
     { nome: 'NadH', valor: 257, informar: true },
+    { nome: 'POOL DE COMPLEXO B COMPOSTO (COM B1 ) INJETAVEL', valor: 257, informar: true },
+    { nome: 'POOL DE COENZIMA Q10 INJETAVEL', valor: 197, informar: true },
     { nome: 'POOL INJETÁVEL DE VITAMINA C- 1G', valor: 197, informar: true },
     { nome: 'POOL INJETÁVEL RECUPERAÇÃO FUNCIONAL (MAGNESIO, INOSITOL, VITAMINA C,', valor: 480, informar: true },
     { nome: 'INJETÁVEIS A PARTIR 4 SESSÕES PIX', valor: 197, informar: true }
@@ -33,8 +35,9 @@ test('com objetivo: opções com valor exato e condição de pacote', () => {
     const r = respostaSoroterapiaParaIa(tabela, 'soroterapia energia', deps);
     assert.equal(r.soroterapia, true);
     assert.equal(r.objetivo, 'energia e disposição');
-    assert.deepEqual(r.opcoes.map(o => o.nome), ['POOL FADIGA INJETÁVEL', 'Booster ATP injetável', 'NadH']);
+    assert.deepEqual(r.opcoes.map(o => o.nome), ['POOL DE COMPLEXO B COMPOSTO (COM B1 ) INJETAVEL', 'POOL DE COENZIMA Q10 INJETAVEL']);
     assert.equal(r.opcoes[0].valor, formatarReais(257));
+    assert.match(r.foco, /energia das células/);
     assert.match(r.pacote, /4 sessões/);
 });
 
@@ -47,6 +50,7 @@ test('sem objetivo: pede o objetivo e dá o "a partir de"', () => {
     const r = respostaSoroterapiaParaIa(tabela, 'soroterapia', deps);
     assert.equal(r.precisa_objetivo, true);
     assert.equal(r.a_partir_de, formatarReais(197));
+    assert.ok(!JSON.stringify(r).includes('Booster'));
 });
 
 test('objetivo sem item na tabela não inventa valor', () => {
@@ -71,4 +75,13 @@ test('regra de prescrição e consulta vão junto com os valores', () => {
         assert.match(r.como_funciona.sessoes, /2 a 10 sessões/);
         assert.match(r.instrucao, /prescrição/);
     }
+});
+
+test('ativos fora de linha não são oferecidos', () => {
+    assert.ok(foraDeLinha('NadH'));
+    assert.ok(foraDeLinha('NadH + PQQ Injetável'));
+    assert.ok(foraDeLinha('Booster ATP injetável'));
+    assert.ok(foraDeLinha('POOL FADIGA INJETÁVEL'));
+    assert.ok(!foraDeLinha('POOL DE COENZIMA Q10 INJETAVEL'));
+    assert.ok(!foraDeLinha('Vitamina B12 Injetável'));
 });

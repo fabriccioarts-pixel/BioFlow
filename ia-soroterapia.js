@@ -15,7 +15,10 @@ export const SORO_OBJETIVOS = [
         id: 'energia',
         rotulo: 'energia e disposição',
         palavras: ['energia', 'cansaco', 'cansada', 'cansado', 'fadiga', 'disposicao', 'pique', 'exausta', 'exausto', 'foco', 'animo'],
-        itens: ['POOL FADIGA INJETÁVEL', 'Booster ATP injetável', 'NadH', 'POOL DE COMPLEXO B COMPOSTO (COM B1 ) INJETAVEL']
+        // Pool Fadiga, Booster ATP e NadH saíram de linha (Débora, 08/12/2026). Os de agora são os
+        // que o site lista para energia e que têm preço na tabela. [CONFIRMAR com a Débora]
+        descricao: 'o foco é aumentar a energia das células, trazendo mais bem-estar',
+        itens: ['POOL DE COMPLEXO B COMPOSTO (COM B1 ) INJETAVEL', 'POOL DE COENZIMA Q10 INJETAVEL', 'Vitamina B12 Injetável']
     },
     {
         id: 'imunidade',
@@ -48,6 +51,14 @@ export const SORO_OBJETIVOS = [
         itens: ['POOL INJETÁVEL RECUPERAÇÃO FUNCIONAL', 'Pool de Aminoácidos']
     }
 ];
+
+// Ativos que a clínica não trabalha mais (Débora, 08/12/2026): nem a lista de soros nem a
+// consulta de preço por nome os oferecem.
+export const SORO_FORA_DE_LINHA = ['POOL FADIGA INJETÁVEL', 'Booster ATP injetável', 'NadH', 'NadH + PQQ'];
+export function foraDeLinha(nome) {
+    const n = norm(nome);
+    return SORO_FORA_DE_LINHA.some(f => n === norm(f) || n.startsWith(norm(f) + ' ')) || /nadh|booster atp|pool fadiga/.test(n);
+}
 
 // Item da tabela que dá o preço por sessão em pacote (se existir).
 export const SORO_PACOTE = 'INJETÁVEIS A PARTIR 4 SESSÕES PIX';
@@ -84,13 +95,13 @@ export const SORO_SESSOES = 'de 2 a 10 sessões, conforme a necessidade avaliada
 function comoFunciona(formatar) {
     return {
         soro_na_veia: 'O soro na veia (endovenoso) só é aplicado com prescrição médica do ativo, que o paciente já precisa ter.',
-        sem_prescricao: `Quem não tem prescrição faz a consulta na clínica (${formatar(SORO_CONSULTA_VALOR)}) e os exames pedidos nela; com o resultado, a clínica prescreve os injetáveis intramusculares (IM). A consulta NÃO é abatida do valor dos injetáveis.`,
+        sem_prescricao: `Quem não tem prescrição faz a consulta na clínica, com a nossa médica ou com a biomédica Débora (${formatar(SORO_CONSULTA_VALOR)}), e os exames pedidos nela; com o resultado, a clínica prescreve os injetáveis intramusculares (IM). A consulta NÃO é abatida do valor dos injetáveis.`,
         sessoes: `Depois da avaliação, a clínica indica protocolos ${SORO_SESSOES}.`,
         valores: 'Os valores das opções são por aplicação.'
     };
 }
 
-const REGRA_PRESCRICAO = 'Antes de convidar pra agendar, pergunte se ele já tem prescrição médica do soro e explique "como_funciona": com prescrição, aplica na veia; sem prescrição, consulta (valor em "sem_prescricao", não abatida) + exames, e a clínica prescreve injetáveis intramusculares. Diga que o protocolo costuma ser de 2 a 10 sessões, definido na avaliação. Nunca diga que a consulta é abatida, nunca invente o valor dos exames e nunca prometa soro na veia sem prescrição. Ainda NÃO está confirmado quem faz a consulta nem se a clínica coleta os exames: diga só "consulta aqui na clínica" (sem "médico", "médica" ou nome) e que os exames são pedidos na consulta; se perguntarem onde fazer os exames ou quem atende, diga que vai confirmar com a equipe.';
+const REGRA_PRESCRICAO = 'Antes de convidar pra agendar, pergunte se ele já tem prescrição médica do soro e explique "como_funciona": com prescrição, aplica na veia; sem prescrição, consulta (valor em "sem_prescricao", não abatida) + exames, e a clínica prescreve injetáveis intramusculares. Diga que o protocolo costuma ser de 2 a 10 sessões, definido na avaliação. Nunca diga que a consulta é abatida, nunca invente o valor dos exames e nunca prometa soro na veia sem prescrição. A consulta é com a nossa médica ou com a biomédica Débora (não cite nome da médica). Ainda NÃO está confirmado se a clínica coleta os exames: diga que os exames são pedidos na consulta; se perguntarem onde fazer, diga que vai confirmar com a equipe.';
 
 // formatar e podeInformar vêm de ia-valor.js (mesma regra de teto da tabela).
 export function respostaSoroterapiaParaIa(tabela, pedido, { formatar, podeInformar }) {
@@ -98,7 +109,7 @@ export function respostaSoroterapiaParaIa(tabela, pedido, { formatar, podeInform
     const objetivo = objetivoDoPedido(pedido);
     const opcoesDe = (o) => o.itens
         .map(n => acharNaTabela(tabela, n))
-        .filter(r => r && podeInformar(r))
+        .filter(r => r && podeInformar(r) && !foraDeLinha(r.nome))
         .map(r => ({ nome: r.nome, valor: formatar(r.valor), _v: r.valor }));
 
     const pacoteRow = acharNaTabela(tabela, SORO_PACOTE);
@@ -133,6 +144,7 @@ export function respostaSoroterapiaParaIa(tabela, pedido, { formatar, podeInform
         encontrado: true,
         soroterapia: true,
         objetivo: objetivo.rotulo,
+        ...(objetivo.descricao ? { foco: objetivo.descricao } : {}),
         opcoes,
         pacote,
         como_funciona,

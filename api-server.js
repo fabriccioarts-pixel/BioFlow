@@ -16,7 +16,7 @@ import { Readable } from 'stream';
 import webpush from 'web-push';
 import { WHATSAPP_AI_NAO_REPETIR_RULE, perguntaPendenteRule } from './ia-anti-repeticao.js';
 import { respostaPrecoParaIa, valorAntesDeAgendarRule, separarHandoff, formatarReais, podeInformarValor } from './ia-valor.js';
-import { ehPedidoDeSoro, ehPedidoDeInjetavel, respostaSoroterapiaParaIa } from './ia-soroterapia.js';
+import { ehPedidoDeSoro, ehPedidoDeInjetavel, respostaSoroterapiaParaIa, foraDeLinha } from './ia-soroterapia.js';
 import { iaRelClassificar, iaRelTs, IA_REL_ORDEM } from './ia-relatorio.js';
 import { pediuParaParar } from './followup-optout.js';
 
@@ -2190,6 +2190,9 @@ async function consultarPrecoParaIa(procedimento) {
     const soro = { formatar: formatarReais, podeInformar: podeInformarValor };
     if (ehPedidoDeSoro(procedimento)) return respostaSoroterapiaParaIa(tabela, procedimento, soro);
     const busca = buscarPrecoNaTabela(tabela, procedimento);
+    if (busca.tipo === 'achou' && foraDeLinha(busca.row.nome)) {
+        return { encontrado: false, fora_de_linha: true, procedimento: busca.row.nome, aviso: 'A clínica NÃO trabalha mais com este ativo. Diga isso com naturalidade, não cite valor e, se for pra energia, consulte "soroterapia energia" pra oferecer as opções atuais.' };
+    }
     if (busca.tipo !== 'achou' && ehPedidoDeInjetavel(procedimento)) return respostaSoroterapiaParaIa(tabela, procedimento, soro);
     return respostaPrecoParaIa(busca);
 }
