@@ -2197,7 +2197,13 @@ function buscarPrecoNaTabela(tabela, pedido) {
 // tabela, só a consulta de avaliação.
 // Soroterapia não é um item da tabela: vira a lista de soros do objetivo do
 // paciente, com valores (ver ia-soroterapia.js).
+// Nomes comerciais que não aparecem no nome do item (que vem do Amigo).
+const PRECO_APELIDOS = [
+    [/perfil\s+(dos|de)\s+sonhos/i, 'perfiloplastia'], // Protocolo Perfil dos Sonhos® (08/12/2026)
+];
+
 async function consultarPrecoParaIa(procedimento) {
+    for (const [re, nome] of PRECO_APELIDOS) if (re.test(String(procedimento || ''))) procedimento = nome;
     const tabela = await getPrecosIa();
     const soro = { formatar: formatarReais, podeInformar: podeInformarValor };
     if (ehPedidoDeSoro(procedimento)) return respostaSoroterapiaParaIa(tabela, procedimento, soro);
