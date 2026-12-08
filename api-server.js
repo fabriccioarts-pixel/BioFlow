@@ -23,6 +23,7 @@ import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS } from './media-match.js';
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
+import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
 
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 
@@ -2230,7 +2231,7 @@ const WHATSAPP_AI_PRECO_RULE = `
 REGRA DE PREÇO — TABELA:
 Você tem a ferramenta consultar_preco, que consulta a tabela de preços da clínica e diz o que pode ser informado por WhatsApp.
 - Use quando o paciente perguntar quanto custa / valor / preço, e também por conta própria no momento de informar o valor antes do agendamento (REGRA DE VALOR ANTES DE AGENDAR, abaixo). Passe só o nome do procedimento em "procedimento". Se ele perguntou preço sem dizer qual procedimento, pergunte qual antes; não adivinhe.
-- Se a ferramenta devolver "valor", informe EXATAMENTE esse valor e a condição, sem arredondar e sem inventar desconto, parcelamento ou promoção. Para os procedimentos que estão na tabela, ela vale mais que qualquer preço escrito no contexto acima.
+- Se a ferramenta devolver "valor", informe EXATAMENTE esse valor e a condição, sem arredondar e sem inventar desconto ou promoção (parcelamento: só o que vier no campo "parcelamento"). Para os procedimentos que estão na tabela, ela vale mais que qualquer preço escrito no contexto acima.
 - Se devolver valor_autorizado: false, NÃO cite nem estime o valor do procedimento: use a consulta de avaliação, como a regra de valor abaixo manda.
 - Se devolver "opcoes" com valor (ex.: botox sem região), informe todas as opções com o valor de cada uma e depois pergunte qual ele quer.
 - Se devolver ambiguo: true, pergunte ao paciente qual das opções ele quer, sem citar valores ainda.
@@ -2396,7 +2397,7 @@ async function callGeminiForWhatsappReply(phone) {
     const mediaRule = mediaEnabled ? WHATSAPP_AI_MEDIA_RULE : '';
     // Tabela de preços: só entra (ferramenta + regra) se a tabela tiver ao menos um valor.
     const precoAtivo = await precoToolAtiva();
-    const precoRule = precoAtivo ? WHATSAPP_AI_PRECO_RULE : '';
+    const precoRule = precoAtivo ? WHATSAPP_AI_PRECO_RULE + WHATSAPP_AI_PARCELAMENTO_RULE : '';
     // O texto do anúncio entra na busca: "quero saber mais" sozinho não acha nada.
     const brainRule = whatsappBrainRule(await getBrainContext(brainConsultaDoHistorico(history, adContext), 'whatsapp'));
     // Anti-repetição por último, pra valer sobre "sempre termine com pergunta"

@@ -43,6 +43,8 @@ export function podeInformarValor(row) {
 // buscarPrecoNaTabela: { tipo: 'achou', row } | { tipo: 'ambiguo', opcoes } | { tipo: 'nenhum' }.
 // O valor do procedimento SÓ aparece quando pode ser informado: o que a IA não
 // recebe, ela não tem como vazar.
+import { textoParcelamento } from './ia-parcelamento.js';
+
 export function respostaPrecoParaIa(busca) {
     if (busca && busca.tipo === 'achou') {
         const p = busca.row;
@@ -52,7 +54,8 @@ export function respostaPrecoParaIa(busca) {
                 procedimento: p.nome,
                 valor: formatarReais(p.valor),
                 condicao: p.condicao || null,
-                instrucao: `Informe exatamente este valor${p.condicao ? ' e esta condição' : ''}, sem arredondar nem inventar desconto, parcelamento ou promoção. Não fale da consulta de avaliação paga neste caso.`
+                parcelamento: textoParcelamento(p.valor, formatarReais),
+                instrucao: `Informe exatamente este valor${p.condicao ? ' e esta condição' : ''}, sem arredondar nem inventar desconto ou promoção. Parcelamento: só o do campo parcelamento (sem ele, é à vista). Não fale da consulta de avaliação paga neste caso.`
             };
         }
         return {

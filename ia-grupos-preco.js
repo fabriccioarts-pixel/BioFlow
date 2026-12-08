@@ -5,6 +5,8 @@
 // Os nomes são os EXATOS da tabela de preços. Se um item for renomeado lá, ele some
 // da resposta até o nome ser corrigido aqui (e a IA volta a perguntar a região).
 
+import { textoParcelamento } from './ia-parcelamento.js';
+
 export const GRUPOS_PRECO = [
     {
         id: 'botox',
@@ -32,7 +34,7 @@ export function respostaGrupoParaIa(tabela, pedido, { formatar, podeInformar }) 
     const opcoes = [];
     g.itens.forEach((nome, i) => {
         const row = (tabela || []).find(r => r.nome === nome);
-        if (row && podeInformar(row)) opcoes.push({ opcao: g.rotulos[i], valor: formatar(row.valor), condicao: row.condicao || null });
+        if (row && podeInformar(row)) opcoes.push({ opcao: g.rotulos[i], valor: formatar(row.valor), condicao: row.condicao || null, parcelamento: textoParcelamento(row.valor, formatar) });
     });
     if (opcoes.length < 2) return null; // faltou item na tabela: deixa a busca normal decidir
     return {
@@ -68,6 +70,8 @@ export function respostaDepilacaoParaIa(tabela, pedido, { formatar, podeInformar
         const r = porRegiao.get(regiao) || { regiao };
         const chave = m[2] === '5' ? 'pacote_5_sessoes' : m[2] === '10' ? 'protocolo_10_sessoes' : 'sessao_avulsa';
         r[chave] = formatar(row.valor) + (row.condicao ? ` (${row.condicao})` : '');
+        const parc = textoParcelamento(row.valor, formatar);
+        if (parc) r[`${chave}_parcelamento`] = parc;
         porRegiao.set(regiao, r);
     }
     // Só regiões com os pacotes cadastrados: é o que diferencia a tabela de depilação.
