@@ -22,6 +22,7 @@ import { pediuParaParar } from './followup-optout.js';
 import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS } from './media-match.js';
 import { regraDddParaIa } from './ddd-regiao.js';
+import { respostaGrupoParaIa } from './ia-grupos-preco.js';
 
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 
@@ -2199,6 +2200,9 @@ async function consultarPrecoParaIa(procedimento) {
     const tabela = await getPrecosIa();
     const soro = { formatar: formatarReais, podeInformar: podeInformarValor };
     if (ehPedidoDeSoro(procedimento)) return respostaSoroterapiaParaIa(tabela, procedimento, soro);
+    // "quanto custa o botox?" sem região: as opções principais com valor (ver ia-grupos-preco.js).
+    const grupo = respostaGrupoParaIa(tabela, procedimento, soro);
+    if (grupo) return grupo;
     const busca = buscarPrecoNaTabela(tabela, procedimento);
     if (busca.tipo === 'achou' && foraDeLinha(busca.row.nome)) {
         return { encontrado: false, fora_de_linha: true, procedimento: busca.row.nome, aviso: 'A clínica NÃO trabalha mais com este ativo. Diga isso com naturalidade, não cite valor e, se for pra energia, consulte "soroterapia energia" pra oferecer as opções atuais.' };
@@ -2226,6 +2230,7 @@ Você tem a ferramenta consultar_preco, que consulta a tabela de preços da clí
 - Use quando o paciente perguntar quanto custa / valor / preço, e também por conta própria no momento de informar o valor antes do agendamento (REGRA DE VALOR ANTES DE AGENDAR, abaixo). Passe só o nome do procedimento em "procedimento". Se ele perguntou preço sem dizer qual procedimento, pergunte qual antes; não adivinhe.
 - Se a ferramenta devolver "valor", informe EXATAMENTE esse valor e a condição, sem arredondar e sem inventar desconto, parcelamento ou promoção. Para os procedimentos que estão na tabela, ela vale mais que qualquer preço escrito no contexto acima.
 - Se devolver valor_autorizado: false, NÃO cite nem estime o valor do procedimento: use a consulta de avaliação, como a regra de valor abaixo manda.
+- Se devolver "opcoes" com valor (ex.: botox sem região), informe todas as opções com o valor de cada uma e depois pergunte qual ele quer.
 - Se devolver ambiguo: true, pergunte ao paciente qual das opções ele quer, sem citar valores ainda.
 - Se devolver encontrado: false (sem ambiguidade), o procedimento não está na tabela: só use algum preço que o contexto acima documente como autorizado para ele; senão, use a consulta de avaliação, como a regra de valor abaixo manda.
 - Se devolver soroterapia: true, siga a "instrucao" que vier junto: com objetivo, indique 1 ou 2 opções com o valor de cada; sem objetivo, pergunte o objetivo (ou dê o "a partir de"). Soroterapia SEMPRE tem valor informado: nunca diga que a equipe passa o valor depois.
