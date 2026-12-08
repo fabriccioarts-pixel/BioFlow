@@ -75,7 +75,8 @@ test('convite pra agendar: depois que o desvio foi atendido e o paciente só rea
     assert.ok(ehConviteAgendamento(rows[0].message));
     const regra = perguntaPendenteRule(rows, AGORA);
     assert.match(regra, /EXCEÇÃO/);
-    assert.ok(regra.includes(FRASE_CONVITE_AGENDAMENTO));
+    assert.match(regra, /pitch de agendamento/);
+    assert.match(regra, /NÃO vale aqui/);
     // Logo depois do desvio (a IA ainda não respondeu nada), continua sem repetir.
     const semResposta = perguntaPendenteRule(rows.slice(0, 2), AGORA);
     assert.doesNotMatch(semResposta, /EXCEÇÃO/);
