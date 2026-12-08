@@ -16,6 +16,7 @@ test('regra: 61 confirma Brasília; fora cita a região', () => {
     const df = regraDddParaIa('5561984211844');
     assert.match(df, /Você é daqui de Brasília mesmo\?/);
     assert.doesNotMatch(df, /fora do DF/);
+    assert.match(df, /nunca as duas perguntas juntas/);
     const ba = regraDddParaIa('557186118959');
     assert.match(ba, /DDD 71 \(Salvador e região \(BA\)\), fora do DF/);
     assert.match(ba, /Vi que seu número é de Salvador e região \(BA\)\. Você está aqui em Brasília\?/);

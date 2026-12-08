@@ -43,7 +43,7 @@ export function regraDddParaIa(telefone) {
     const unidades = 'As unidades da clínica ficam no DF: Taguatinga e Planaltina.';
     const comum = '\n- Se o paciente já disse onde mora ou qual unidade prefere, NÃO pergunte de novo.\n- Pergunte isso UMA vez, no momento em que você já perguntaria a localização (nunca antes de responder o que ele perguntou, e nunca segurando o valor).';
     if (r.tipo === 'df') {
-        return `\n\nLOCALIZAÇÃO PELO DDD:\nO WhatsApp do paciente é DDD 61 (${r.regiao}). ${unidades}\n- Não pergunte de forma aberta "você é de Brasília ou região?". Confirme: "Você é daqui de Brasília mesmo?" e, se ajudar, qual unidade fica melhor pra ele (Taguatinga ou Planaltina).${comum}`;
+        return `\n\nLOCALIZAÇÃO PELO DDD:\nO WhatsApp do paciente é DDD 61 (${r.regiao}). ${unidades}\n- Não pergunte de forma aberta "você é de Brasília ou região?". Confirme numa pergunta só: "Você é daqui de Brasília mesmo?". A unidade (Taguatinga ou Planaltina) fica pra uma mensagem seguinte, se precisar: nunca as duas perguntas juntas.${comum}`;
     }
     if (r.tipo === 'fora') {
         return `\n\nLOCALIZAÇÃO PELO DDD:\nO WhatsApp do paciente é DDD ${r.ddd} (${r.regiao}), fora do DF. ${unidades}\n- Pergunte com naturalidade se ele está em Brasília, citando o DDD. Ex.: "Vi que seu número é de ${r.regiao}. Você está aqui em Brasília?"\n- Não presuma que ele mora lá: muita gente se muda e mantém o número. Se ele disser que está em Brasília, siga normalmente.\n- Se ele não estiver em Brasília, diga com gentileza que o atendimento é presencial no DF e pergunte se ele tem previsão de vir.${comum}`;
