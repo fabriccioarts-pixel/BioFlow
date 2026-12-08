@@ -2675,6 +2675,11 @@ async function toggleChatAiEnabled(checked) {
     } catch (e) {
         console.error('Erro ao ligar/desligar a IA para o lead:', e);
     }
+    // Atualiza o seletor "Humano / IA" do topo da conversa na hora.
+    if (window.currentActiveChat && typeof renderChatActiveHeaderAiStatus === 'function') {
+        renderChatActiveHeaderAiStatus(window.currentActiveChat.phone);
+        if (typeof reapplyChatFilters === 'function') reapplyChatFilters();
+    }
 }
 
 function manageLeadFromChat() {
@@ -8091,6 +8096,16 @@ function initializeDashboardCustomizer() {
 }
 
 // === DASHBOARD LOGIC ===
+// Família da origem pro dashboard: "Meta Ads: Anúncio X" → "Meta Ads"; anúncio
+// antigo salvo como "Anúncio ..." também é Meta Ads; vazio → "Não informado".
+function dashOrigemFamilia(origem) {
+    const o = String(origem || '').trim();
+    if (!o) return 'Não informado';
+    if (/^meta ads\b/i.test(o) || /an[uú]ncio/i.test(o)) return 'Meta Ads';
+    const idx = o.indexOf(':');
+    return idx > -1 ? o.slice(0, idx).trim() : o;
+}
+
 function renderDashboard() {
     if (!Array.isArray(leads)) return;
     const now = new Date();
@@ -8098,7 +8113,9 @@ function renderDashboard() {
 
     function isInPeriod(dateStr) {
         if (!dateStr) return false;
-        const d = new Date(dateStr);
+        // Datas do D1 vêm em UTC sem fuso ("2026-12-01 01:30:00"); new Date() lia
+        // como hora local e jogava lead da virada do mês pro mês errado.
+        const d = parseSqlDate(String(dateStr)) || new Date(dateStr);
         if (period === 'custom' && dashCustomRange) {
             const start = new Date(dashCustomRange.start); start.setHours(0,0,0,0);
             const end = new Date(dashCustomRange.end); end.setHours(23,59,59,999);
@@ -8149,8 +8166,15 @@ function renderDashboard() {
         // agora precisa contar no período atual, não sumir por ter entrado no CRM há meses.
         const revenueInPeriod = isInPeriod(lead.data_valor || lead.created_at);
 
-        const orig = lead.origem || 'Não informado';
-        origemMap[orig] = (origemMap[orig] || 0) + 1;
+        // Origem: só leads do período (antes contava a base inteira, então o
+        // gráfico não mudava com o filtro) e agrupada pela família — "Meta Ads:
+        // <anúncio>" vira "Meta Ads", igual ao filtro de origem do Kanban.
+        if (inPeriod) {
+            const orig = dashOrigemFamilia(lead.origem);
+            const chave = orig.toLowerCase();
+            if (!origemMap[chave]) origemMap[chave] = { label: orig, n: 0 };
+            origemMap[chave].n++;
+        }
 
         // Conta leads que entraram no período selecionado
         if (inPeriod) leadsContatados++;
@@ -8187,14 +8211,18 @@ function renderDashboard() {
             if (inPeriod) leadsAtivos++;
         }
 
-        if (inPeriod) {
+        const agendouOuGanhou = lead.column === 'col-agendado' || lead.column === 'col-ganho';
+        if (inPeriod || (agendouOuGanhou && revenueInPeriod)) {
             const owner = lead.owner_id || 'Sem Dono';
             if (!rankingMap[owner]) rankingMap[owner] = { name: owner, leads: 0, agendamentos: 0, receita: 0 };
-            rankingMap[owner].leads++;
-            if (lead.column === 'col-agendado' || lead.column === 'col-ganho') {
-                rankingMap[owner].agendamentos++;
-                if (revenueInPeriod) rankingMap[owner].receita += val;
+            if (inPeriod) {
+                rankingMap[owner].leads++;
+                if (agendouOuGanhou) rankingMap[owner].agendamentos++;
             }
+            // Receita pela data do valor, igual aos cards de receita: lead antigo
+            // fechado agora conta no período (antes só contava se também tivesse
+            // entrado no período, e o ranking não fechava com a Receita Prevista/Realizada).
+            if (agendouOuGanhou && revenueInPeriod) rankingMap[owner].receita += val;
         }
     });
 
@@ -8669,16 +8697,17 @@ function renderCharts(origemMap = {}, isInPeriod = () => true) {
     }
 
     // Funnel Bar Chart — filtra pelo período selecionado e usa lead.column (normalizado)
-    let colEnt = 0, colCont = 0, colOrc = 0, colAgen = 0, colGanho = 0, colPerd = 0;
+    // Funil acumulado: cada etapa conta quem chegou NELA OU ALÉM (antes contava só
+    // quem estava parado na coluna, e "Entrada" saía menor que "Agendado").
+    // Perdido conta só na Entrada — não dá pra saber até onde ele tinha chegado.
+    const FUNIL_ORDEM = { 'col-entrada': 0, 'col-contatado': 1, 'col-orcado': 2, 'col-agendado': 3, 'col-ganho': 4 };
+    const funil = [0, 0, 0, 0, 0];
     leads.forEach(l => {
         if (!isInPeriod(l.created_at)) return;
-        if (l.column === 'col-entrada') colEnt++;
-        else if (l.column === 'col-contatado') colCont++;
-        else if (l.column === 'col-orcado') colOrc++;
-        else if (l.column === 'col-agendado') colAgen++;
-        else if (l.column === 'col-ganho') colGanho++;
-        else if (l.column === 'col-perdido') colPerd++;
+        const etapa = FUNIL_ORDEM[l.column] ?? 0;
+        for (let i = 0; i <= etapa; i++) funil[i]++;
     });
+    const [colEnt, colCont, colOrc, colAgen, colGanho] = funil;
 
     const funnelContainer = document.getElementById('funnelChart');
     if (funnelContainer) {
@@ -8820,8 +8849,14 @@ function renderCharts(origemMap = {}, isInPeriod = () => true) {
     }
 
     // Origem Doughnut Chart
-    const origemLabels = Object.keys(origemMap);
-    const origemValues = Object.values(origemMap);
+    // Maior primeiro; passou de 7 fatias, o resto vira "Outros" (só há 7 cores).
+    let origemLista = Object.values(origemMap).sort((a, b) => b.n - a.n);
+    if (origemLista.length > 7) {
+        const resto = origemLista.slice(6).reduce((s, o) => s + o.n, 0);
+        origemLista = [...origemLista.slice(0, 6), { label: 'Outros', n: resto }];
+    }
+    const origemLabels = origemLista.map(o => o.label);
+    const origemValues = origemLista.map(o => o.n);
     const origemColors = ['#a3655d', '#e3a857', '#5fb88a', '#8fb0c8', '#6b3b32', '#d9a07a', '#b49fd6'];
 
     const ctxOrigem = document.getElementById('origemChart');
@@ -8871,7 +8906,7 @@ function renderCharts(origemMap = {}, isInPeriod = () => true) {
             return `<div style="display:flex;align-items:center;justify-content:space-between;font-size:0.78rem;">
                 <div style="display:flex;align-items:center;gap:0.4rem;">
                     <div style="width:10px;height:10px;border-radius:3px;background:${origemColors[i] || '#888'};flex-shrink:0;"></div>
-                    <span style="color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px;">${l}</span>
+                    <span style="color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px;" title="${escapeHtml(l)}">${escapeHtml(l)}</span>
                 </div>
                 <span style="font-weight:600;color:var(--text-main);">${pct}%</span>
             </div>`;

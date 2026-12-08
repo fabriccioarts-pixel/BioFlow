@@ -1594,6 +1594,14 @@ async function handOverChatToAi(phone) {
     if (typeof leads !== 'undefined' && Array.isArray(leads)) {
         lead = leads.find(l => isSamePhone(l.telefone, phone));
     }
+    // "Ligar IA" no topo faz a mesma devolução completa do menu "Transferir para
+    // a IA" (tira responsável, volta a coluna pro funil da IA, limpa a
+    // qualificação). Só ligar ai_enabled não bastava: com responsável ou fora de
+    // Entrada/Contatado a IA continuava sem responder e o botão voltava pra "Humano".
+    if (lead && typeof transferLeadToAi === 'function') {
+        await transferLeadToAi(lead.id);
+        return;
+    }
     if (lead) {
         lead.ai_enabled = 1;
         try {
@@ -3194,15 +3202,22 @@ async function transferLeadToAi(leadId) {
         if (typeof leads !== 'undefined') {
             const lead = leads.find(l => l.id === leadId);
             if (lead) {
+                // Espelha na memória o que o servidor gravou (owner, IA, coluna e
+                // qualificação). A tela lê lead.column (normalizado) e qualificado_em
+                // pra decidir "IA Ativa" x "Humano" — sem isso o botão do topo
+                // continuava em "Humano" depois de transferir.
                 lead.owner_id = null;
                 lead.ai_enabled = 1;
-                if (json.column_id) lead.column_id = json.column_id;
+                lead.qualificado_em = null;
+                if (json.column_id) { lead.column_id = json.column_id; lead.column = json.column_id; }
                 if (typeof lead.tags === 'string') lead.tags = lead.tags.split(',').map(s => s.trim()).filter(t => t && t !== 'ia-qualificado').join(',');
                 if (typeof renderBoard === 'function') renderBoard();
             }
         }
         if (window.currentActiveChat) {
             renderLeadInfoPanel(leads.find(l => l.id === leadId), window.currentActiveChat.phone);
+            renderChatActiveHeaderAiStatus(window.currentActiveChat.phone);
+            if (typeof reapplyChatFilters === 'function') reapplyChatFilters();
         }
         if (typeof showToast === 'function') {
             const okMsg = json.responded_now
