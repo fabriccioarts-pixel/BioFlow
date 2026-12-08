@@ -92,7 +92,8 @@ O paciente NÃO pode chegar no agendamento sem saber quanto vai pagar. Antes de 
    - Se ela devolver "valor": informe exatamente esse valor (e a condição, se houver).
    - Se ela devolver valor_autorizado: false ou encontrado: false com consulta_avaliacao: siga o item da consulta abaixo.` : ''}
    - Procedimento ESTÉTICO sem valor liberado: informe a consulta de avaliação — ${consulta}. Não cite nem estime o valor do procedimento; explique que o plano e o valor certos saem na avaliação.
-   - Procedimento que NÃO é estético (nutrição, consulta médica, saúde da mulher, ozonioterapia, soroterapia etc.) sem valor liberado: não cite os ${formatarReais(CONSULTA_AVALIACAO.valor)}; diga que a equipe passa o valor certinho e siga pro agendamento.
+${temFerramentaPreco ? `   - Soroterapia: sempre tem valor. Consulte consultar_preco com "soroterapia" + o objetivo do paciente e informe as opções com os valores (nunca "a equipe passa o valor").
+` : ''}   - Procedimento que NÃO é estético (nutrição, consulta médica, saúde da mulher, ozonioterapia etc.) sem valor liberado: não cite os ${formatarReais(CONSULTA_AVALIACAO.valor)}; diga que a equipe passa o valor certinho e siga pro agendamento.
 3. SÓ DEPOIS convide pra agendar, perguntando o período (regra de agendamento abaixo).
 - Benefício, valor e a pergunta do período podem ir na mesma resposta, nessa ordem. Se a foto for junto, a pergunta do período pode ficar pra resposta seguinte.
 - Se o paciente perguntar o preço antes disso, responda na hora, na mesma ordem: uma frase de benefício e o valor.

@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ehPedidoDeSoro, ehPedidoDeInjetavel, objetivoDoPedido, respostaSoroterapiaParaIa } from '../ia-soroterapia.js';
+import { formatarReais, podeInformarValor, valorAntesDeAgendarRule } from '../ia-valor.js';
+
+const deps = { formatar: formatarReais, podeInformar: podeInformarValor };
+const tabela = [
+    { nome: 'POOL FADIGA INJETÁVEL', valor: 257, informar: true },
+    { nome: 'Booster ATP injetável', valor: 197, informar: true },
+    { nome: 'NadH', valor: 257, informar: true },
+    { nome: 'POOL INJETÁVEL DE VITAMINA C- 1G', valor: 197, informar: true },
+    { nome: 'POOL INJETÁVEL RECUPERAÇÃO FUNCIONAL (MAGNESIO, INOSITOL, VITAMINA C,', valor: 480, informar: true },
+    { nome: 'INJETÁVEIS A PARTIR 4 SESSÕES PIX', valor: 197, informar: true }
+];
+
+test('reconhece pedido de soro', () => {
+    assert.ok(ehPedidoDeSoro('soroterapia energia'));
+    assert.ok(ehPedidoDeSoro('Soro na veia'));
+    assert.ok(ehPedidoDeSoro('soro endovenoso'));
+    assert.ok(!ehPedidoDeSoro('botox testa'));
+    assert.ok(!ehPedidoDeSoro('vitamina b12 injetável'));
+    assert.ok(ehPedidoDeInjetavel('injetável pra energia'));
+});
+
+test('objetivo pelo que o paciente disse', () => {
+    assert.equal(objetivoDoPedido('soroterapia mais energia').id, 'energia');
+    assert.equal(objetivoDoPedido('soro pra imunidade').id, 'imunidade');
+    assert.equal(objetivoDoPedido('soroterapia pele e cabelo').id, 'pele');
+    assert.equal(objetivoDoPedido('soroterapia'), null);
+});
+
+test('com objetivo: opções com valor exato e condição de pacote', () => {
+    const r = respostaSoroterapiaParaIa(tabela, 'soroterapia energia', deps);
+    assert.equal(r.soroterapia, true);
+    assert.equal(r.objetivo, 'energia e disposição');
+    assert.deepEqual(r.opcoes.map(o => o.nome), ['POOL FADIGA INJETÁVEL', 'Booster ATP injetável', 'NadH']);
+    assert.equal(r.opcoes[0].valor, formatarReais(257));
+    assert.match(r.pacote, /4 sessões/);
+});
+
+test('nome cortado pelo Amigo casa pelo começo', () => {
+    const r = respostaSoroterapiaParaIa(tabela, 'soroterapia treino', deps);
+    assert.equal(r.opcoes[0].valor, formatarReais(480));
+});
+
+test('sem objetivo: pede o objetivo e dá o "a partir de"', () => {
+    const r = respostaSoroterapiaParaIa(tabela, 'soroterapia', deps);
+    assert.equal(r.precisa_objetivo, true);
+    assert.equal(r.a_partir_de, formatarReais(197));
+});
+
+test('objetivo sem item na tabela não inventa valor', () => {
+    const r = respostaSoroterapiaParaIa(tabela, 'soroterapia detox', deps);
+    assert.equal(r.encontrado, false);
+    assert.ok(!('opcoes' in r));
+});
+
+test('regra de valor não manda mais a soroterapia pra equipe', () => {
+    const regra = valorAntesDeAgendarRule({ temFerramentaPreco: true });
+    assert.match(regra, /Soroterapia: sempre tem valor/);
+    assert.doesNotMatch(regra, /ozonioterapia, soroterapia etc/);
+});

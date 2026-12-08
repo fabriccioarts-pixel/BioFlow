@@ -15,7 +15,8 @@ import path from 'path';
 import { Readable } from 'stream';
 import webpush from 'web-push';
 import { WHATSAPP_AI_NAO_REPETIR_RULE, perguntaPendenteRule } from './ia-anti-repeticao.js';
-import { respostaPrecoParaIa, valorAntesDeAgendarRule, separarHandoff } from './ia-valor.js';
+import { respostaPrecoParaIa, valorAntesDeAgendarRule, separarHandoff, formatarReais, podeInformarValor } from './ia-valor.js';
+import { ehPedidoDeSoro, ehPedidoDeInjetavel, respostaSoroterapiaParaIa } from './ia-soroterapia.js';
 import { iaRelClassificar, iaRelTs, IA_REL_ORDEM } from './ia-relatorio.js';
 import { pediuParaParar } from './followup-optout.js';
 
@@ -2182,8 +2183,15 @@ function buscarPrecoNaTabela(tabela, pedido) {
 // O que a ferramenta devolve ao modelo — ver respostaPrecoParaIa (ia-valor.js):
 // valor do procedimento até o teto (ou liberado à mão); acima disso, ou fora da
 // tabela, só a consulta de avaliação.
+// Soroterapia não é um item da tabela: vira a lista de soros do objetivo do
+// paciente, com valores (ver ia-soroterapia.js).
 async function consultarPrecoParaIa(procedimento) {
-    return respostaPrecoParaIa(buscarPrecoNaTabela(await getPrecosIa(), procedimento));
+    const tabela = await getPrecosIa();
+    const soro = { formatar: formatarReais, podeInformar: podeInformarValor };
+    if (ehPedidoDeSoro(procedimento)) return respostaSoroterapiaParaIa(tabela, procedimento, soro);
+    const busca = buscarPrecoNaTabela(tabela, procedimento);
+    if (busca.tipo !== 'achou' && ehPedidoDeInjetavel(procedimento)) return respostaSoroterapiaParaIa(tabela, procedimento, soro);
+    return respostaPrecoParaIa(busca);
 }
 
 const PRECO_TOOL_DECLARATION = {
@@ -2192,7 +2200,7 @@ const PRECO_TOOL_DECLARATION = {
     parameters: {
         type: 'OBJECT',
         properties: {
-            procedimento: { type: 'STRING', description: 'Nome do procedimento de que o paciente quer saber o valor, como na lista de serviços — pode incluir a região se ele disse (ex.: "botox testa", "limpeza de pele"). Só o nome, sem frases.' }
+            procedimento: { type: 'STRING', description: 'Nome do procedimento de que o paciente quer saber o valor, como na lista de serviços — pode incluir a região se ele disse (ex.: "botox testa", "limpeza de pele"). Para soroterapia, passe "soroterapia" + o objetivo do paciente, se ele disse (ex.: "soroterapia energia", "soroterapia imunidade"). Só o nome, sem frases.' }
         },
         required: ['procedimento']
     }
@@ -2207,6 +2215,7 @@ Você tem a ferramenta consultar_preco, que consulta a tabela de preços da clí
 - Se devolver valor_autorizado: false, NÃO cite nem estime o valor do procedimento: use a consulta de avaliação, como a regra de valor abaixo manda.
 - Se devolver ambiguo: true, pergunte ao paciente qual das opções ele quer, sem citar valores ainda.
 - Se devolver encontrado: false (sem ambiguidade), o procedimento não está na tabela: só use algum preço que o contexto acima documente como autorizado para ele; senão, use a consulta de avaliação, como a regra de valor abaixo manda.
+- Se devolver soroterapia: true, siga a "instrucao" que vier junto: com objetivo, indique 1 ou 2 opções com o valor de cada; sem objetivo, pergunte o objetivo (ou dê o "a partir de"). Soroterapia SEMPRE tem valor informado: nunca diga que a equipe passa o valor depois.
 - Não consulte de novo um procedimento cujo valor você já informou nesta conversa.`;
 
 // Mesmo ciclo de function calling da agenda (ver callGeminiWithAgendaTool),
