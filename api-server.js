@@ -19,6 +19,7 @@ import { respostaPrecoParaIa, valorAntesDeAgendarRule, separarHandoff, formatarR
 import { ehPedidoDeSoro, ehPedidoDeInjetavel, respostaSoroterapiaParaIa, foraDeLinha } from './ia-soroterapia.js';
 import { iaRelClassificar, iaRelTs, IA_REL_ORDEM } from './ia-relatorio.js';
 import { pediuParaParar } from './followup-optout.js';
+import { separarEsperando } from './conversas-esperando.js';
 
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 
@@ -14149,7 +14150,7 @@ async function gestorBriefing({ momento } = {}) {
             `SELECT COUNT(*) AS total, SUM(CASE WHEN next_send_at < ? THEN 1 ELSE 0 END) AS hoje
              FROM crm_followup_runs WHERE status IN ('agendado','enviando')`, [fimDeHojeUtc]),
         queryD1(
-            `SELECT nome, last_msg_at FROM leads
+            `SELECT nome, telefone, campaign_opt_out, last_msg_at FROM leads
              WHERE last_msg_direction = 'in' AND column_id NOT IN ('col-perdido','col-ganho') AND last_msg_at >= ?
              ORDER BY last_msg_at ASC`, [gestorUtcDe(gestorSomaDias(hoje, -7))]),
         queryD1("SELECT COUNT(*) AS n FROM leads WHERE column_id = 'col-orcado'", [])
@@ -14372,10 +14373,18 @@ async function gestorBriefing({ momento } = {}) {
     const fu = (fuRows && fuRows[0]) || {};
     marca('followups', `${_num(fu.hoje)} pra hoje · ${_num(fu.total)} ativos`);
     const agora = Date.now();
-    const aguardando = (aguardRows || []).filter(r => {
+    const aguardandoBruto = (aguardRows || []).filter(r => {
         const d = followupParseTs(r.last_msg_at);
         return d && agora - d.getTime() > 10 * 60000;
     });
+    // Ruído (reação, "obrigada", resposta automática de empresa, quem pediu pra parar)
+    // sai da conta, e o resto vem separado em hoje / dias anteriores. Ver conversas-esperando.js.
+    await gestorUltimaRecebida(aguardandoBruto, gestorUtcDe(gestorSomaDias(hoje, -8)));
+    const esperando = separarEsperando(aguardandoBruto, hoje, gestorDiaSPDe);
+    const aguardando = esperando.real;
+    const esperandoTexto = aguardando.length
+        ? `${esperando.deHoje.length} de hoje · ${esperando.anteriores.length} de dias anteriores`
+        : 'nenhuma';
     const orcados = _num(orcadoRows && orcadoRows[0] && orcadoRows[0].n);
     marca('oportunidades', `${orcados} orçamento(s) em aberto`);
 
@@ -14426,7 +14435,7 @@ async function gestorBriefing({ momento } = {}) {
     if (aguardando.length) {
         const maisAntiga = followupParseTs(aguardando[0].last_msg_at);
         const horas = maisAntiga ? Math.round((agora - maisAntiga.getTime()) / 3600000) : 0;
-        prioridades.push(`Responder ${aguardando.length} conversa(s) esperando resposta — a mais antiga (${aguardando[0].nome || 'sem nome'}) há ${horas}h.`);
+        prioridades.push(`Responder ${aguardando.length} conversa(s) esperando resposta (${esperandoTexto}) — a mais antiga (${aguardando[0].nome || 'sem nome'}) há ${horas}h.`);
     }
     for (const c of semEntrega.slice(0, 3)) if (temDadosMeta) prioridades.push(`Ver por que "${c.name}" não está entregando.`);
     if (_num(fu.hoje)) prioridades.push(`${_num(fu.hoje)} follow-up(s) saem hoje — conferir se algum lead precisa de contato humano.`);
@@ -14441,7 +14450,7 @@ async function gestorBriefing({ momento } = {}) {
     L.push(`LEADS ${momento === 'manha' ? 'DESDE ONTEM 18H' : 'DE HOJE'}: ${leadsNoite.length}`);
     for (const [o, n] of Object.entries(porOrigem).sort((a, b) => b[1] - a[1])) L.push(`  · ${o}: ${n}`);
     if (agenda) L.push(`AGENDA ${momento === 'manha' ? 'DE HOJE' : 'DE AMANHÃ'}: ${agenda.total} atendimento(s)`);
-    L.push(`CONVERSAS ESPERANDO RESPOSTA: ${aguardando.length}`);
+    L.push(`CONVERSAS ESPERANDO RESPOSTA: ${aguardando.length}${aguardando.length ? ` (${esperandoTexto})` : ''}${esperando.totalIgnoradas ? ` · ${esperando.totalIgnoradas} ignorada(s): reação, agradecimento, automática ou pediu pra parar` : ''}`);
     L.push(`FOLLOW-UPS: ${_num(fu.hoje)} hoje · ${_num(fu.total)} ativos`);
     L.push('');
     if (temDadosMeta) {
@@ -14473,7 +14482,7 @@ async function gestorBriefing({ momento } = {}) {
         temDadosMeta ? `${gestorBRL(dRef.gasto)} gastos` : null,
         `${leadsNoite.length} lead(s)`,
         cplRef ? `CPL ${gestorBRL(cplRef)}` : null,
-        aguardando.length ? `${aguardando.length} conversa(s) esperando` : null,
+        aguardando.length ? `${aguardando.length} conversa(s) esperando (${esperando.deHoje.length} de hoje)` : null,
         alertas.length ? `${alertas.length} alerta(s)` : null
     ].filter(Boolean).join(' · ');
 
@@ -14495,9 +14504,34 @@ async function gestorBriefing({ momento } = {}) {
         meta_atualizada: temDadosMeta, ultima_data_meta: ultimaDataMeta || null,
         leads_noite: { total: leadsNoite.length, por_origem: porOrigem },
         agenda, site, campanhas, criativos_fadiga: fadiga.map(c => c.nome),
-        conversas_esperando: aguardando.length, followups: { hoje: _num(fu.hoje), ativos: _num(fu.total) },
+        conversas_esperando: aguardando.length,
+        conversas_esperando_hoje: esperando.deHoje.length,
+        conversas_esperando_anteriores: esperando.anteriores.length,
+        conversas_ignoradas: esperando.ignoradas,
+        followups: { hoje: _num(fu.hoje), ativos: _num(fu.total) },
         ultimo_sync_meta: ultimoSync && ultimoSync.at
     };
+}
+
+// Coloca em cada linha (r.ultima) o texto da última mensagem recebida do paciente.
+// O telefone do lead e o das mensagens podem diferir no 9 (5561986043466 x
+// 556186043466), por isso a busca é pelas variantes. Lotes de 20 telefones
+// (até 4 variantes cada) ficam abaixo do limite de 100 variáveis do D1.
+async function gestorUltimaRecebida(rows, desdeUtc) {
+    const porVariante = new Map();
+    for (const r of rows) for (const v of phoneVariants(r.telefone)) porVariante.set(v, r);
+    for (let i = 0; i < rows.length; i += 20) {
+        const vars = [...new Set(rows.slice(i, i + 20).flatMap(r => phoneVariants(r.telefone)))];
+        if (!vars.length) continue;
+        const msgs = await queryD1(
+            `SELECT phone, message FROM wa_messages
+             WHERE direction = 'in' AND timestamp >= ? AND phone IN (${vars.map(() => '?').join(', ')})
+             ORDER BY timestamp DESC`, [desdeUtc, ...vars]);
+        for (const m of msgs || []) {
+            const r = porVariante.get(m.phone);
+            if (r && r.ultima === undefined) r.ultima = m.message;
+        }
+    }
 }
 
 // Chamado em todo /api/flow-tick. Manda o briefing uma vez de manhã e uma no fim
@@ -14712,7 +14746,13 @@ async function hojeGerarResumo(origem) {
         leads,
         leads_noite: briefing ? briefing.leads_noite : null,
         agenda_hoje: briefing && briefing.agenda ? briefing.agenda.total : null,
-        conversas_esperando: briefing ? briefing.conversas_esperando : null,
+        // Já sem ruído (reação, agradecimento, automática, pediu pra parar). Diga quantas são
+        // de hoje e quantas de dias anteriores: "esperando" sozinho parecia tudo do dia.
+        conversas_esperando: briefing ? {
+            total: briefing.conversas_esperando,
+            de_hoje: briefing.conversas_esperando_hoje,
+            de_dias_anteriores: briefing.conversas_esperando_anteriores
+        } : null,
         followups: briefing ? briefing.followups : null,
         anuncios: briefing && briefing.meta_atualizada ? {
             gasto_ontem: n.gasto, cpl_ontem: n.cpl, leads_crm_ontem: n.leads_crm,
