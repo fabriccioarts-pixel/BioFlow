@@ -2518,7 +2518,11 @@ select.form-control {
     outline: none;
 }
 
-/* Fix para as opções do select no tema escuro */
+/* Fix para as opções do select no tema escuro. Vale pra TODO select: a lista
+   aberta do Windows pinta o fundo de branco e herdava o texto claro do select
+   (ex.: filtro de campanhas em Contatos ficava ilegível). */
+select option,
+select optgroup,
 select.form-control option,
 .form-group select option {
     background-color: var(--bg-dark);
