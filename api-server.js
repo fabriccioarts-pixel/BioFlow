@@ -3750,6 +3750,15 @@ async function waChatsCacheTouch(phone, message, direction, ts = null) {
     }
 }
 
+// Conversa apagada: sem isso a foto em cache continuava mostrando a conversa
+// até a próxima reconstrução, e parecia que "apagar conversa" não funcionava.
+async function waChatsCacheMarkDeleted(phone) {
+    try {
+        await ensureWaChatEvents();
+        await queryD1("INSERT INTO wa_chat_events (phone, kind) VALUES (?, 'delete')", [String(phone)]);
+    } catch (e) { console.error('wa_chat_events: delete falhou:', e.message); }
+}
+
 async function waChatsCacheMarkRead(phonesArr) {
     try {
         await ensureWaChatEvents();
@@ -3763,6 +3772,10 @@ function mergeWaChatEvents(rows, events) {
     for (const ev of events) {
         const alvo = new Set(phoneVariants(ev.phone).map(so));
         const idx = out.findIndex(c => alvo.has(so(c.phone)));
+        if (ev.kind === 'delete') {
+            if (idx >= 0) out.splice(idx, 1);
+            continue;
+        }
         if (ev.kind === 'read') {
             if (idx >= 0) {
                 out[idx] = { ...out[idx], unread_count: 0 };
@@ -4079,6 +4092,7 @@ app.delete('/api/whatsapp/chat/:phone', async (req, res) => {
         const phonesArr = buildPhoneVariants(req.params.phone);
         const placeholders = phonesArr.map(() => '?').join(', ');
         await queryD1(`DELETE FROM wa_messages WHERE phone IN (${placeholders})`, phonesArr);
+        await waChatsCacheMarkDeleted(req.params.phone);
         res.json({ success: true });
     } catch (e) {
         console.error('Erro ao apagar conversa:', e);
@@ -4097,6 +4111,7 @@ app.delete('/api/whatsapp/chats', async (req, res) => {
             const variants = buildPhoneVariants(String(phone));
             const placeholders = variants.map(() => '?').join(', ');
             await queryD1(`DELETE FROM wa_messages WHERE phone IN (${placeholders})`, variants);
+            await waChatsCacheMarkDeleted(phone);
         }
         res.json({ success: true, deleted: phones.length });
     } catch (e) {
