@@ -28,3 +28,16 @@ test('toxina botulínica acha a pasta Botox; "bee" sozinho não basta', () => {
     assert.deepEqual(expandirSinonimos(['toxina', 'botulinica']), ['botox']);
     assert.ok(MEDIA_TOKENS_FRACOS.has('bee'));
 });
+
+test('idade da foto e pontos de idade: queixa pesa mais que idade', async () => {
+    const { idadeDaFoto, pontosIdade } = await import('../media-match.js');
+    assert.equal(idadeDaFoto('perfiloplastia queixo retraído 32 anos'), 32);
+    assert.equal(idadeDaFoto('perfiloplastia mento'), null);
+    assert.equal(idadeDaFoto('3 ml 4 anos'), null);           // número de 1 dígito não é idade de paciente
+    assert.equal(pontosIdade(32, 33), 9);
+    assert.equal(pontosIdade(32, 50), 3);
+    assert.equal(pontosIdade(25, 70), 0);
+    assert.equal(pontosIdade(null, 40), 0);
+    assert.equal(pontosIdade(40, null), 0);
+    assert.ok(pontosIdade(32, 33) < 10);                     // nunca vence uma palavra da queixa
+});

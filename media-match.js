@@ -47,3 +47,20 @@ export function quaseIgual(a, b) {
     }
     return dif + (a.length - i) + (b.length - j) <= 1;
 }
+
+// Idade da pessoa da foto, quando a clínica escreve no nome ou na legenda ("... 42 anos").
+// Pedido de 08/12/2026: o resultado mostrado tem que ser de alguém parecido com o paciente
+// (mesma queixa e idade próxima), pra ele se projetar num resultado real pra ele.
+export function idadeDaFoto(texto) {
+    const m = /(\d{2})\s*anos\b/i.exec(String(texto || ''));
+    const n = m ? Number(m[1]) : NaN;
+    return n >= 12 && n <= 90 ? n : null;
+}
+
+// Pontos de idade (0 a 9): mais perto da idade do paciente, mais pontos. A queixa vale
+// mais (10 por palavra), então a idade só desempata entre fotos da mesma queixa.
+export function pontosIdade(idadeFoto, idadePaciente) {
+    const p = Number(idadePaciente);
+    if (idadeFoto == null || !Number.isFinite(p) || p <= 0) return 0;
+    return Math.max(0, 9 - Math.floor(Math.abs(idadeFoto - p) / 3));
+}

@@ -20,7 +20,7 @@ import { ehPedidoDeSoro, ehPedidoDeInjetavel, respostaSoroterapiaParaIa, foraDeL
 import { iaRelClassificar, iaRelTs, IA_REL_ORDEM } from './ia-relatorio.js';
 import { pediuParaParar } from './followup-optout.js';
 import { separarEsperando } from './conversas-esperando.js';
-import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS } from './media-match.js';
+import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade } from './media-match.js';
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
@@ -1488,6 +1488,7 @@ REGRA DE IMAGEM DE EXEMPLO:
 Você tem a ferramenta buscar_imagem_resultado, que busca uma foto de exemplo/resultado de um procedimento na biblioteca da clínica.
 - Só use depois que o paciente já demonstrou interesse CONCRETO num procedimento específico (não na primeira ou segunda mensagem, não só por ele ter perguntado "o que vocês fazem"). O melhor momento é logo antes de informar o valor: a foto mostra o resultado e o valor vem em seguida.
 - Ao usar, em "procedimento" vai SÓ o nome do procedimento que está sendo conversado (ex.: "limpeza de pele") e em "detalhes" a região/queixa que o paciente deu (ex.: "queixo, cravos") — os detalhes ajudam a escolher a imagem certa entre várias do mesmo procedimento.
+- Perfiloplastia e procedimentos de rosto (harmonização, preenchimento, botox): ANTES de mandar foto de resultado você precisa saber a QUEIXA (o que ele quer melhorar) e a IDADE do paciente, pra mostrar o resultado de alguém parecido com ele, dentro da realidade dele. Se ainda não sabe a queixa, pergunte a queixa primeiro (não mande foto). Se sabe a queixa e não a idade, pergunte com leveza, sem comentar a idade depois. Ex.: "Pra eu te mostrar um resultado de alguém com o perfil parecido com o seu, você tem quantos anos?". Com as duas, use a ferramenta com a queixa em "detalhes" e a idade em "idade". Ao mandar, diga que é de alguém com queixa parecida (não cite a idade da pessoa da foto).
 - A imagem tem que ser DO MESMO procedimento da conversa. Nunca busque nem mande foto de outro procedimento só porque a região do corpo é parecida (ex.: cravos no queixo é limpeza de pele, não perfiloplastia).
 - Se a busca não encontrar nada (encontrada: false), NÃO invente nem diga que vai mandar uma imagem — só continue a conversa normalmente, sem mencionar a tentativa.
 - Se a busca devolver ja_enviada: true, o paciente já recebeu todas as fotos que existem desse procedimento: NÃO prometa outra foto nem "outro resultado". Siga o aviso que ela devolve.
@@ -1983,7 +1984,7 @@ const MEDIA_MATCH_REGION_WORDS = new Set([
 // jaEnviada: true pra quem chama avisar o modelo (e não mandar de novo).
 // O nome da pasta (e das pastas acima) conta como parte do nome do arquivo: as fotos
 // novas estão em pastas como "Botox" com nomes tipo "113.png". Ver media-match.js.
-async function matchMediaForProcedure(procedimentoPedido, detalhes = '', nomesJaEnviados = null) {
+async function matchMediaForProcedure(procedimentoPedido, detalhes = '', nomesJaEnviados = null, idadePaciente = null) {
     const [rows, folders] = await Promise.all([
         queryD1('SELECT id, folder_id, nome, tipo, mime, thumb_base64, legenda_padrao FROM crm_media'),
         queryD1('SELECT id, nome, parent_id FROM crm_media_folders')
@@ -1992,6 +1993,11 @@ async function matchMediaForProcedure(procedimentoPedido, detalhes = '', nomesJa
     const pedidoTokens = expandirSinonimos(tokenizeProcText(procedimentoPedido));
     const nomeTokens = pedidoTokens.filter(t => !MEDIA_MATCH_REGION_WORDS.has(t) && !MEDIA_TOKENS_FRACOS.has(t));
     const detalheTokens = [...new Set([...pedidoTokens.filter(t => MEDIA_MATCH_REGION_WORDS.has(t)), ...tokenizeProcText(detalhes)])];
+    // Paciente diz "queixo"; as fotos da clínica dizem "mento" (e vice-versa).
+    for (const [a, b] of [['queixo', 'mento'], ['boca', 'labios'], ['boca', 'labio']]) {
+        if (detalheTokens.includes(a) && !detalheTokens.includes(b)) detalheTokens.push(b);
+        else if (detalheTokens.includes(b) && !detalheTokens.includes(a)) detalheTokens.push(a);
+    }
     if (!nomeTokens.length) return null;
     const minimoNome = Math.max(1, Math.ceil(nomeTokens.length / 2));
 
@@ -2003,7 +2009,9 @@ async function matchMediaForProcedure(procedimentoPedido, detalhes = '', nomesJa
         const refLista = [...refTokens];
         const nomeHits = nomeTokens.filter(t => refTokens.has(t) || refLista.some(r => quaseIgual(t, r))).length;
         if (nomeHits < minimoNome) continue;
-        const score = nomeHits * 100 + detalheTokens.filter(t => refTokens.has(t)).length;
+        // queixa (10 por palavra) > idade parecida (0 a 9): ver pontosIdade em media-match.js
+        const score = nomeHits * 100 + detalheTokens.filter(t => refTokens.has(t)).length * 10
+            + pontosIdade(idadeDaFoto(`${m.nome || ''} ${m.legenda_padrao || ''}`), idadePaciente);
         if (score > melhorScore) { melhor = m; melhorScore = score; }
         const jaFoi = !!(nomesJaEnviados && nomesJaEnviados.has(m.nome));
         if (!jaFoi && score > melhorNovaScore) { melhorNova = m; melhorNovaScore = score; }
@@ -2049,7 +2057,8 @@ const MEDIA_TOOL_DECLARATION = {
         type: 'OBJECT',
         properties: {
             procedimento: { type: 'STRING', description: 'SÓ o nome do procedimento que está sendo conversado, como aparece na lista de serviços — ex.: "limpeza de pele", "perfiloplastia", "depilação a laser". Sem região nem queixa aqui.' },
-            detalhes: { type: 'STRING', description: 'Opcional: região do corpo/rosto e queixa que o paciente mencionou — ex.: "queixo, cravos". Serve só pra escolher a foto mais parecida ENTRE as do mesmo procedimento.' }
+            detalhes: { type: 'STRING', description: 'Região do corpo/rosto e queixa que o paciente mencionou — ex.: "queixo retraído", "nariz e boca". Serve pra escolher a foto mais parecida ENTRE as do mesmo procedimento.' },
+            idade: { type: 'NUMBER', description: 'Idade do paciente em anos, se ele já disse. Serve pra escolher o resultado de alguém com idade parecida.' }
         },
         required: ['procedimento']
     }
@@ -2279,7 +2288,7 @@ async function callGeminiWithMediaTool(systemPrompt, contents) {
 
     let midia = null, erro = null;
     try {
-        midia = await matchMediaForProcedure(fnCall.args.procedimento, fnCall.args.detalhes);
+        midia = await matchMediaForProcedure(fnCall.args.procedimento, fnCall.args.detalhes, null, fnCall.args.idade);
     } catch (e) {
         erro = e.message;
     }
@@ -2452,7 +2461,7 @@ async function callGeminiForWhatsappReply(phone) {
             // já recebeu, o modelo é AVISADO (ja_enviada) em vez de ouvir "encontrada" —
             // era isso que o fazia prometer "outro resultado" e repetir a mesma foto.
             let midia = null;
-            try { midia = await matchMediaForProcedure(args.procedimento, args.detalhes, await aiSentMediaNames(phone)); }
+            try { midia = await matchMediaForProcedure(args.procedimento, args.detalhes, await aiSentMediaNames(phone), args.idade); }
             catch (e) { /* segue sem mídia */ }
             if (midia && midia.jaEnviada) {
                 return {
