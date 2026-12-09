@@ -1204,7 +1204,50 @@ function renderChatMessageContent(msgText) {
         `;
     }
 
-    return formatWhatsAppFormatting(cleanMsgText);
+    return formatWhatsAppFormatting(cleanMsgText) + waPreviaDoLink(cleanMsgText);
+}
+
+// === LINKS: viram hyperlink e o primeiro ganha um cartão com a prévia do site ===
+const WA_URL_RE = /\b((?:https?:\/\/|www\.)[^\s<>"']+|(?:[a-z0-9-]+\.)+(?:com|com\.br|net|org|br|io|app|me|info|site|online|link|ly|gl|co)(?![a-z0-9-])(?:\/[^\s<>"']*)?)/gi;
+function waNormalizarLink(bruto) {
+    let u = String(bruto || '').replace(/[.,;:!?)\]}*_~]+$/, '');
+    const href = /^https?:\/\//i.test(u) ? u : 'https://' + u;
+    try { const x = new URL(href); if (!/^https?:$/.test(x.protocol) || !x.hostname.includes('.')) return null; return { texto: u, href: x.href }; } catch (e) { return null; }
+}
+const waPrevias = new Map(); // href -> {preview} | 'carregando'
+function waCartaoPrevia(href, p) {
+    const e = (s) => escapeHtml(String(s || ''));
+    return `<a class="wa-link-previa" href="${e(href)}" target="_blank" rel="noopener noreferrer">
+        ${p.imagem ? `<img class="wa-link-previa__img" src="${e(p.imagem)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}
+        <span class="wa-link-previa__txt">
+            <span class="wa-link-previa__titulo">${e(p.titulo || p.site)}</span>
+            ${p.descricao ? `<span class="wa-link-previa__desc">${e(p.descricao)}</span>` : ''}
+            <span class="wa-link-previa__site">${e(p.site)}</span>
+        </span>
+    </a>`;
+}
+function waPreviaDoLink(texto) {
+    if (!texto) return '';
+    WA_URL_RE.lastIndex = 0;
+    let m, link = null;
+    while ((m = WA_URL_RE.exec(String(texto)))) { if (m.index > 0 && String(texto)[m.index - 1] === '@') continue; link = waNormalizarLink(m[1]); if (link) break; }
+    if (!link) return '';
+    const cache = waPrevias.get(link.href);
+    if (cache && cache !== 'carregando') return cache.preview ? waCartaoPrevia(link.href, cache.preview) : '';
+    if (!cache) {
+        waPrevias.set(link.href, 'carregando');
+        fetch('/api/link-preview?url=' + encodeURIComponent(link.href))
+            .then(r => r.ok ? r.json() : { preview: null })
+            .catch(() => ({ preview: null }))
+            .then(j => {
+                waPrevias.set(link.href, { preview: j.preview || null });
+                if (!j.preview) return;
+                document.querySelectorAll('.wa-link-previa-espera').forEach(el => {
+                    if (el.dataset.href === link.href) el.outerHTML = waCartaoPrevia(link.href, j.preview);
+                });
+            });
+    }
+    return `<span class="wa-link-previa-espera" data-href="${escapeHtml(link.href)}"></span>`;
 }
 
 // === HELPER DE FORMATAÇÃO DE TEXTO DO WHATSAPP (B, I, S) ===
@@ -1251,8 +1294,19 @@ function escapeHtml(str) {
 function formatWhatsAppFormatting(text) {
     if (!text) return '';
 
+    // Links saem do texto antes da formatação (o _ e o * de uma URL não podem
+    // virar itálico/negrito) e voltam no fim como hyperlink.
+    const links = [];
+    let bruto = String(text).replace(WA_URL_RE, (achado, g, pos, tudo) => {
+        if (pos > 0 && tudo[pos - 1] === '@') return achado; // e-mail
+        const l = waNormalizarLink(achado);
+        if (!l) return achado;
+        links.push(l);
+        return '\u0000L' + (links.length - 1) + '\u0000' + achado.slice(l.texto.length);
+    });
+
     // Escapar tags HTML para segurança
-    let html = String(text)
+    let html = bruto
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;");
@@ -1271,6 +1325,11 @@ function formatWhatsAppFormatting(text) {
 
     // Quebras de linha
     html = html.replace(/\n/g, '<br>');
+
+    html = html.replace(/\u0000L(\d+)\u0000/g, (m, i) => {
+        const l = links[Number(i)];
+        return `<a class="wa-link" href="${escapeHtml(l.href)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">${escapeHtml(l.texto)}</a>`;
+    });
 
     return html;
 }

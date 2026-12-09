@@ -11631,3 +11631,21 @@ header { border-right: 1px solid hsl(16 28% 14%); }
 .agt-ed__erro { color: var(--accent-danger); font-size: 0.82rem; min-height: 0; }
 .agt-ed__erro:empty { display: none; }
 @media (max-width: 600px) { .agt-ed__bts { grid-template-columns: 1fr; } }
+
+
+/* Links nas mensagens do chat: hyperlink + cartão com a prévia do site */
+.wa-link { color: var(--accent-primary); text-decoration: underline; text-underline-offset: 2px; word-break: break-all; }
+.wa-link:hover { filter: brightness(1.15); }
+.wa-link-previa {
+    display: flex; flex-direction: column; margin-top: 0.5rem; border-radius: 8px; overflow: hidden;
+    background: rgba(0, 0, 0, 0.06); border-left: 3px solid var(--accent-primary);
+    color: inherit; text-decoration: none; max-width: 340px;
+}
+[data-theme="dark"] .wa-link-previa { background: rgba(255, 255, 255, 0.06); }
+.wa-link-previa:hover { background: rgba(0, 0, 0, 0.1); }
+[data-theme="dark"] .wa-link-previa:hover { background: rgba(255, 255, 255, 0.1); }
+.wa-link-previa__img { width: 100%; max-height: 180px; object-fit: cover; display: block; }
+.wa-link-previa__txt { display: flex; flex-direction: column; gap: 0.15rem; padding: 0.5rem 0.65rem; }
+.wa-link-previa__titulo { font-weight: 600; font-size: 0.84rem; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.wa-link-previa__desc { font-size: 0.78rem; opacity: 0.8; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.wa-link-previa__site { font-size: 0.72rem; opacity: 0.6; }

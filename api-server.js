@@ -14655,6 +14655,113 @@ app.post('/api/agente/acoes/:id/executar', async (req, res) => {
     }
 });
 
+// ============================================================================
+// PRÉVIA DE LINK (cartão com imagem, título e descrição do site dentro do balão)
+// Lê só as tags og:/twitter:/<title> do começo da página. Cache de 7 dias no D1.
+// Só http/https em endereço público (não deixa o servidor abrir rede interna).
+// ============================================================================
+let linkPreviewTabelaOk = false;
+async function linkPreviewTabela() {
+    if (linkPreviewTabelaOk) return;
+    await queryD1('CREATE TABLE IF NOT EXISTS link_previews (url TEXT PRIMARY KEY, data TEXT, fetched_at TEXT)');
+    linkPreviewTabelaOk = true;
+}
+function linkPreviewHostPrivado(host) {
+    const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '');
+    if (!h || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(h)) {
+        const [a, b] = h.split('.').map(Number);
+        return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
+    }
+    if (h.includes(':')) return true; // IPv6 literal: não precisa
+    return false;
+}
+async function linkPreviewEnderecoPublico(host) {
+    if (linkPreviewHostPrivado(host)) return false;
+    try {
+        const dns = await import('node:dns');
+        const ips = await dns.promises.lookup(host, { all: true });
+        return ips.length > 0 && ips.every(ip => ip.family === 4 ? !linkPreviewHostPrivado(ip.address) : !/^(::1?|f[cd]|fe8|::ffff:)/i.test(ip.address));
+    } catch (e) { return false; }
+}
+function linkPreviewDecode(s) {
+    return String(s || '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+        .replace(/&#(\d+);/g, (m, n) => { try { return String.fromCodePoint(Number(n)); } catch (e) { return m; } })
+        .replace(/&#x([0-9a-f]+);/gi, (m, n) => { try { return String.fromCodePoint(parseInt(n, 16)); } catch (e) { return m; } })
+        .replace(/\s+/g, ' ').trim();
+}
+function linkPreviewMeta(html, nomes) {
+    for (const nome of nomes) {
+        const re1 = new RegExp('<meta[^>]+(?:property|name)\\s*=\\s*["\']' + nome + '["\'][^>]*content\\s*=\\s*["\']([^"\']*)', 'i');
+        const re2 = new RegExp('<meta[^>]+content\\s*=\\s*["\']([^"\']*)["\'][^>]*(?:property|name)\\s*=\\s*["\']' + nome + '["\']', 'i');
+        const m = re1.exec(html) || re2.exec(html);
+        if (m && m[1].trim()) return linkPreviewDecode(m[1]);
+    }
+    return '';
+}
+async function linkPreviewBuscar(urlTxt) {
+    let url = new URL(urlTxt);
+    for (let salto = 0; salto < 4; salto++) {
+        if (!/^https?:$/.test(url.protocol)) return null;
+        if (!(await linkPreviewEnderecoPublico(url.hostname))) return null;
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 6000);
+        let r;
+        try {
+            r = await fetch(url.href, { redirect: 'manual', signal: ctrl.signal, headers: { 'User-Agent': 'Mozilla/5.0 (compatible; facebookexternalhit/1.1; +http://www.facebook.com/externalhit_uatext.php)', 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'pt-BR,pt;q=0.9' } });
+        } finally { clearTimeout(timer); }
+        if (r.status >= 300 && r.status < 400 && r.headers.get('location')) { url = new URL(r.headers.get('location'), url); continue; }
+        if (!r.ok || !/text\/html|xhtml/i.test(r.headers.get('content-type') || '')) return null;
+        // Lê no máximo 400 KB: as tags ficam no <head>.
+        const reader = r.body.getReader();
+        let bytes = 0; const partes = [];
+        while (bytes < 400000) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            partes.push(value); bytes += value.length;
+            if (Buffer.concat(partes.map(p => Buffer.from(p))).toString('utf8').includes('</head>')) break;
+        }
+        try { reader.cancel(); } catch (e) { /* ok */ }
+        const html = Buffer.concat(partes.map(p => Buffer.from(p))).toString('utf8');
+        const titulo = linkPreviewMeta(html, ['og:title', 'twitter:title']) || linkPreviewDecode((/<title[^>]*>([^<]*)<\/title>/i.exec(html) || [])[1]);
+        const descricao = linkPreviewMeta(html, ['og:description', 'twitter:description', 'description']);
+        let imagem = linkPreviewMeta(html, ['og:image:secure_url', 'og:image', 'twitter:image', 'twitter:image:src']);
+        if (imagem) { try { imagem = new URL(imagem, url).href; if (!/^https:/.test(imagem)) imagem = ''; } catch (e) { imagem = ''; } }
+        const site = linkPreviewMeta(html, ['og:site_name']) || url.hostname.replace(/^www\./, '');
+        if (!titulo && !descricao && !imagem) return null;
+        return { titulo: titulo.slice(0, 200), descricao: descricao.slice(0, 300), imagem: imagem.slice(0, 1000), site: site.slice(0, 100), url: url.href };
+    }
+    return null;
+}
+app.get('/api/link-preview', async (req, res) => {
+    const urlTxt = String(req.query.url || '').trim().slice(0, 2000);
+    let url;
+    try { url = new URL(urlTxt); } catch (e) { return res.status(400).json({ error: 'Link inválido.' }); }
+    if (!/^https?:$/.test(url.protocol)) return res.status(400).json({ error: 'Link inválido.' });
+    try {
+        await linkPreviewTabela();
+        const rows = await queryD1('SELECT data, fetched_at FROM link_previews WHERE url = ?', [url.href]);
+        const r0 = rows && rows[0];
+        const idadeMs = r0 ? Date.now() - Date.parse(String(r0.fetched_at).replace(' ', 'T') + 'Z') : Infinity;
+        // Achou: guarda 7 dias. Não achou: tenta de novo depois de 1 dia.
+        if (r0 && idadeMs < (r0.data ? 7 : 1) * 86400000) {
+            res.set('Cache-Control', 'private, max-age=86400');
+            return res.json({ preview: r0.data ? JSON.parse(r0.data) : null });
+        }
+        let preview = null;
+        try { preview = await linkPreviewBuscar(url.href); } catch (e) { preview = null; }
+        await queryD1(
+            "INSERT INTO link_previews (url, data, fetched_at) VALUES (?, ?, datetime('now')) ON CONFLICT(url) DO UPDATE SET data = excluded.data, fetched_at = excluded.fetched_at",
+            [url.href, preview ? JSON.stringify(preview) : null]
+        );
+        res.set('Cache-Control', 'private, max-age=86400');
+        res.json({ preview });
+    } catch (e) {
+        console.error('link-preview', e);
+        res.status(500).json({ error: 'Não deu para ler o site.' });
+    }
+});
+
 // Linha do tempo estruturada do lead (quem iniciou/finalizou atendimento,
 // abriu orçamento, mudou de etapa, recontatou, etc.) — separado das notas
 // manuais, que continuam em leads.notas.
