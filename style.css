@@ -11360,3 +11360,17 @@ header { border-right: 1px solid hsl(16 28% 14%); }
 }
 .chat-preview-ico { font-size: 0.85em; opacity: 0.75; margin-right: 0.1rem; }
 .chat-row .msg-status-icon, .chat-row__preview > i:first-child { flex-shrink: 0; }
+
+/* Destaque arredondado da conversa (passar o mouse / selecionada), como no WhatsApp:
+   o fundo fica "solto" das bordas da lista, com cantos arredondados. */
+.chat-row {
+    margin: 0 0.45rem;
+    padding-left: 0.6rem;
+    border-radius: 12px;
+}
+.chat-row__body { padding-right: 0.6rem; }
+.chat-row.is-active,
+.chat-row.is-selected { border-radius: 12px; }
+/* A linha divisória some em volta do destaque, pra não cortar o fundo arredondado. */
+.chat-row:has(+ .chat-row:hover) .chat-row__body,
+.chat-row:has(+ .chat-row.is-active) .chat-row__body { border-bottom-color: transparent; }
