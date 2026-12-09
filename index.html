@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=51">
+    <link rel="stylesheet" href="style.css?v=52">
     <script src="theme.js?v=7"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -631,7 +631,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
             </div>
         </div>
 
-        <button class="sb-icon-btn" id="ai-agent-toggle-btn" onclick="toggleAiAgentPanel()" title="Agente de IA — pergunte sobre a carteira de leads"
+        <button class="sb-icon-btn" id="ai-agent-toggle-btn" onclick="switchTab('agente')" title="Agente de IA: vendas, follow-up, campanhas e organização do funil"
             style="flex-shrink: 0;">
             <span class="lqa" data-liquid aria-hidden="true"></span>
         </button>
@@ -3065,6 +3065,30 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     </div>
 
     <!-- SEGUNDO CÉREBRO — notas da clínica que a IA consulta -->
+    <!-- AGENTE DE IA (tela cheia, conversas da equipe) -->
+    <div class="view-section" id="view-agente" style="display: none;">
+        <div class="agt-pagina" id="agt-pagina">
+            <div class="agt-lado">
+                <button class="agt-nova" onclick="agtNovaConversa()"><i class="fa-solid fa-plus"></i> Nova conversa</button>
+                <div class="agt-lista" id="agt-lista"></div>
+            </div>
+            <div class="agt-principal">
+                <div class="agt-topo">
+                    <button class="agt-topo__lista" onclick="document.getElementById('agt-pagina').classList.toggle('lista-aberta')" title="Conversas"><i class="fa-solid fa-bars"></i></button>
+                    <div class="agt-topo__nome" id="agt-cabecalho"><i class="fa-solid fa-wand-magic-sparkles"></i> Agente de IA</div>
+                </div>
+                <div class="agt-conteudo" id="agt-conteudo"></div>
+                <div class="agt-entrada">
+                    <div class="agt-entrada__caixa">
+                        <textarea id="agt-input" rows="1" placeholder="Pergunte ou peça algo ao agente..." onkeydown="agtTeclado(event)" oninput="agtAutoAltura(this)"></textarea>
+                        <button class="agt-entrada__enviar" id="agt-enviar" onclick="agtEnviar()" title="Enviar"><i class="fa-solid fa-arrow-up"></i></button>
+                    </div>
+                    <div class="agt-entrada__nota">As ações só acontecem quando alguém clica no botão. As conversas ficam visíveis para toda a equipe.</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div class="view-section" id="view-cerebro" style="display: none;">
         <div class="brn-modebar" role="tablist" aria-label="Segundo Cérebro">
             <button class="brn-mode is-active" data-mode="painel" role="tab" onclick="brnSetMode('painel')"><i class="fa-solid fa-brain"></i> Painel</button>
@@ -5636,11 +5660,12 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.min.js"></script>
     <script src="wa_chat_logic.js?v=44"></script>
     <script src="disparo-lista.js?v=1"></script>
-    <script src="app.js?v=44"></script>
+    <script src="app.js?v=45"></script>
     <script src="hoje.js?v=1"></script>
     <script src="procedimentos.js?v=2"></script>
     <script src="personalizacao.js?v=4"></script>
     <script src="flows.js?v=25"></script>
+    <script src="agente.js?v=1"></script>
 
     <!-- Menu Flutuante Global de Ações da Mensagem -->
     <!-- Menu de Contexto (botão direito) das conversas: não lido, favorito, fixar, arquivar -->

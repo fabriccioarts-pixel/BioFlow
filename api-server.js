@@ -15,6 +15,7 @@ import path from 'path';
 import { Readable } from 'stream';
 import webpush from 'web-push';
 import { WHATSAPP_AI_NAO_REPETIR_RULE, perguntaPendenteRule } from './ia-anti-repeticao.js';
+import { AGENTES, ETAPAS, ETAPAS_QUE_O_AGENTE_MOVE, TELAS, FERRAMENTAS as AGENTE_FERRAMENTAS, limparFiltros, leadPassaFiltro, descreverFiltros, validarTemplate, componentesDoTemplate, parseTags as agenteParseTags, promptDoAgente } from './agente-gestor.js';
 import { respostaPrecoParaIa, valorAntesDeAgendarRule, separarHandoff, formatarReais, podeInformarValor, CONSULTA_AVALIACAO } from './ia-valor.js';
 import { ehPedidoDeSoro, ehPedidoDeInjetavel, respostaSoroterapiaParaIa, foraDeLinha } from './ia-soroterapia.js';
 import { iaRelClassificar, iaRelTs, IA_REL_ORDEM } from './ia-relatorio.js';
@@ -14218,6 +14219,419 @@ Se a pergunta pedir algo que não está nos dados acima, diga isso claramente em
     } catch (e) {
         console.error('ai-agent/ask:', e.message);
         res.status(502).json({ error: e.message || 'Falha ao consultar o agente de IA.' });
+    }
+});
+
+// ============================================================================
+// AGENTE DE IA DA GESTÃO (tela "Agente de IA"): conversas salvas e compartilhadas
+// com a equipe, 4 agentes especializados e ações que só rodam quando alguém
+// clica no botão. A lógica pura (filtros, ferramentas, validação) está em
+// agente-gestor.js; aqui ficam o banco, a Meta e o laço com o Gemini.
+// ============================================================================
+let _agenteTabelasProntas = false;
+async function agenteTabelas() {
+    if (_agenteTabelasProntas) return;
+    await queryD1(`CREATE TABLE IF NOT EXISTS ai_agente_conversas (
+        id TEXT PRIMARY KEY, titulo TEXT, agente TEXT, criado_por TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)`);
+    await queryD1(`CREATE TABLE IF NOT EXISTS ai_agente_mensagens (
+        id TEXT PRIMARY KEY, conversa_id TEXT, role TEXT, texto TEXT, extras TEXT, autor TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP)`);
+    await queryD1(`CREATE TABLE IF NOT EXISTS ai_agente_acoes (
+        id TEXT PRIMARY KEY, conversa_id TEXT, mensagem_id TEXT, tipo TEXT, params TEXT, resumo TEXT,
+        status TEXT DEFAULT 'pendente', resultado TEXT, executado_por TEXT, executado_em TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP)`);
+    _agenteTabelasProntas = true;
+}
+const agenteId = (p) => p + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+async function agenteLerLeads() {
+    return await queryD1('SELECT id, nome, telefone, origem, owner_id, column_id, created_at, notas, tags, orcamento, last_msg_at, last_msg_direction, qualificado_em, campaign_opt_out FROM leads') || [];
+}
+
+async function agenteEtiquetas() {
+    let custom = [];
+    try {
+        const r = await queryD1("SELECT value FROM crm_settings WHERE key = 'whatsapp_custom_tags'");
+        if (r && r[0] && r[0].value) custom = JSON.parse(r[0].value) || [];
+    } catch (e) { /* sem etiquetas próprias */ }
+    const base = [
+        { id: 'sem-resposta', label: 'Sem resposta' }, { id: 'ia-qualificado', label: 'Qualificado (IA)' },
+        { id: 'descartado', label: 'Descartado' }, { id: 'urgente', label: 'Urgente' }, { id: 'aguardando', label: 'Aguardando resposta' },
+    ];
+    const mapa = new Map(base.map(t => [t.id, t.label]));
+    for (const t of Array.isArray(custom) ? custom : []) if (t && t.id) mapa.set(String(t.id), String(t.label || t.nome || t.id));
+    return mapa;
+}
+
+async function agenteTemplatesAprovados() {
+    const wabaId = process.env.META_WABA_ID, token = process.env.META_WA_ACCESS_TOKEN;
+    if (!wabaId || !token) return [];
+    const r = await fetch(`https://graph.facebook.com/v20.0/${wabaId}/message_templates?fields=name,status,category,language,components&limit=100`, { headers: { Authorization: `Bearer ${token}` } });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error?.message || 'Erro ao buscar templates');
+    return (j.data || []);
+}
+
+async function agenteResumoFunil() {
+    const leads = await agenteLerLeads();
+    const etiquetas = await agenteEtiquetas();
+    const agora = Date.now();
+    const conta = (fn) => { const m = {}; for (const l of leads) for (const k of [].concat(fn(l) || [])) if (k) m[k] = (m[k] || 0) + 1; return m; };
+    const porEtapa = conta(l => ETAPAS[l.column_id] || l.column_id);
+    const porOrigem = Object.entries(conta(l => l.origem || 'Sem origem')).sort((a, b) => b[1] - a[1]).slice(0, 10);
+    const porEtiqueta = Object.entries(conta(l => agenteParseTags(l.tags))).sort((a, b) => b[1] - a[1]).map(([id, n]) => ({ id, nome: etiquetas.get(id) || id, leads: n }));
+    const responsaveis = Object.entries(conta(l => l.owner_id || '(sem responsável)')).sort((a, b) => b[1] - a[1]);
+    const entrou = (d) => leads.filter(l => { const t = Date.parse(String(l.created_at || '').replace(' ', 'T') + 'Z'); return t && agora - t <= d * 86400000; }).length;
+    return {
+        total: leads.length,
+        por_etapa: porEtapa,
+        por_origem: Object.fromEntries(porOrigem),
+        etiquetas: porEtiqueta,
+        etiquetas_disponiveis: [...etiquetas.entries()].map(([id, nome]) => ({ id, nome })),
+        responsaveis: Object.fromEntries(responsaveis),
+        qualificados_pela_ia: leads.filter(l => l.qualificado_em).length,
+        pediram_pra_nao_receber: leads.filter(l => Number(l.campaign_opt_out) === 1).length,
+        entraram_ultimos_7_dias: entrou(7),
+        entraram_ultimos_30_dias: entrou(30),
+        clinica_falou_por_ultimo_sem_resposta: leads.filter(l => l.last_msg_direction === 'out').length,
+    };
+}
+
+async function agenteContar(filtrosBrutos) {
+    const filtros = limparFiltros(filtrosBrutos);
+    const leads = (await agenteLerLeads()).filter(l => leadPassaFiltro(l, filtros));
+    const porEtapa = {};
+    for (const l of leads) { const e = ETAPAS[l.column_id] || l.column_id; porEtapa[e] = (porEtapa[e] || 0) + 1; }
+    return { filtros, descricao: descreverFiltros(filtros), total: leads.length, aceitam_campanha: leads.filter(l => Number(l.campaign_opt_out) !== 1).length, por_etapa: porEtapa, exemplos: leads.slice(0, 5).map(l => l.nome || l.telefone) };
+}
+
+// Uma rodada de conversa: o modelo pode consultar dados (várias vezes) e propor
+// ações. As propostas são gravadas como "pendentes" e voltam como botões.
+async function rodarAgenteGestor({ conversaId, agente, historico, usuario }) {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) throw new Error('GEMINI_API_KEY não configurada no servidor.');
+    const contextoClinica = await getWhatsappAiContext().catch(() => '');
+    const hoje = new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+    const sys = promptDoAgente(agente, contextoClinica, hoje);
+    let conversa = historico.map(m => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.texto }] }));
+    const propostas = [];
+    let sugestoes = [];
+    const gruposPropostos = new Map(); // nome do grupo -> id da ação
+    let templatesCache = null;
+    const templates = async () => (templatesCache ||= await agenteTemplatesAprovados());
+
+    const rodar = async (nome, args) => {
+        try {
+            if (nome === 'resumo_funil') return await agenteResumoFunil();
+            if (nome === 'contar_leads') return await agenteContar(args.filtros);
+            if (nome === 'listar_templates') {
+                const t = (await templates()).filter(x => x.status === 'APPROVED').slice(0, 40);
+                return { templates: t.map(x => ({ nome: x.name, categoria: x.category, idioma: x.language, texto: ((x.components || []).find(c => c.type === 'BODY') || {}).text || '' })) };
+            }
+            if (nome === 'listar_grupos') {
+                const g = await queryD1('SELECT id, name, filters, created_at FROM lead_audiences ORDER BY created_at DESC LIMIT 40');
+                return { grupos: (g || []).map(x => ({ id: x.id, nome: x.name, filtros: x.filters ? JSON.parse(x.filters) : {} })) };
+            }
+            if (nome === 'analise_conversas') {
+                const r = await queryD1("SELECT value FROM crm_settings WHERE key = 'ai_insights_digest'");
+                return r && r[0] && r[0].value ? JSON.parse(r[0].value) : { aviso: 'Ainda não há análise das conversas.' };
+            }
+            if (nome === 'buscar_notas') return { trechos: (await getBrainContext(String(args.consulta || ''), 'ask')) || 'Nada nas notas sobre isso.' };
+
+            if (nome === 'propor_grupo') {
+                const c = await agenteContar(args.filtros);
+                if (!c.total) return { ok: false, motivo: 'Nenhum lead bate com esses filtros. Ajuste antes de propor.' };
+                const nomeGrupo = String(args.nome || '').trim().slice(0, 80) || 'Grupo do agente';
+                const p = { tipo: 'criar_grupo', params: { nome: nomeGrupo, filtros: c.filtros }, resumo: `Criar o grupo "${nomeGrupo}" (${c.total} leads: ${c.descricao})`, motivo: args.motivo || '' };
+                propostas.push(p); p.ref = propostas.length - 1; gruposPropostos.set(nomeGrupo.toLowerCase(), p.ref);
+                return { ok: true, total: c.total, aviso: 'Vai aparecer como botão. Não repita a proposta no texto.' };
+            }
+            if (nome === 'propor_template') {
+                const v = validarTemplate(args);
+                if (!v.ok) return { ok: false, motivo: v.motivo };
+                const existe = (await templates()).some(x => x.name === v.template.nome);
+                if (existe) return { ok: false, motivo: `Já existe um template chamado ${v.template.nome}. Use outro nome.` };
+                propostas.push({ tipo: 'criar_template', params: v.template, resumo: `Enviar o template "${v.template.nome}" para aprovação da Meta (${v.template.categoria === 'UTILITY' ? 'utilidade' : 'marketing'})` });
+                return { ok: true, nome: v.template.nome, aviso: 'Vai aparecer como prévia com botão. A Meta costuma aprovar em minutos ou poucas horas.' };
+            }
+            if (nome === 'propor_disparo') {
+                const nomeGrupo = String(args.grupo || '').trim();
+                let grupoId = null, refGrupo = null;
+                if (gruposPropostos.has(nomeGrupo.toLowerCase())) refGrupo = gruposPropostos.get(nomeGrupo.toLowerCase());
+                else {
+                    const g = await queryD1('SELECT id, name FROM lead_audiences WHERE lower(name) = lower(?) LIMIT 1', [nomeGrupo]);
+                    if (!g || !g[0]) return { ok: false, motivo: `Não achei o grupo "${nomeGrupo}". Proponha o grupo primeiro.` };
+                    grupoId = g[0].id;
+                }
+                let template = null;
+                if (args.template) {
+                    const t = (await templates()).find(x => x.name === String(args.template).trim());
+                    if (t && t.status === 'APPROVED') template = `${t.name}|${t.language}`;
+                }
+                propostas.push({ tipo: 'abrir_disparo', params: { grupo_id: grupoId, grupo_ref: refGrupo, grupo_nome: nomeGrupo, template }, resumo: `Abrir o disparo para "${nomeGrupo}"${template ? ` com o template ${args.template}` : ''}` });
+                return { ok: true, aviso: template ? 'Botão criado. O envio ainda passa pela tela de confirmação de custo.' : 'Botão criado. O template ainda não está aprovado: a pessoa escolhe o template na tela de disparo quando ele for aprovado.' };
+            }
+            if (nome === 'propor_mover_leads') {
+                const para = String(args.para_etapa || '');
+                if (!ETAPAS_QUE_O_AGENTE_MOVE.includes(para)) return { ok: false, motivo: 'Só posso mover para Entrada, Contatado, Orçado ou Follow Up.' };
+                const c = await agenteContar(args.filtros);
+                if (!c.total) return { ok: false, motivo: 'Nenhum lead bate com esses filtros.' };
+                propostas.push({ tipo: 'mover_leads', params: { filtros: c.filtros, para_etapa: para }, resumo: `Mover ${c.total} leads (${c.descricao}) para ${ETAPAS[para]}`, motivo: args.motivo || '' });
+                return { ok: true, total: c.total };
+            }
+            if (nome === 'propor_etiqueta') {
+                const etiquetas = await agenteEtiquetas();
+                const tag = String(args.etiqueta || '').trim();
+                if (!etiquetas.has(tag)) return { ok: false, motivo: `A etiqueta "${tag}" não existe. Use um id de etiquetas_disponiveis.` };
+                const c = await agenteContar(args.filtros);
+                if (!c.total) return { ok: false, motivo: 'Nenhum lead bate com esses filtros.' };
+                propostas.push({ tipo: 'etiquetar', params: { filtros: c.filtros, etiqueta: tag }, resumo: `Etiquetar ${c.total} leads (${c.descricao}) com "${etiquetas.get(tag)}"`, motivo: args.motivo || '' });
+                return { ok: true, total: c.total };
+            }
+            if (nome === 'propor_abrir_tela') {
+                const tela = String(args.tela || '');
+                if (!TELAS[tela]) return { ok: false, motivo: 'Tela desconhecida.' };
+                propostas.push({ tipo: 'abrir_tela', params: { tela }, resumo: String(args.rotulo || `Abrir ${TELAS[tela]}`).slice(0, 60) });
+                return { ok: true };
+            }
+            if (nome === 'sugerir_perguntas') {
+                sugestoes = (Array.isArray(args.perguntas) ? args.perguntas : []).map(x => String(x).trim().slice(0, 90)).filter(Boolean).slice(0, 3);
+                return { ok: true };
+            }
+            return { erro: 'Ferramenta desconhecida.' };
+        } catch (e) {
+            return { erro: e.message || 'Falhou.' };
+        }
+    };
+
+    let texto = '';
+    for (let rodada = 0; rodada < 8; rodada++) {
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${COPILOT_MODEL}:generateContent`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
+            body: JSON.stringify({
+                systemInstruction: { parts: [{ text: sys }] },
+                contents: conversa,
+                tools: [{ functionDeclarations: AGENTE_FERRAMENTAS }],
+                generationConfig: { temperature: 0.5, maxOutputTokens: 4096 }
+            })
+        });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error ? j.error.message : 'Erro na API do Gemini');
+        const parts = j.candidates?.[0]?.content?.parts || [];
+        const chamadas = parts.filter(p => p.functionCall);
+        const t = parts.map(p => p.text || '').join('').trim();
+        if (t) texto = t;
+        if (!chamadas.length) break;
+        const respostas = [];
+        for (const p of chamadas) respostas.push({ functionResponse: { name: p.functionCall.name, response: await rodar(p.functionCall.name, p.functionCall.args || {}) } });
+        conversa = [...conversa, { role: 'model', parts }, { role: 'user', parts: respostas }];
+    }
+    if (!texto && propostas.length) texto = 'Preparei as ações abaixo. Confira e clique para confirmar.';
+    if (!texto) texto = 'Não consegui montar uma resposta agora. Tente perguntar de outro jeito.';
+    texto = texto.replace(/\s*`?\[[A-Z]_[^\]]{2,60}\]`?/g, ''); // tira referências tipo [P_plano-de-acao]
+
+    // Grava a resposta e as ações (o disparo aponta pro id real da ação do grupo).
+    const msgId = agenteId('m');
+    const idsAcoes = [];
+    for (const p of propostas) {
+        const id = agenteId('a');
+        p.id = id;
+        idsAcoes.push(id);
+    }
+    for (const p of propostas) {
+        if (p.tipo === 'abrir_disparo' && p.params.grupo_ref !== null && p.params.grupo_ref !== undefined) {
+            p.params.grupo_acao_id = propostas[p.params.grupo_ref]?.id || null;
+        }
+        if (p.params) delete p.params.grupo_ref;
+        await queryD1('INSERT INTO ai_agente_acoes (id, conversa_id, mensagem_id, tipo, params, resumo) VALUES (?, ?, ?, ?, ?, ?)',
+            [p.id, conversaId, msgId, p.tipo, JSON.stringify({ ...p.params, motivo: p.motivo || undefined }), p.resumo]);
+    }
+    await queryD1('INSERT INTO ai_agente_mensagens (id, conversa_id, role, texto, extras, autor) VALUES (?, ?, ?, ?, ?, ?)',
+        [msgId, conversaId, 'assistant', texto, JSON.stringify({ acoes: idsAcoes, sugestoes }), 'agente']);
+    return msgId;
+}
+
+async function agenteConversaCompleta(id) {
+    const c = await queryD1('SELECT * FROM ai_agente_conversas WHERE id = ?', [id]);
+    if (!c || !c[0]) return null;
+    const msgs = await queryD1('SELECT id, role, texto, extras, autor, created_at FROM ai_agente_mensagens WHERE conversa_id = ? ORDER BY created_at ASC, rowid ASC', [id]);
+    const acoes = await queryD1('SELECT id, mensagem_id, tipo, params, resumo, status, resultado, executado_por, executado_em FROM ai_agente_acoes WHERE conversa_id = ?', [id]);
+    return {
+        conversa: c[0],
+        mensagens: (msgs || []).map(m => ({ ...m, extras: m.extras ? JSON.parse(m.extras) : {} })),
+        acoes: (acoes || []).map(a => ({ ...a, params: a.params ? JSON.parse(a.params) : {} })),
+    };
+}
+
+async function agenteResponder(req, res, conversaId, texto) {
+    const usuario = req.user?.username || null;
+    await queryD1('INSERT INTO ai_agente_mensagens (id, conversa_id, role, texto, extras, autor) VALUES (?, ?, ?, ?, ?, ?)', [agenteId('m'), conversaId, 'user', texto, '{}', usuario]);
+    const c = await queryD1('SELECT agente FROM ai_agente_conversas WHERE id = ?', [conversaId]);
+    const historico = await queryD1('SELECT role, texto FROM ai_agente_mensagens WHERE conversa_id = ? ORDER BY created_at ASC, rowid ASC', [conversaId]);
+    try {
+        await rodarAgenteGestor({ conversaId, agente: c && c[0] ? c[0].agente : '', historico: (historico || []).slice(-16), usuario });
+    } catch (e) {
+        console.error('agente:', e.message);
+        await queryD1('INSERT INTO ai_agente_mensagens (id, conversa_id, role, texto, extras, autor) VALUES (?, ?, ?, ?, ?, ?)', [agenteId('m'), conversaId, 'assistant', 'Não consegui responder agora (' + (e.message || 'erro') + '). Tente de novo em instantes.', '{}', 'agente']);
+    }
+    await queryD1('UPDATE ai_agente_conversas SET updated_at = CURRENT_TIMESTAMP WHERE id = ?', [conversaId]);
+    res.json(await agenteConversaCompleta(conversaId));
+}
+
+app.get('/api/agente/agentes', (req, res) => {
+    res.json({ agentes: Object.values(AGENTES).map(({ foco, ...a }) => a) });
+});
+
+app.get('/api/agente/conversas', async (req, res) => {
+    try {
+        await agenteTabelas();
+        const rows = await queryD1('SELECT id, titulo, agente, criado_por, created_at, updated_at FROM ai_agente_conversas ORDER BY updated_at DESC LIMIT 200');
+        res.json({ conversas: rows || [] });
+    } catch (e) { console.error(e); res.status(500).json({ error: 'Erro ao listar conversas.' }); }
+});
+
+app.get('/api/agente/conversas/:id', async (req, res) => {
+    try {
+        await agenteTabelas();
+        const c = await agenteConversaCompleta(req.params.id);
+        if (!c) return res.status(404).json({ error: 'Conversa não encontrada.' });
+        res.json(c);
+    } catch (e) { console.error(e); res.status(500).json({ error: 'Erro ao abrir conversa.' }); }
+});
+
+app.post('/api/agente/conversas', async (req, res) => {
+    try {
+        if (!copilotThrottle(req, res)) return;
+        await agenteTabelas();
+        const texto = String(req.body?.texto || '').trim().slice(0, 2000);
+        if (!texto) return res.status(400).json({ error: 'Escreva uma mensagem.' });
+        const agente = AGENTES[req.body?.agente] ? req.body.agente : '';
+        const id = agenteId('c');
+        const titulo = texto.replace(/\s+/g, ' ').slice(0, 70);
+        await queryD1('INSERT INTO ai_agente_conversas (id, titulo, agente, criado_por) VALUES (?, ?, ?, ?)', [id, titulo, agente, req.user?.username || null]);
+        await agenteResponder(req, res, id, texto);
+    } catch (e) { console.error(e); res.status(500).json({ error: 'Erro ao falar com o agente.' }); }
+});
+
+app.post('/api/agente/conversas/:id/mensagens', async (req, res) => {
+    try {
+        if (!copilotThrottle(req, res)) return;
+        await agenteTabelas();
+        const texto = String(req.body?.texto || '').trim().slice(0, 2000);
+        if (!texto) return res.status(400).json({ error: 'Escreva uma mensagem.' });
+        const c = await queryD1('SELECT id FROM ai_agente_conversas WHERE id = ?', [req.params.id]);
+        if (!c || !c[0]) return res.status(404).json({ error: 'Conversa não encontrada.' });
+        await agenteResponder(req, res, req.params.id, texto);
+    } catch (e) { console.error(e); res.status(500).json({ error: 'Erro ao falar com o agente.' }); }
+});
+
+app.patch('/api/agente/conversas/:id', async (req, res) => {
+    try {
+        const titulo = String(req.body?.titulo || '').trim().slice(0, 80);
+        if (!titulo) return res.status(400).json({ error: 'Título vazio.' });
+        await queryD1('UPDATE ai_agente_conversas SET titulo = ? WHERE id = ?', [titulo, req.params.id]);
+        res.json({ success: true });
+    } catch (e) { res.status(500).json({ error: 'Erro ao renomear.' }); }
+});
+
+app.delete('/api/agente/conversas/:id', async (req, res) => {
+    try {
+        await queryD1('DELETE FROM ai_agente_acoes WHERE conversa_id = ?', [req.params.id]);
+        await queryD1('DELETE FROM ai_agente_mensagens WHERE conversa_id = ?', [req.params.id]);
+        await queryD1('DELETE FROM ai_agente_conversas WHERE id = ?', [req.params.id]);
+        res.json({ success: true });
+    } catch (e) { res.status(500).json({ error: 'Erro ao apagar.' }); }
+});
+
+// Executa UMA ação proposta, com os parâmetros gravados na hora da proposta
+// (o navegador não escolhe o que roda, só qual botão foi clicado).
+async function agenteExecutarAcao(acao, usuario) {
+    const p = acao.params || {};
+    if (acao.tipo === 'criar_grupo') {
+        await ensureAudienceFiltersColumn();
+        const id = Date.now().toString();
+        await queryD1('INSERT INTO lead_audiences (id, name, owner_id, origem, date_start, date_end, has_schedule, filters) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            [id, p.nome, p.filtros.owner && p.filtros.owner !== '__none' ? p.filtros.owner : '', p.filtros.origem || '', '', '', 0, JSON.stringify(p.filtros)]);
+        return { texto: `Grupo "${p.nome}" criado.`, grupo_id: id };
+    }
+    if (acao.tipo === 'criar_template') {
+        const wabaId = process.env.META_WABA_ID, token = process.env.META_WA_ACCESS_TOKEN;
+        if (!wabaId || !token) throw new Error('WhatsApp não configurado no servidor.');
+        const r = await fetch(`https://graph.facebook.com/v20.0/${wabaId}/message_templates`, {
+            method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: p.nome, language: 'pt_BR', category: p.categoria, components: componentesDoTemplate(p) })
+        });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error?.error_user_msg || j.error?.message || 'A Meta recusou o template.');
+        return { texto: `Template "${p.nome}" enviado para aprovação (status: ${j.status || 'em análise'}).` };
+    }
+    if (acao.tipo === 'mover_leads' || acao.tipo === 'etiquetar') {
+        const alvo = (await agenteLerLeads()).filter(l => leadPassaFiltro(l, limparFiltros(p.filtros)));
+        if (!alvo.length) return { texto: 'Nenhum lead bate mais com esses filtros. Nada mudou.' };
+        if (acao.tipo === 'mover_leads') {
+            if (!ETAPAS_QUE_O_AGENTE_MOVE.includes(p.para_etapa)) throw new Error('Etapa não permitida.');
+            const limpa = p.para_etapa === 'col-perdido' ? ', qualificado_em = NULL' : '';
+            for (let i = 0; i < alvo.length; i += 90) {
+                const ids = alvo.slice(i, i + 90).map(l => l.id);
+                await queryD1(`UPDATE leads SET column_id = ?${limpa} WHERE id IN (${ids.map(() => '?').join(',')})`, [p.para_etapa, ...ids]);
+            }
+            return { texto: `${alvo.length} leads movidos para ${ETAPAS[p.para_etapa]}.`, total: alvo.length };
+        }
+        const grupos = new Map();
+        for (const l of alvo) {
+            const tags = agenteParseTags(l.tags);
+            if (tags.includes(p.etiqueta)) continue;
+            const novo = [...tags, p.etiqueta].join(',');
+            if (!grupos.has(novo)) grupos.set(novo, []);
+            grupos.get(novo).push(l.id);
+        }
+        let n = 0;
+        for (const [novo, ids] of grupos) {
+            for (let i = 0; i < ids.length; i += 90) {
+                const lote = ids.slice(i, i + 90);
+                await queryD1(`UPDATE leads SET tags = ? WHERE id IN (${lote.map(() => '?').join(',')})`, [novo, ...lote]);
+                n += lote.length;
+            }
+        }
+        return { texto: `Etiqueta colocada em ${n} leads${alvo.length - n ? ` (${alvo.length - n} já tinham)` : ''}.`, total: n };
+    }
+    if (acao.tipo === 'abrir_disparo') {
+        let grupoId = p.grupo_id;
+        if (!grupoId && p.grupo_acao_id) {
+            const g = await queryD1('SELECT id, status, params, resultado FROM ai_agente_acoes WHERE id = ?', [p.grupo_acao_id]);
+            const ga = g && g[0];
+            if (ga && ga.status === 'feito') grupoId = JSON.parse(ga.resultado || '{}').grupo_id;
+            else if (ga) {
+                const r = await agenteExecutarAcao({ ...ga, params: JSON.parse(ga.params || '{}') }, usuario);
+                await queryD1("UPDATE ai_agente_acoes SET status = 'feito', resultado = ?, executado_por = ?, executado_em = CURRENT_TIMESTAMP WHERE id = ?", [JSON.stringify(r), usuario, ga.id]);
+                grupoId = r.grupo_id;
+            }
+        }
+        if (!grupoId) throw new Error('O grupo desse disparo não existe mais.');
+        return { texto: 'Tela de disparo aberta.', abrir: { tela: 'campanhas', grupo_id: grupoId, template: p.template || null } };
+    }
+    if (acao.tipo === 'abrir_tela') return { texto: '', abrir: { tela: p.tela } };
+    throw new Error('Ação desconhecida.');
+}
+
+app.post('/api/agente/acoes/:id/executar', async (req, res) => {
+    try {
+        await agenteTabelas();
+        const rows = await queryD1('SELECT * FROM ai_agente_acoes WHERE id = ?', [req.params.id]);
+        const acao = rows && rows[0];
+        if (!acao) return res.status(404).json({ error: 'Ação não encontrada.' });
+        const repetivel = acao.tipo === 'abrir_tela' || acao.tipo === 'abrir_disparo';
+        if (acao.status === 'feito' && !repetivel) return res.status(409).json({ error: 'Essa ação já foi feita.' });
+        const usuario = req.user?.username || null;
+        const r = await agenteExecutarAcao({ ...acao, params: JSON.parse(acao.params || '{}') }, usuario);
+        await queryD1("UPDATE ai_agente_acoes SET status = 'feito', resultado = ?, executado_por = ?, executado_em = CURRENT_TIMESTAMP WHERE id = ?", [JSON.stringify(r), usuario, acao.id]);
+        res.json({ success: true, resultado: r });
+    } catch (e) {
+        console.error('agente acao:', e.message);
+        await queryD1("UPDATE ai_agente_acoes SET status = 'erro', resultado = ? WHERE id = ?", [JSON.stringify({ texto: e.message }), req.params.id]).catch(() => {});
+        res.status(400).json({ error: e.message || 'Não foi possível fazer essa ação.' });
     }
 });
 

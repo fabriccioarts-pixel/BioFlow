@@ -1015,7 +1015,7 @@ function rowMatchesSegment(row, f) {
     if (!f) return true;
     const lead = row.lead;
     if (f.status === 'sem_lead') return !lead;
-    if (!lead && (f.etapa || f.origem || f.owner || f.tag || f.campaign || f.status || f.agendado)) return false;
+    if (!lead && (f.etapa || f.origem || f.owner || f.tag || f.campaign || f.status || f.agendado || f.ultimo || f.texto)) return false;
     if (f.etapa && (lead.column || lead.column_id) !== f.etapa) return false;
     if (f.origem && (lead.origem || '') !== f.origem) return false;
     if (f.owner === '__none' && lead.owner_id) return false;
@@ -1038,6 +1038,20 @@ function rowMatchesSegment(row, f) {
         if (f.last === '30' && dias > 30) return false;
         if (f.last === 'gt30' && dias <= 30) return false;
         if (f.last === 'gt90' && dias <= 90) return false;
+    }
+    // Filtros dos grupos criados pelo Agente de IA (agente-gestor.js usa o mesmo critério).
+    if (f.sem_contato_min !== undefined || f.sem_contato_max !== undefined) {
+        const t = row.last ? Date.parse(String(row.last).replace(' ', 'T') + (/[Z+]/.test(String(row.last)) ? '' : 'Z')) : NaN;
+        if (!t) return false;
+        const dias = Math.floor((Date.now() - t) / 86400000);
+        if (f.sem_contato_min !== undefined && dias < Number(f.sem_contato_min)) return false;
+        if (f.sem_contato_max !== undefined && dias > Number(f.sem_contato_max)) return false;
+    }
+    if (f.ultimo === 'clinica' && lead.last_msg_direction !== 'out') return false;
+    if (f.ultimo === 'paciente' && lead.last_msg_direction !== 'in') return false;
+    if (f.texto) {
+        const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        if (!norm([lead.nome, lead.notas, lead.orcamento].join(' ')).includes(norm(f.texto))) return false;
     }
     return true;
 }
@@ -4387,6 +4401,7 @@ function switchTab(tabId) {
         midias: 'Mídias',
         procedimentos: 'Procedimentos',
         cerebro: 'Segundo Cérebro',
+        agente: 'Agente de IA',
         historico: 'Financeiro',
     };
     if (tabTitles[tabId]) document.title = 'Natuclinic CRM · ' + tabTitles[tabId];
@@ -4446,6 +4461,9 @@ function switchTab(tabId) {
     if(midiasView) midiasView.style.display = 'none';
     const cerebroView = document.getElementById('view-cerebro');
     if(cerebroView) cerebroView.style.display = 'none';
+    const agenteView = document.getElementById('view-agente');
+    if (agenteView) agenteView.style.display = 'none';
+    document.getElementById('ai-agent-toggle-btn')?.classList.toggle('active', tabId === 'agente');
     const procedimentosView = document.getElementById('view-procedimentos');
     if(procedimentosView) procedimentosView.style.display = 'none';
 
@@ -4466,7 +4484,10 @@ function switchTab(tabId) {
         if(el) el.style.display = 'none';
     });
     
-    if (tabId === 'hoje') {
+    if (tabId === 'agente') {
+        if (agenteView) agenteView.style.display = 'flex';
+        if (typeof abrirAgente === 'function') abrirAgente();
+    } else if (tabId === 'hoje') {
         if (hojeView) hojeView.style.display = 'flex';
         if (typeof carregarHoje === 'function') carregarHoje();
     } else if(tabId === 'kanban') {
