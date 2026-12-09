@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=43">
+    <link rel="stylesheet" href="style.css?v=44">
     <script src="theme.js?v=7"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -4268,6 +4268,13 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                             <i class="fa-solid fa-bolt-lightning" style="color: #fbbf24; font-size: 1rem;"></i>
                             Respostas Rápidas (/)
                         </div>
+                        <div onclick="toggleAttachMenu(); openPixModal();"
+                            style="padding: 0.75rem 1rem; cursor: pointer; display: flex; align-items: center; gap: 0.7rem; font-size: 0.85rem; color: var(--text-main); font-weight: 500; transition: 0.15s;"
+                            onmouseover="this.style.background='rgba(255,255,255,0.08)'"
+                            onmouseout="this.style.background='transparent'">
+                            <i class="fa-brands fa-pix" style="color: #32bcad; font-size: 1rem;"></i>
+                            Cobrar com Pix
+                        </div>
                         <div onclick="toggleAttachMenu(); openTemplateModal();"
                             style="padding: 0.75rem 1rem; cursor: pointer; display: flex; align-items: center; gap: 0.7rem; font-size: 0.85rem; color: var(--text-main); font-weight: 500; transition: 0.15s;"
                             onmouseover="this.style.background='rgba(255,255,255,0.08)'"
@@ -4625,6 +4632,72 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                 <button class="btn-cancel"
                     onclick="document.getElementById('modalNewChat').classList.remove('active')">Cancelar</button>
                 <button class="btn-save" onclick="startNewChat()"><i class="fa-brands fa-whatsapp"></i> Iniciar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Cobrar com Pix -->
+    <div class="modal-overlay" id="modalSendPix">
+        <div class="modal pixm-modal" role="dialog" aria-modal="true" aria-labelledby="pixm-title">
+            <div class="stx-head">
+                <span class="stx-head-icon pixm-head-icon" aria-hidden="true"><i class="fa-brands fa-pix"></i></span>
+                <div>
+                    <h2 id="pixm-title">Cobrar com Pix</h2>
+                    <p class="stx-sub">O paciente recebe o valor e o código Pix copia e cola. É só copiar e pagar no app do banco.</p>
+                </div>
+            </div>
+
+            <div class="pixm-body">
+                <div class="pixm-recebedor" id="pixm-recebedor">
+                    <span class="pixm-recebedor-txt" id="pixm-recebedor-txt">Carregando chave Pix…</span>
+                    <button type="button" class="pixm-link" id="pixm-edit-btn" onclick="pixmToggleConfig(true)">Alterar</button>
+                </div>
+
+                <div class="pixm-config" id="pixm-config" hidden>
+                    <label class="pixm-field">
+                        <span>Chave Pix da clínica</span>
+                        <input type="text" id="pixm-chave" placeholder="CNPJ, CPF, e-mail, telefone ou chave aleatória" autocomplete="off">
+                    </label>
+                    <div class="pixm-row">
+                        <label class="pixm-field">
+                            <span>Nome do recebedor</span>
+                            <input type="text" id="pixm-nome" placeholder="Como aparece no banco" maxlength="60">
+                        </label>
+                        <label class="pixm-field pixm-field-sm">
+                            <span>Cidade</span>
+                            <input type="text" id="pixm-cidade" placeholder="Brasília" maxlength="40">
+                        </label>
+                    </div>
+                    <div class="pixm-config-actions">
+                        <button type="button" class="pixm-link" id="pixm-config-cancel" onclick="pixmToggleConfig(false)">Cancelar</button>
+                        <button type="button" class="btn-save pixm-save-cfg" onclick="pixmSaveConfig()">Salvar chave</button>
+                    </div>
+                </div>
+
+                <div class="pixm-row">
+                    <label class="pixm-field pixm-field-sm">
+                        <span>Valor</span>
+                        <div class="pixm-money"><em>R$</em><input type="text" id="pixm-valor" inputmode="decimal" placeholder="0,00" oninput="pixmPreview()"></div>
+                    </label>
+                    <label class="pixm-field">
+                        <span>Referente a</span>
+                        <input type="text" id="pixm-item" placeholder="Ex.: Limpeza de pele" maxlength="60" oninput="pixmPreview()">
+                    </label>
+                </div>
+
+                <div class="pixm-preview-wrap">
+                    <span class="pixm-preview-label">Como o paciente vê</span>
+                    <div class="pixm-preview" id="pixm-preview"></div>
+                </div>
+
+                <p class="pixm-msg" id="pixm-msg" role="status"></p>
+            </div>
+
+            <div class="modal-actions">
+                <button class="btn-cancel" onclick="closePixModal()">Cancelar</button>
+                <button type="button" class="btn-save" id="pixm-send-btn" onclick="sendPixCharge()" disabled>
+                    <i class="fa-brands fa-pix"></i> Enviar Pix
+                </button>
             </div>
         </div>
     </div>
@@ -5553,7 +5626,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <!-- Scripts da Aplicação -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
     <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.min.js"></script>
-    <script src="wa_chat_logic.js?v=37"></script>
+    <script src="wa_chat_logic.js?v=38"></script>
     <script src="disparo-lista.js?v=1"></script>
     <script src="app.js?v=44"></script>
     <script src="hoje.js?v=1"></script>

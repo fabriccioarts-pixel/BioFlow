@@ -24,6 +24,7 @@ import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idade
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
+import { gerarPixCopiaECola, normalizarChavePix, montarPedidoPixWhatsapp } from './pix.js';
 
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 
@@ -1151,6 +1152,73 @@ async function sendWhatsappTextInternal(to, text, sentBy = 'ia') {
         await queryD1(`UPDATE leads SET last_msg_at = CURRENT_TIMESTAMP, last_msg_direction = 'out' WHERE telefone IN (${v.map(() => '?').join(', ')})`, v);
     } catch (e) {}
     return resultJson;
+}
+
+// ===== Cobrança Pix (chave da clínica, código copia e cola com o valor) =====
+async function getPixConfig() {
+    try {
+        const rows = await queryD1("SELECT value FROM crm_settings WHERE key = 'pix_config'");
+        const c = rows && rows[0] && rows[0].value ? JSON.parse(rows[0].value) : null;
+        return c && c.chave ? c : null;
+    } catch (e) { return null; }
+}
+
+const formatarBRL = (v) => 'R$ ' + Number(v).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+const ROTULO_CHAVE = { CPF: 'CPF', CNPJ: 'CNPJ', EMAIL: 'E-mail', PHONE: 'Telefone', EVP: 'Chave aleatória' };
+
+// Texto que fica no histórico (e que a IA lê): o balão do CRM desenha a partir dele.
+function textoPixParaHistorico({ valor, item, nome, tipo, chave, codigo }) {
+    return `💠 _Cobrança Pix_\nValor: ${formatarBRL(valor)}\nItem: ${item}\nRecebedor: ${nome}\nChave (${ROTULO_CHAVE[tipo] || tipo}): ${chave}\nCódigo: ${codigo}`;
+}
+
+// Manda a cobrança Pix: primeiro como cartão de pagamento do WhatsApp (botão
+// "Copiar código Pix"); se a Meta recusar esse formato, cai pra texto, com o
+// código sozinho numa mensagem pra o paciente segurar e copiar.
+async function sendWhatsappPixInternal(to, { valor, item }, sentBy) {
+    const phone_id = process.env.META_WA_PHONE_ID;
+    const token = process.env.META_WA_ACCESS_TOKEN;
+    if (!phone_id || !token) throw new Error('Credenciais do WhatsApp não configuradas no servidor.');
+    const cfg = await getPixConfig();
+    if (!cfg) throw new Error('Cadastre a chave Pix da clínica antes de cobrar.');
+    const nomeItem = String(item || '').trim() || 'Atendimento Natuclinic';
+    const pix = gerarPixCopiaECola({ chave: cfg.chave, nome: cfg.nome, cidade: cfg.cidade, valor, descricao: nomeItem });
+    const texto = `Segue o Pix de ${formatarBRL(valor)} referente a ${nomeItem} 💚\nToque em "Copiar código Pix" e cole no app do seu banco, na opção Pix Copia e Cola.`;
+
+    let sendRes = await postMetaMessage(phone_id, token, montarPedidoPixWhatsapp({
+        to, codigo: pix.codigo, chave: pix.chave, tipo: pix.tipo, nomeRecebedor: cfg.nome,
+        valor, itemNome: nomeItem, texto, txid: pix.txid
+    }));
+    let formato = 'cartao';
+    if (!sendRes.ok) {
+        const erroCartao = sendRes.resultJson && sendRes.resultJson.error && sendRes.resultJson.error.message;
+        console.warn('Pix: cartão de pagamento recusado pela Meta, enviando como texto.', erroCartao);
+        formato = 'texto';
+        const intro = `Segue o Pix de ${formatarBRL(valor)} referente a ${nomeItem} 💚\nRecebedor: ${cfg.nome}\n\nCopie o código da próxima mensagem e cole no app do seu banco, na opção Pix Copia e Cola.`;
+        sendRes = await postMetaMessage(phone_id, token, { messaging_product: 'whatsapp', to, type: 'text', text: { body: intro } });
+        if (sendRes.ok) {
+            const to2 = sendRes.usedTo || to;
+            const r2 = await postMetaMessage(phone_id, token, { messaging_product: 'whatsapp', to: to2, type: 'text', text: { body: pix.codigo } });
+            if (!r2.ok) sendRes = r2;
+        }
+    }
+    const resultJson = sendRes.resultJson;
+    if (!sendRes.ok) throw new Error(resultJson.error ? resultJson.error.message : 'Erro desconhecido na Meta API');
+    const finalTo = (resultJson.contacts && resultJson.contacts[0] && resultJson.contacts[0].wa_id) || sendRes.usedTo || to;
+    if (finalTo !== to) await migrateChatPhone(to, finalTo);
+
+    const historico = textoPixParaHistorico({ valor, item: nomeItem, nome: cfg.nome, tipo: pix.tipo, chave: pix.chave, codigo: pix.codigo });
+    const msg_id = resultJson.messages ? resultJson.messages[0].id : Date.now().toString();
+    await queryD1(
+        'INSERT INTO wa_messages (id, phone, direction, message, status, sent_by) VALUES (?, ?, ?, ?, ?, ?)',
+        [msg_id, finalTo, 'out', historico, 'sent', sentBy]
+    );
+    await waApplyPendingStatus(msg_id);
+    await waChatsCacheTouch(finalTo, historico, 'out');
+    try {
+        const v = phoneVariants(finalTo);
+        await queryD1(`UPDATE leads SET last_msg_at = CURRENT_TIMESTAMP, last_msg_direction = 'out' WHERE telefone IN (${v.map(() => '?').join(', ')})`, v);
+    } catch (e) {}
+    return { formato, codigo: pix.codigo };
 }
 
 // Manda um arquivo já salvo na Biblioteca de Mídia (crm_media) por um caminho
@@ -4202,6 +4270,41 @@ app.post('/api/whatsapp/business-profile', async (req, res) => {
 // O status de aprovação nunca é guardado localmente — sempre busca ao vivo na
 // Meta, que é a única fonte de verdade real (evita o template aparecer
 // "aprovado" aqui enquanto foi rejeitado/pausado do lado de lá).
+app.get('/api/settings/pix', async (req, res) => {
+    const cfg = await getPixConfig();
+    res.json({ config: cfg ? { chave: cfg.chave, nome: cfg.nome, cidade: cfg.cidade, tipo: (normalizarChavePix(cfg.chave) || {}).tipo || null } : null });
+});
+
+app.put('/api/settings/pix', async (req, res) => {
+    if (!brainIsAdmin(req)) return res.status(403).json({ error: 'Só o administrador pode alterar a chave Pix.' });
+    const chave = String((req.body && req.body.chave) || '').trim();
+    const nome = String((req.body && req.body.nome) || '').trim();
+    const cidade = String((req.body && req.body.cidade) || '').trim();
+    const k = normalizarChavePix(chave);
+    if (!k) return res.status(400).json({ error: 'Chave Pix inválida. Use CNPJ, CPF, e-mail, telefone com DDD ou chave aleatória.' });
+    if (!nome) return res.status(400).json({ error: 'Informe o nome do recebedor (como aparece no banco).' });
+    if (!cidade) return res.status(400).json({ error: 'Informe a cidade do recebedor.' });
+    try { gerarPixCopiaECola({ chave, nome, cidade, valor: 1 }); }
+    catch (e) { return res.status(400).json({ error: e.message }); }
+    const value = JSON.stringify({ chave: k.chave, nome, cidade, updated_by: (req.user && req.user.username) || null });
+    await queryD1("INSERT INTO crm_settings (key, value) VALUES ('pix_config', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [value]);
+    res.json({ success: true, config: { chave: k.chave, nome, cidade, tipo: k.tipo } });
+});
+
+app.post('/api/whatsapp/send-pix', async (req, res) => {
+    const { to, valor, item } = req.body || {};
+    const v = Number(String(valor).replace(',', '.'));
+    if (!to) return res.status(400).json({ error: 'Número de destino é obrigatório.' });
+    if (!Number.isFinite(v) || v <= 0) return res.status(400).json({ error: 'Informe um valor válido.' });
+    try {
+        const r = await sendWhatsappPixInternal(String(to), { valor: Math.round(v * 100) / 100, item }, (req.user && req.user.username) || null);
+        res.json({ success: true, ...r });
+    } catch (e) {
+        console.error('Erro ao enviar Pix:', e.message);
+        res.status(400).json({ error: e.message });
+    }
+});
+
 app.get('/api/whatsapp/templates', async (req, res) => {
     const wabaId = process.env.META_WABA_ID;
     const token = process.env.META_WA_ACCESS_TOKEN;

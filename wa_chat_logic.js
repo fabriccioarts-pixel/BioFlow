@@ -1062,6 +1062,7 @@ function renderTemplateBubble(raw) {
 function renderChatMessageContent(msgText) {
     if (!msgText) return '';
     if (/^📋 (_Template: |Template enviado: \*)/.test(msgText)) return renderTemplateBubble(msgText);
+    if (msgText.startsWith('💠 _Cobrança Pix_')) return renderPixBubble(msgText);
     
     let customFileName = '';
     let cleanMsgText = msgText;
@@ -6968,4 +6969,187 @@ async function cancelScheduledMsg(id) {
         showToast('Mensagem programada cancelada.');
         if (window.currentActiveChat) loadScheduledMsgs(window.currentActiveChat.phone);
     } catch (e) { showToast(e.message || 'Erro ao cancelar.', 'danger'); }
+}
+
+// === COBRANÇA PIX NO CHAT ===
+// Chave da clínica fica em /api/settings/pix (só o admin altera); o servidor
+// gera o código copia e cola com o valor e manda como cartão de pagamento.
+let pixmConfig = null;
+
+function pixmIsAdmin() {
+    return typeof loggedUser !== 'undefined' && loggedUser && (loggedUser.role === 'admin' || loggedUser.username === 'admin');
+}
+
+function pixmValor() {
+    const bruto = String(document.getElementById('pixm-valor').value || '').trim().replace(/\s|R\$/g, '');
+    // "1.234,56" -> 1234.56 ; "179,9" -> 179.9 ; "179.90" -> 179.9
+    const norm = bruto.includes(',') ? bruto.replace(/\./g, '').replace(',', '.') : bruto;
+    const v = Number(norm);
+    return Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : null;
+}
+
+function pixmBRL(v) {
+    return 'R$ ' + Number(v).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
+function pixmMsg(texto, erro) {
+    const el = document.getElementById('pixm-msg');
+    el.textContent = texto || '';
+    el.classList.toggle('is-error', !!erro);
+}
+
+function pixmToggleConfig(abrir) {
+    const box = document.getElementById('pixm-config');
+    box.hidden = !abrir;
+    document.getElementById('pixm-edit-btn').hidden = abrir || !pixmIsAdmin();
+    document.getElementById('pixm-config-cancel').hidden = !pixmConfig;
+    if (abrir) {
+        document.getElementById('pixm-chave').value = (pixmConfig && pixmConfig.chave) || '';
+        document.getElementById('pixm-nome').value = (pixmConfig && pixmConfig.nome) || '';
+        document.getElementById('pixm-cidade').value = (pixmConfig && pixmConfig.cidade) || '';
+        document.getElementById('pixm-chave').focus();
+    }
+    pixmPreview();
+}
+
+function pixmRenderRecebedor() {
+    const txt = document.getElementById('pixm-recebedor-txt');
+    const ROT = { CPF: 'CPF', CNPJ: 'CNPJ', EMAIL: 'E-mail', PHONE: 'Telefone', EVP: 'Chave aleatória' };
+    if (pixmConfig) {
+        txt.innerHTML = `<i class="fa-solid fa-building-columns"></i> <strong>${escapeHtml(pixmConfig.nome)}</strong> · ${escapeHtml(ROT[pixmConfig.tipo] || 'Chave')}: ${escapeHtml(pixmConfig.chave)}`;
+    } else {
+        txt.innerHTML = pixmIsAdmin()
+            ? '<i class="fa-solid fa-circle-info"></i> Cadastre a chave Pix da clínica para começar.'
+            : '<i class="fa-solid fa-circle-info"></i> A chave Pix da clínica ainda não foi cadastrada. Peça ao administrador.';
+    }
+    document.getElementById('pixm-edit-btn').hidden = !pixmConfig || !pixmIsAdmin();
+}
+
+async function openPixModal() {
+    if (!window.currentActiveChat || !window.currentActiveChat.phone) return;
+    const modal = document.getElementById('modalSendPix');
+    document.getElementById('pixm-valor').value = '';
+    document.getElementById('pixm-item').value = '';
+    document.getElementById('pixm-config').hidden = true;
+    pixmMsg('');
+    modal.classList.add('active');
+    try {
+        const r = await fetch('/api/settings/pix').then(x => x.json());
+        pixmConfig = r.config || null;
+    } catch (e) { pixmConfig = null; }
+    pixmRenderRecebedor();
+    if (!pixmConfig && pixmIsAdmin()) pixmToggleConfig(true);
+    else document.getElementById('pixm-valor').focus();
+    pixmPreview();
+}
+
+function closePixModal() {
+    document.getElementById('modalSendPix').classList.remove('active');
+}
+
+async function pixmSaveConfig() {
+    const body = {
+        chave: document.getElementById('pixm-chave').value.trim(),
+        nome: document.getElementById('pixm-nome').value.trim(),
+        cidade: document.getElementById('pixm-cidade').value.trim()
+    };
+    pixmMsg('Salvando…');
+    try {
+        const res = await fetch('/api/settings/pix', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const j = await res.json();
+        if (!res.ok) throw new Error(j.error || 'Não consegui salvar.');
+        pixmConfig = j.config;
+        pixmRenderRecebedor();
+        pixmToggleConfig(false);
+        pixmMsg('Chave Pix salva.');
+        document.getElementById('pixm-valor').focus();
+    } catch (e) {
+        pixmMsg(e.message, true);
+    }
+}
+
+function pixmPreview() {
+    const v = pixmValor();
+    const item = document.getElementById('pixm-item').value.trim() || 'Atendimento Natuclinic';
+    const pronto = !!(v && pixmConfig && document.getElementById('pixm-config').hidden);
+    document.getElementById('pixm-send-btn').disabled = !pronto;
+    document.getElementById('pixm-preview').innerHTML = renderPixCard({
+        valor: v ? pixmBRL(v) : 'R$ 0,00',
+        item,
+        recebedor: pixmConfig ? pixmConfig.nome : 'Natuclinic',
+        texto: `Segue o Pix de ${v ? pixmBRL(v) : 'R$ 0,00'} referente a ${item} 💚\nToque em "Copiar código Pix" e cole no app do seu banco, na opção Pix Copia e Cola.`
+    });
+}
+
+async function sendPixCharge() {
+    const v = pixmValor();
+    if (!v || !window.currentActiveChat) return;
+    const btn = document.getElementById('pixm-send-btn');
+    btn.disabled = true;
+    pixmMsg('Enviando…');
+    try {
+        const res = await fetch('/api/whatsapp/send-pix', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ to: window.currentActiveChat.phone, valor: v, item: document.getElementById('pixm-item').value.trim() })
+        });
+        const j = await res.json();
+        if (!res.ok || !j.success) throw new Error(j.error || 'Não consegui enviar o Pix.');
+        closePixModal();
+        openChat(window.currentActiveChat.phone, window.currentActiveChat.name, true);
+    } catch (e) {
+        const janela = /24|window|re-engagement|131047/i.test(e.message);
+        pixmMsg(janela
+            ? 'A conversa está fora da janela de 24h. Envie um template para o paciente responder e depois mande o Pix.'
+            : 'Não foi enviado: ' + e.message, true);
+        btn.disabled = false;
+    }
+}
+
+// Cartão de pagamento Pix (usado na prévia e no balão do histórico).
+function renderPixCard({ valor, item, recebedor, texto, codigo }) {
+    const copiar = codigo
+        ? `onclick="pixCopiarCodigo(this)" data-codigo="${escapeHtml(codigo)}" title="Copiar o código Pix enviado"`
+        : 'title="Botão que o paciente usa para copiar o código"';
+    return `
+        <div class="pix-card">
+            <div class="pix-card-top">
+                <span class="pix-card-icon"><i class="fa-brands fa-pix"></i></span>
+                <div class="pix-card-info">
+                    <span class="pix-card-nome">${escapeHtml(recebedor)}</span>
+                    <span class="pix-card-item">${escapeHtml(item)}</span>
+                </div>
+                <span class="pix-card-valor">${escapeHtml(valor)}</span>
+            </div>
+            ${texto ? `<div class="pix-card-texto">${formatWhatsAppFormatting(texto)}</div>` : ''}
+            <div class="pix-card-btn" ${copiar}><i class="fa-regular fa-copy"></i><span>Copiar código Pix</span></div>
+        </div>`;
+}
+
+function pixCopiarCodigo(el) {
+    const codigo = el.getAttribute('data-codigo');
+    if (!codigo) return;
+    navigator.clipboard.writeText(codigo).then(() => {
+        const span = el.querySelector('span');
+        const antes = span.textContent;
+        span.textContent = 'Código copiado!';
+        setTimeout(() => { span.textContent = antes; }, 1600);
+    }).catch(() => {});
+}
+
+// Balão do histórico: "💠 _Cobrança Pix_" + linhas Valor/Item/Recebedor/Chave/Código.
+function renderPixBubble(raw) {
+    const campo = (rot) => {
+        const m = String(raw).match(new RegExp('^' + rot + '[^:]*: (.*)$', 'm'));
+        return m ? m[1].trim() : '';
+    };
+    const valor = campo('Valor');
+    const item = campo('Item');
+    return renderPixCard({
+        valor,
+        item,
+        recebedor: campo('Recebedor'),
+        texto: `Segue o Pix de ${valor} referente a ${item} 💚`,
+        codigo: campo('Código')
+    });
 }
