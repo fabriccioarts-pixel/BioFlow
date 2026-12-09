@@ -14616,6 +14616,26 @@ async function agenteExecutarAcao(acao, usuario) {
     throw new Error('Ação desconhecida.');
 }
 
+// Edição do template proposto (antes de mandar pra Meta): mesmas regras da proposta.
+app.patch('/api/agente/acoes/:id', async (req, res) => {
+    try {
+        await agenteTabelas();
+        const rows = await queryD1('SELECT * FROM ai_agente_acoes WHERE id = ?', [req.params.id]);
+        const acao = rows && rows[0];
+        if (!acao) return res.status(404).json({ error: 'Ação não encontrada.' });
+        if (acao.tipo !== 'criar_template') return res.status(400).json({ error: 'Só o template pode ser editado.' });
+        if (acao.status === 'feito') return res.status(409).json({ error: 'Esse template já foi enviado para a Meta.' });
+        const v = validarTemplate(req.body || {});
+        if (!v.ok) return res.status(400).json({ error: v.motivo });
+        let antigo = {};
+        try { antigo = JSON.parse(acao.params || '{}'); } catch (e) { /* segue */ }
+        const t = antigo.motivo ? { ...v.template, motivo: antigo.motivo } : v.template;
+        const resumo = `Enviar o template "${t.nome}" para aprovação da Meta (${t.categoria === 'UTILITY' ? 'utilidade' : 'marketing'})`;
+        await queryD1("UPDATE ai_agente_acoes SET params = ?, resumo = ?, status = 'pendente', resultado = NULL WHERE id = ?", [JSON.stringify(t), resumo, acao.id]);
+        res.json({ success: true, params: t, resumo });
+    } catch (e) { console.error(e); res.status(500).json({ error: 'Erro ao salvar o template.' }); }
+});
+
 app.post('/api/agente/acoes/:id/executar', async (req, res) => {
     try {
         await agenteTabelas();

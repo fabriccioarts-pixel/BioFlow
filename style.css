@@ -11619,3 +11619,15 @@ header { border-right: 1px solid hsl(16 28% 14%); }
 }
 /* O estilo global de textarea punha borda e fundo dentro da caixa do agente. */
 .agt-entrada .agt-entrada__caixa textarea { border: none !important; box-shadow: none !important; background: transparent !important; padding: 0.4rem 0 !important; min-height: 0 !important; border-radius: 0 !important; }
+
+.agt-acao__btn--sec { background: transparent; color: var(--text-main); border: 1px solid var(--border-color); }
+.agt-acao__btn--sec:hover { border-color: var(--accent-primary); color: var(--accent-primary); filter: none; }
+.agt-ed { gap: 0.6rem; }
+.agt-ed__rot { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.78rem; font-weight: 600; color: var(--text-muted); }
+.agt-ed__dica { font-weight: 400; }
+.agt-ed .agt-ed__in { font: inherit; font-size: 0.88rem; font-weight: 400; color: var(--text-main); background: var(--bg-main); border: 1px solid var(--border-color); border-radius: 8px; padding: 0.5rem 0.65rem; outline: none; resize: vertical; }
+.agt-ed .agt-ed__in:focus { border-color: var(--accent-primary); }
+.agt-ed__bts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.4rem; }
+.agt-ed__erro { color: var(--accent-danger); font-size: 0.82rem; min-height: 0; }
+.agt-ed__erro:empty { display: none; }
+@media (max-width: 600px) { .agt-ed__bts { grid-template-columns: 1fr; } }

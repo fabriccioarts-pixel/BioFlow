@@ -167,13 +167,54 @@ function agtRenderAcao(a) {
     const status = feito
         ? `<span class="agt-acao__status is-ok"><i class="fa-solid fa-check"></i> ${agtEsc(res.texto || 'Feito')}${a.executado_por ? ` · ${agtEsc(a.executado_por)}` : ''}</span>`
         : erro ? `<span class="agt-acao__status is-erro"><i class="fa-solid fa-triangle-exclamation"></i> ${agtEsc(res.texto || 'Não deu certo')}</span>` : '';
+    if (a.tipo === 'criar_template' && !feito && agtEditando === a.id) return agtRenderEdicaoTemplate(a);
+    const editar = a.tipo === 'criar_template' && !feito ? `<button class="agt-acao__btn agt-acao__btn--sec" onclick="agtEditarTemplate('${a.id}')"><i class="fa-solid fa-pen"></i> Editar</button>` : '';
     const botao = (!feito || repetivel)
         ? `<button class="agt-acao__btn" id="agt-btn-${a.id}" onclick="agtExecutar('${a.id}')"><i class="${AGT_ACAO_ICONE[a.tipo] || 'fa-solid fa-bolt'}"></i> ${erro ? 'Tentar de novo' : (AGT_ACAO_BOTAO[a.tipo] || 'Confirmar')}</button>` : '';
     return `<div class="agt-acao${feito ? ' is-feito' : ''}">
         <div class="agt-acao__topo"><i class="${AGT_ACAO_ICONE[a.tipo] || 'fa-solid fa-bolt'} agt-acao__ico"></i><span class="agt-acao__resumo">${agtEsc(a.resumo)}</span></div>
         ${motivo}${extra}
-        <div class="agt-acao__rodape">${status}${botao}</div>
+        <div class="agt-acao__rodape">${status}${editar}${botao}</div>
     </div>`;
+}
+
+// Edição do template dentro do cartão (nome, categoria, texto, rodapé e botões).
+let agtEditando = null;
+function agtEditarTemplate(id) { agtEditando = id; agtRenderConversa(); document.getElementById('agt-ed-corpo')?.focus(); }
+function agtCancelarEdicao() { agtEditando = null; agtRenderConversa(); }
+function agtRenderEdicaoTemplate(a) {
+    const p = a.params || {};
+    const bts = [0, 1, 2].map(i => `<input class="agt-ed__in" id="agt-ed-bt${i}" maxlength="25" placeholder="Botão ${i + 1} (opcional)" value="${agtEsc((p.botoes || [])[i] || '')}">`).join('');
+    return `<div class="agt-acao agt-ed">
+        <div class="agt-acao__topo"><i class="fa-solid fa-pen agt-acao__ico"></i><span class="agt-acao__resumo">Editando o template</span></div>
+        <label class="agt-ed__rot">Nome<input class="agt-ed__in" id="agt-ed-nome" maxlength="60" value="${agtEsc(p.nome || '')}"></label>
+        <label class="agt-ed__rot">Categoria<select class="agt-ed__in" id="agt-ed-cat"><option value="MARKETING"${p.categoria !== 'UTILITY' ? ' selected' : ''}>Marketing (promoção, reativação)</option><option value="UTILITY"${p.categoria === 'UTILITY' ? ' selected' : ''}>Utilidade (aviso de atendimento)</option></select></label>
+        <label class="agt-ed__rot">Texto <span class="agt-ed__dica">use {{1}} onde entra o primeiro nome, no máximo uma vez</span><textarea class="agt-ed__in" id="agt-ed-corpo" rows="4" maxlength="1024">${agtEsc(p.corpo || '')}</textarea></label>
+        <label class="agt-ed__rot">Rodapé<input class="agt-ed__in" id="agt-ed-rodape" maxlength="60" placeholder="opcional" value="${agtEsc(p.rodape || '')}"></label>
+        <div class="agt-ed__rot">Botões de resposta<div class="agt-ed__bts">${bts}</div></div>
+        <div class="agt-ed__erro" id="agt-ed-erro"></div>
+        <div class="agt-acao__rodape"><button class="agt-acao__btn agt-acao__btn--sec" onclick="agtCancelarEdicao()">Cancelar</button><button class="agt-acao__btn" id="agt-ed-salvar" onclick="agtSalvarTemplate('${a.id}')"><i class="fa-solid fa-check"></i> Salvar</button></div>
+    </div>`;
+}
+async function agtSalvarTemplate(id) {
+    const v = (x) => (document.getElementById(x)?.value || '').trim();
+    const corpo = {
+        nome: v('agt-ed-nome'), categoria: v('agt-ed-cat'), corpo: v('agt-ed-corpo'), rodape: v('agt-ed-rodape'),
+        botoes: [0, 1, 2].map(i => v('agt-ed-bt' + i)).filter(Boolean),
+    };
+    const btn = document.getElementById('agt-ed-salvar');
+    if (btn) btn.disabled = true;
+    try {
+        const r = await agtJson('/api/agente/acoes/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify(corpo) });
+        const a = agt.atual.acoes.find(x => x.id === id);
+        if (a) { a.params = r.params; a.resumo = r.resumo; a.status = 'pendente'; a.resultado = null; }
+        agtEditando = null;
+        agtRenderConversa();
+    } catch (e) {
+        const el = document.getElementById('agt-ed-erro');
+        if (el) el.textContent = e.message;
+        if (btn) btn.disabled = false;
+    }
 }
 
 function agtRenderConversa() {
