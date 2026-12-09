@@ -16,7 +16,7 @@
 export const VALOR_TETO_INFORMAR = 1000;
 export const CONSULTA_AVALIACAO = {
     valor: 150,
-    profissional: 'consultora Débora',
+    profissional: 'Débora ou a Dra. Cristielly',
     area: 'estética',
     abatimento: 'o valor da consulta é abatido do procedimento se a paciente fechar no mesmo dia'
 };
