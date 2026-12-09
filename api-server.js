@@ -25,7 +25,7 @@ import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
 import { gerarPixCopiaECola, normalizarChavePix, montarPedidoPixWhatsapp } from './pix.js';
-import { PIX_TOOL_DECLARATION, WHATSAPP_AI_PIX_RULE, validarPixDaIa, valoresPermitidos, valorDoPixNoHistorico } from './ia-pix.js';
+import { PIX_TOOL_DECLARATION, whatsappAiPixRule, validarPixDaIa, valoresPermitidos, valorDoPixNoHistorico } from './ia-pix.js';
 
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 
@@ -2486,10 +2486,10 @@ async function callGeminiForWhatsappReply(phone) {
     const brainRule = whatsappBrainRule(await getBrainContext(brainConsultaDoHistorico(history, adContext), 'whatsapp'));
     // Anti-repetição por último, pra valer sobre "sempre termine com pergunta"
     // (contexto editável) e "termine com o próximo passo" (modo vendas).
-    const valorRule = valorAntesDeAgendarRule({ temFerramentaPreco: precoAtivo, temFerramentaFoto: mediaEnabled });
-    // DDD depois das regras de valor: vale sobre o "você é de Brasília ou região?" do contexto.
     const pixAtivo = !!(await getPixConfig());
-    const pixRule = pixAtivo ? WHATSAPP_AI_PIX_RULE : '';
+    const valorRule = valorAntesDeAgendarRule({ temFerramentaPreco: precoAtivo, temFerramentaFoto: mediaEnabled, temFerramentaPix: pixAtivo });
+    // DDD depois das regras de valor: vale sobre o "você é de Brasília ou região?" do contexto.
+    const pixRule = pixAtivo ? whatsappAiPixRule({ sinalValor: CONSULTA_AVALIACAO.valor, abatimento: CONSULTA_AVALIACAO.abatimento }) : '';
     const systemPrompt = context + nowContext + adContext + brainRule + behaviorRule + mediaRule + precoRule + pixRule + valorRule + regraDddParaIa(phone) + WHATSAPP_AI_RETORNO_RULE + WHATSAPP_AI_FORMAT_RULE
         + WHATSAPP_AI_NAO_REPETIR_RULE + perguntaPendenteRule(historyMeta.rows);
 
@@ -2531,9 +2531,9 @@ async function callGeminiForWhatsappReply(phone) {
                 const daClinica = msgs.filter(m => m.out).map(m => m.texto);
                 const pixRecentes = daClinica.map(t => valorDoPixNoHistorico(t.trim())).filter(x => x != null);
                 const permitidos = valoresPermitidos(await getPrecosIa(), podeInformarValor, [CONSULTA_AVALIACAO.valor, 150]);
-                const r = validarPixDaIa({ valor: args.valor, textosPaciente: doPaciente, mensagensDaClinica: daClinica.filter(m => !m.startsWith('💠')), permitidos, pixRecentes });
+                const r = validarPixDaIa({ valor: args.valor, textosPaciente: doPaciente, mensagensDaClinica: daClinica.filter(m => !m.startsWith('💠')), permitidos, pixRecentes, tipo: args.tipo === 'sinal' ? 'sinal' : 'pagamento', sinalValor: CONSULTA_AVALIACAO.valor });
                 if (!r.ok) return { enviado: false, motivo: r.motivo, ...(r.ja_enviado ? { ja_enviado: true } : {}) };
-                pixPedido = { valor: r.valor, item: String(args.referente || '').slice(0, 60) || 'Atendimento Natuclinic' };
+                pixPedido = { valor: r.valor, item: String(args.referente || '').slice(0, 60) || (args.tipo === 'sinal' ? 'Sinal da consulta de avaliação' : 'Atendimento Natuclinic') };
                 return { enviado: true, valor: r.valor, aviso: 'O cartão do Pix vai logo depois da sua mensagem. Escreva só o aviso curto de como pagar.' };
             } catch (e) {
                 return { enviado: false, motivo: 'Não foi possível gerar o Pix agora. Diga que a equipe já envia o Pix em seguida.' };

@@ -1268,6 +1268,19 @@ function getMessagePreviewText(msgText) {
         if (match && match[1]) customFileName = match[1];
     }
 
+    // Template da Meta: só o texto da mensagem, com um ícone discreto no lugar de
+    // "📋 _Template: nome_" (o sublinhado era a marcação de itálico aparecendo crua).
+    const tpl = String(msgText).match(/^📋 _Template: (.+?)_\n([\s\S]*)$/) || String(msgText).match(/^📋 Template enviado: \*(.+?)\*\s*$/);
+    if (tpl) {
+        const corpo = (tpl[2] || '').replace(/^\[(image|video|document|location)\]\s*/i, '').replace(/[*_~]/g, '').replace(/\s+/g, ' ').trim();
+        const texto = corpo || ('Template ' + tpl[1].replace(/_/g, ' '));
+        return `<i class="fa-regular fa-file-lines chat-preview-ico" title="Template ${escapeHtml(tpl[1].replace(/_/g, ' '))}"></i> ${escapeHtml(texto)}`;
+    }
+    const pix = String(msgText).match(/^💠 _Cobrança Pix_\nValor: (R\$ [\d.,]+)(?:\nItem: (.*))?/);
+    if (pix) {
+        return `<i class="fa-brands fa-pix chat-preview-ico chat-preview-ico--pix"></i> Pix de ${escapeHtml(pix[1])}${pix[2] ? ' · ' + escapeHtml(pix[2]) : ''}`;
+    }
+
     if (msgText.includes('data:image/')) return customFileName ? `📷 ${customFileName}` : '📷 [Imagem]';
     if (msgText.includes('data:audio/')) return customFileName ? `🎤 ${customFileName}` : '🎤 [Áudio]';
     if (msgText.includes('data:video/')) return customFileName ? `🎥 ${customFileName}` : '🎥 [Vídeo]';

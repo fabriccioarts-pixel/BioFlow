@@ -52,3 +52,10 @@ test('valorDoPixNoHistorico', () => {
     assert.equal(valorDoPixNoHistorico('💠 _Cobrança Pix_\nValor: R$ 1.000,00\nItem: X'), 1000);
     assert.equal(valorDoPixNoHistorico('oi'), null);
 });
+
+test('validarPixDaIa: sinal da consulta', () => {
+    const base = { textosPaciente: ['à tarde'], mensagensDaClinica: [], permitidos, sinalValor: 150, tipo: 'sinal' };
+    assert.deepEqual(validarPixDaIa({ ...base, valor: 150 }), { ok: true, valor: 150 });
+    assert.match(validarPixDaIa({ ...base, valor: 300 }).motivo, /sinal é sempre R\$ 150,00/);
+    assert.equal(validarPixDaIa({ ...base, valor: 150, pixRecentes: [150] }).ja_enviado, true);
+});

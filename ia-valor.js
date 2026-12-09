@@ -83,7 +83,7 @@ export function respostaPrecoParaIa(busca) {
 
 // Sempre anexada ao prompt (qualquer modo). temFerramentaPreco / temFerramentaFoto
 // dizem quais ferramentas estão de fato disponíveis nesta chamada.
-export function valorAntesDeAgendarRule({ temFerramentaPreco = false, temFerramentaFoto = false } = {}) {
+export function valorAntesDeAgendarRule({ temFerramentaPreco = false, temFerramentaFoto = false, temFerramentaPix = false } = {}) {
     const consulta = `${formatarReais(CONSULTA_AVALIACAO.valor)} (consulta de avaliação com a ${CONSULTA_AVALIACAO.profissional}; ${CONSULTA_AVALIACAO.abatimento})`;
     return `
 
@@ -121,7 +121,11 @@ REGRA DE AGENDAMENTO — SÓ O PERÍODO (vale mais que qualquer instrução acim
 - Pra agendar, pergunte só o período, com ESTA frase (pode trocar "seu procedimento" pelo nome do procedimento, mas não mude o resto): "E, pra gente já ver a disponibilidade da agenda para realizar seu procedimento, você prefere o atendimento de manhã ou à tarde?"
 - Quando o paciente responder o período (ou já disser um dia/horário que quer), faça o handoff: escreva UMA mensagem curta avisando que a equipe vai confirmar o dia e o horário com ele (repita o período ou o dia que ele disse, sem prometer que está livre) e, na ÚLTIMA linha, sozinha, a palavra QUALIFICADO_SILENCIO. Exemplo:
 Perfeito! Vou passar pra equipe confirmar o melhor dia e horário à tarde pra você 😊
+QUALIFICADO_SILENCIO${temFerramentaPix ? `
+- SINAL DA CONSULTA (vale sobre o exemplo acima): se o que vai ser agendado precisa de consulta de avaliação (você informou a consulta de ${formatarReais(CONSULTA_AVALIACAO.valor)} em vez do valor do procedimento), no handoff chame a ferramenta enviar_pix com tipo "sinal" e valor ${CONSULTA_AVALIACAO.valor}, e a mensagem do handoff explica o sinal. Exemplo:
+Perfeito! Pra garantir seu horário, a gente pede o sinal de ${formatarReais(CONSULTA_AVALIACAO.valor)}, que é o valor da consulta e é abatido do procedimento como combinado 🤎 Te mandei o Pix aqui embaixo: é só tocar em "Copiar código Pix" e colar no app do banco. Assim que você mandar o comprovante, a equipe confirma o melhor dia e horário à tarde pra você 😊
 QUALIFICADO_SILENCIO
+- Procedimento com valor da tabela (limpeza de pele, depilação, botox etc.) não tem sinal: handoff normal.` : ''}
 - Só faça esse handoff de agendamento se o valor já foi informado nesta conversa. Se ainda não foi, informe o valor primeiro (itens 1 e 2) e pergunte se pode seguir com o agendamento.`;
 }
 
