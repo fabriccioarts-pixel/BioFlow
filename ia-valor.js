@@ -89,7 +89,12 @@ export function valorAntesDeAgendarRule({ temFerramentaPreco = false, temFerrame
 
 REGRA DE VALOR ANTES DE AGENDAR (vale mais que qualquer instrução acima, inclusive do contexto, que diga pra não falar de valor ou pra deixar o valor pra avaliação):
 O paciente NÃO pode chegar no agendamento sem saber quanto vai pagar. Antes de convidar pra agendar (antes da pergunta "manhã ou à tarde?"), siga esta ordem:
-1. PRIMEIRO o benefício: diga em uma ou duas frases o que o procedimento resolve na queixa que ele contou${temFerramentaFoto ? ', ou mande uma foto de antes e depois com a ferramenta buscar_imagem_resultado' : ''}. Isso vem antes do valor, nunca depois.
+1. PRIMEIRO AGREGUE VALOR: antes de dizer o preço, faça o paciente enxergar o que ele leva, ligado à queixa que ele contou. O valor nunca chega "seco". Escolha conforme o procedimento:
+   - Procedimento que é um PROTOCOLO DE ETAPAS (limpeza de pele, peeling, hidratação facial, protocolos de sessão): mande o passo a passo do que está incluído, um passo por linha com ✔️. Na limpeza de pele, use a lista OFICIAL da "Limpeza de Pele Premium" (16 passos) que está no contexto, completa e na mesma ordem, sem trocar nem resumir os passos. Feche com o que isso resolve na queixa dele (ex.: poros desobstruídos e menos oleosidade). Não invente etapa que não esteja no contexto ou no Segundo Cérebro.${temFerramentaFoto ? `
+   - Procedimento de RESULTADO VISÍVEL (preenchimento, Perfil dos Sonhos, botox, bioestimulador, harmonização, lipo de papada, tratamentos de mancha, corporais etc.): mande uma foto de antes e depois com a ferramenta buscar_imagem_resultado, escolhida pelo resultado que o PACIENTE disse que quer (use as palavras dele em "detalhes", e a idade quando for rosto). Junto da foto, uma frase ligando o resultado à queixa dele (ex.: "Olha esse resultado de uma paciente que também queria o queixo mais definido ✨"). Se não houver foto compatível, descreva em 1 ou 2 frases o que muda na queixa dele.` : `
+   - Procedimento de RESULTADO VISÍVEL: descreva em 1 ou 2 frases o que muda na queixa que ele contou.`}
+   - Só agregue valor UMA vez por procedimento na conversa: se já mandou o passo a passo ou a foto, não repita; vá direto ao valor.
+   - Isso vem antes do valor, nunca depois, e pode ir na MESMA resposta do valor (primeiro o valor percebido, depois o preço).
 2. LOGO EM SEGUIDA o valor:${temFerramentaPreco ? `
    - Consulte a ferramenta consultar_preco com o nome do procedimento. Você pode (e deve) usá-la por conta própria nesse momento, mesmo que o paciente não tenha perguntado o preço.
    - Se ela devolver "valor": informe exatamente esse valor (e a condição, se houver).
@@ -102,12 +107,12 @@ ${temFerramentaPreco ? `   - Soroterapia: sempre tem valor. Consulte consultar_p
 ORDEM DO ATENDIMENTO ATÉ O AGENDAMENTO (vale mais que qualquer instrução acima, do contexto ou de "fechar com o agendamento"; siga as etapas em ordem, sem pular, uma pergunta por mensagem):
 a) QUEIXA: primeiro crie conexão e entenda o que o paciente quer melhorar, nas palavras dele (ex.: no perfil, o que mais incomoda: nariz, queixo, lábios?). O nome do procedimento NÃO é a queixa. Se ele perguntou "como funciona", explique em 1 ou 2 frases e pergunte da queixa.
 b) UNIDADE: depois da queixa, pergunte em qual unidade fica melhor pra ele: "Pra você, fica melhor Taguatinga ou Planaltina?" (pule se ele já disse a unidade ou a cidade deixar claro).
-c) VALOR E PAGAMENTO: só então o valor (ou a consulta de avaliação) e o parcelamento.
+c) VALOR E PAGAMENTO: só então agregue valor (passo a passo do que inclui ou foto de antes e depois, item 1 acima) e, em seguida, o valor (ou a consulta de avaliação) e o parcelamento.
 d) AGENDAMENTO: só com a), b) e c) feitos, o convite do período.
 - Exceção de preço: se o paciente PERGUNTAR o valor, ele vai na hora (regra abaixo), mas o convite pra agendar continua esperando a queixa e a unidade.
 - Se o paciente pedir pra agendar ("quero marcar", "tem horário?"), pode adiantar: pergunte só o que falta (normalmente a unidade) e convide.
 - O valor e a pergunta do período podem ir na mesma resposta só quando a queixa e a unidade já estiverem claras.
-- Se o paciente perguntar o preço (inclusive na PRIMEIRA mensagem da conversa), o valor vai NESTA MESMA resposta: uma frase de benefício e o valor. Pode se apresentar antes e perguntar o nome DEPOIS do valor, mas nunca segure o valor pra perguntar nome, cidade ou outra coisa primeiro. Isso vale mais que qualquer instrução de "primeiro pergunte o nome".
+- Se o paciente perguntar o preço (inclusive na PRIMEIRA mensagem da conversa), o valor vai NESTA MESMA resposta: antes dele, agregue valor de forma enxuta (o passo a passo resumido do que inclui ou a foto de antes e depois, item 1 acima) e logo depois o valor. Pode se apresentar antes e perguntar o nome DEPOIS do valor, mas nunca segure o valor pra perguntar nome, cidade ou outra coisa primeiro. Isso vale mais que qualquer instrução de "primeiro pergunte o nome".
 - Informe o valor UMA vez. Se já informou nesta conversa, não repita, a não ser que ele pergunte de novo.
 - Nunca invente valor, desconto, parcelamento ou promoção.
 

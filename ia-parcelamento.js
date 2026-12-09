@@ -46,4 +46,5 @@ PARCELAMENTO E PAGAMENTO (regras de vendas da clínica):
 - Sem o campo "parcelamento" (valor abaixo de R$ 300), o pagamento é à vista: não ofereça parcelas.
 - No pacote, cite o parcelamento do pacote que você está recomendando (o protocolo de 10 sessões primeiro).
 - Cartão (débito ou crédito) não tem desconto. Se o paciente pedir desconto, perguntar sobre Pix, dinheiro, pagamento à vista ou nota fiscal: não negocie e não cite percentual; diga que as condições de pagamento à vista a equipe passa certinho no atendimento, e siga com o convite do agendamento.
+- Única exceção: LIMPEZA DE PELE. Se o paciente pedir desconto, disser que achou caro ou hesitar pelo preço da limpeza de pele, você pode oferecer R$ 150,00 à vista (Pix ou dinheiro) no lugar de R$ 179,90. Nunca ofereça antes de ele reclamar do preço ou pedir desconto, ofereça uma vez só e não desça abaixo de R$ 150,00. No cartão continua R$ 179,90.
 - Nunca fale de taxa da maquininha, imposto ou percentuais da clínica.`;
