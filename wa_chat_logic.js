@@ -2229,9 +2229,31 @@ async function markSelectedConversationsRead() {
     }
 }
 
+// A lista desenha as conversas aos poucos: CHAT_LISTA_LOTE primeiro e mais um
+// lote quando a rolagem chega perto do fim. Assim a barra de rolagem começa
+// grande e vai diminuindo conforme a lista cresce (e a tela abre mais leve).
+const CHAT_LISTA_LOTE = 40;
+let chatListaLimite = CHAT_LISTA_LOTE;
+let chatListaUltima = null;
+let chatListaChaveFiltro = '';
+function chatListaVigiarRolagem(container) {
+    if (container.dataset.rolagemAosPoucos) return;
+    container.dataset.rolagemAosPoucos = '1';
+    container.addEventListener('scroll', () => {
+        if (!chatListaUltima || chatListaLimite >= chatListaUltima.length) return;
+        if (container.scrollTop + container.clientHeight < container.scrollHeight - 600) return;
+        chatListaLimite += CHAT_LISTA_LOTE;
+        renderContactsList(chatListaUltima);
+    }, { passive: true });
+}
+
 function renderContactsList(chats) {
     const container = document.getElementById('chat-contacts-list');
     if (!container) return;
+    chatListaVigiarRolagem(container);
+    // Trocou de filtro, caixa ou busca: volta pro primeiro lote.
+    const chaveFiltro = [typeof activeChatInbox !== 'undefined' ? activeChatInbox : '', typeof activeChatFilter !== 'undefined' ? activeChatFilter : '', (document.getElementById('chat-search-input') || {}).value || ''].join('|');
+    if (chaveFiltro !== chatListaChaveFiltro) { chatListaChaveFiltro = chaveFiltro; chatListaLimite = CHAT_LISTA_LOTE; }
 
     if (!chats || chats.length === 0) {
         let msg = 'Nenhuma conversa encontrada.';
@@ -2285,6 +2307,11 @@ function renderContactsList(chats) {
         }
     });
     chats = Array.from(seen.values());
+    chatListaUltima = chats;
+    // A conversa aberta sempre entra no que é desenhado (o destaque não some).
+    const idxAtiva = window.currentActiveChat ? chats.findIndex(c => c.phone === window.currentActiveChat.phone) : -1;
+    if (idxAtiva >= chatListaLimite) chatListaLimite = Math.ceil((idxAtiva + 1) / CHAT_LISTA_LOTE) * CHAT_LISTA_LOTE;
+    chats = chats.slice(0, chatListaLimite);
 
     let html = '';
     let lastDayKey = null;
