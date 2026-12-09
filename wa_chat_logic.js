@@ -1094,6 +1094,11 @@ function renderChatMessageContent(msgText) {
     if (!msgText) return '';
     if (/^📋 (_Template: |Template enviado: \*)/.test(msgText)) return renderTemplateBubble(msgText);
     if (msgText.startsWith('💠 _Cobrança Pix_')) return renderPixBubble(msgText);
+    // A API oficial do WhatsApp não entrega alguns tipos (figurinha com som, enquete,
+    // visualização única, evento...): só avisa que chegou algo.
+    if (msgText.startsWith('[Mensagem do tipo: unsupported]')) {
+        return `<div class="wa-nao-suportada"><i class="fa-regular fa-eye-slash"></i><div><strong>Mensagem para ver no celular</strong><span>O paciente mandou algo que o WhatsApp não libera para sistemas como o CRM (figurinha com som, enquete, foto de visualização única etc.). Abra a conversa no app do WhatsApp para ver.</span></div></div>`;
+    }
     
     let customFileName = '';
     let cleanMsgText = msgText;
@@ -1371,6 +1376,9 @@ function getMessagePreviewText(msgText) {
         const corpo = (tpl[2] || '').replace(/^\[(image|video|document|location)\]\s*/i, '').replace(/[*_~]/g, '').replace(/\s+/g, ' ').trim();
         const texto = corpo || ('Template ' + tpl[1].replace(/_/g, ' '));
         return `<i class="fa-regular fa-file-lines chat-preview-ico" title="Template ${escapeHtml(tpl[1].replace(/_/g, ' '))}"></i> ${escapeHtml(texto)}`;
+    }
+    if (String(msgText).startsWith('[Mensagem do tipo: unsupported]')) {
+        return `<i class="fa-regular fa-eye-slash chat-preview-ico"></i> Mensagem para ver no celular`;
     }
     const pix = String(msgText).match(/^💠 _Cobrança Pix_\nValor: (R\$ [\d.,]+)(?:\nItem: (.*))?/);
     if (pix) {

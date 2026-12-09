@@ -11682,3 +11682,10 @@ header { border-right: 1px solid hsl(16 28% 14%); }
 .wa-figurinhas__item:hover { background: var(--bg-main); }
 .wa-figurinhas__item img { width: 100%; height: 100%; object-fit: contain; }
 .wa-figurinhas__vazio { grid-column: 1 / -1; font-size: 0.8rem; color: var(--text-muted); padding: 0.8rem 0.4rem; line-height: 1.4; }
+
+/* Mensagem que a API do WhatsApp não entrega (figurinha com som, enquete etc.) */
+.wa-nao-suportada { display: flex; gap: 0.6rem; align-items: flex-start; max-width: 300px; }
+.wa-nao-suportada > i { color: var(--text-muted); margin-top: 0.2rem; }
+.wa-nao-suportada div { display: flex; flex-direction: column; gap: 0.2rem; }
+.wa-nao-suportada strong { font-size: 0.86rem; font-weight: 600; }
+.wa-nao-suportada span { font-size: 0.78rem; color: var(--text-muted); line-height: 1.4; }

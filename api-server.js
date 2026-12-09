@@ -1733,6 +1733,11 @@ async function getWhatsappAiHistory(phone, limit = 12, meta = null) {
             }
             return { role, parts: [{ text: cap ? `[mídia enviada] ${cap}` : '[mídia enviada]' }] };
         }
+        // Tipo que a API do WhatsApp não entrega (figurinha com som, enquete, visualização
+        // única etc.): a Nati sabe que veio algo, sem inventar o que era.
+        if (raw.startsWith('[Mensagem do tipo: unsupported]')) {
+            return { role, parts: [{ text: '(o paciente mandou algo que não aparece aqui, como uma figurinha com som, enquete ou foto de visualização única; não sabemos o conteúdo. Não comente sobre isso: só continue a conversa normalmente.)' }] };
+        }
         return { role, parts: [{ text: raw }] };
     });
 }
