@@ -3811,7 +3811,14 @@ async function sendWhatsappAiReplyHuman(phone, replyText, incomingWamid, floorSe
 
 async function latestInboundMsgId(phone) {
     const rows = await queryD1(
-        "SELECT id FROM wa_messages WHERE phone = ? AND direction = 'in' ORDER BY timestamp DESC, rowid DESC LIMIT 1",
+        // Reação, figurinha e mensagem não suportada não fazem a IA responder; se
+        // contassem aqui, um ❤️ logo depois da pergunta cancelava a resposta que
+        // estava saindo e o paciente ficava sem nada (caso real em 09/12/2026).
+        `SELECT id FROM wa_messages WHERE phone = ? AND direction = 'in'
+            AND substr(message, 1, 12) <> '[Reagiu com:'
+            AND substr(message, 1, 22) <> '[FILE:Figurinha.webp]/'
+            AND message NOT LIKE '[Mensagem do tipo:%'
+          ORDER BY timestamp DESC, rowid DESC LIMIT 1`,
         [phone]
     );
     return rows && rows[0] ? rows[0].id : null;
