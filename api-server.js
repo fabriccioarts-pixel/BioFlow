@@ -248,7 +248,10 @@ const PUBLIC_API_PATHS = new Set(['/login', '/ping', '/whatsapp/webhook', '/flow
 function requireAuth(req, res, next) {
     if (PUBLIC_API_PATHS.has(req.path)) return next();
 
-    const token = req.cookies && req.cookies.crm_token;
+    // A extensão "fotos de perfil" manda a mesma sessão do login no cabeçalho
+    // (o navegador nem sempre anexa o cookie em pedidos de extensão).
+    const bearer = String(req.headers.authorization || '').match(/^Bearers+(.+)$/);
+    const token = (req.cookies && req.cookies.crm_token) || (bearer && bearer[1]);
     if (!token) {
         return res.status(401).json({ error: 'Não autenticado.' });
     }
