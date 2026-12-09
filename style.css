@@ -11374,3 +11374,58 @@ header { border-right: 1px solid hsl(16 28% 14%); }
 /* A linha divisória some em volta do destaque, pra não cortar o fundo arredondado. */
 .chat-row:has(+ .chat-row:hover) .chat-row__body,
 .chat-row:has(+ .chat-row.is-active) .chat-row__body { border-bottom-color: transparent; }
+
+
+/* ===== IA escrevendo a resposta (caixa de mensagem) ===== */
+@property --ia-giro { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+#chat-input-text.ia-gerando-ativo {
+    border-color: transparent !important;
+    background:
+        linear-gradient(var(--bg-main), var(--bg-main)) padding-box,
+        conic-gradient(from var(--ia-giro), color-mix(in srgb, var(--accent-primary) 25%, transparent), var(--accent-primary), #e8a7a0, color-mix(in srgb, var(--accent-primary) 25%, transparent)) border-box !important;
+    animation: ia-giro 2.4s linear infinite;
+    cursor: progress;
+}
+@keyframes ia-giro { to { --ia-giro: 360deg; } }
+.ia-gerando {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; gap: 0.5rem;
+    padding: 0 1.2rem;
+    pointer-events: none;
+    font-size: 0.92rem;
+    color: var(--accent-primary);
+    animation: ia-entra 0.25s ease-out;
+}
+.ia-gerando__ico { font-size: 0.85rem; animation: ia-brilho 1.6s ease-in-out infinite; }
+.ia-gerando__txt {
+    background: linear-gradient(90deg, var(--text-muted) 0%, var(--text-muted) 35%, var(--accent-primary) 50%, var(--text-muted) 65%, var(--text-muted) 100%);
+    background-size: 250% 100%;
+    -webkit-background-clip: text; background-clip: text;
+    color: transparent;
+    animation: ia-onda 1.8s linear infinite;
+}
+.ia-gerando__pontos { display: inline-flex; gap: 3px; margin-left: -2px; }
+.ia-gerando__pontos i {
+    width: 4px; height: 4px; border-radius: 50%;
+    background: var(--accent-primary);
+    animation: ia-ponto 1.2s ease-in-out infinite;
+}
+.ia-gerando__pontos i:nth-child(2) { animation-delay: 0.15s; }
+.ia-gerando__pontos i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes ia-onda { from { background-position: 100% 0; } to { background-position: -150% 0; } }
+@keyframes ia-ponto { 0%, 60%, 100% { opacity: 0.25; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-3px); } }
+@keyframes ia-brilho { 0%, 100% { opacity: 0.55; transform: scale(0.92) rotate(-6deg); } 50% { opacity: 1; transform: scale(1.08) rotate(6deg); } }
+@keyframes ia-entra { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+.copilot-icon-btn.is-loading { opacity: 1 !important; }
+.copilot-icon-btn.is-loading i { animation: ia-brilho 1.2s ease-in-out infinite; }
+#chat-input-text.ia-digitando { caret-color: var(--accent-primary); }
+@media (max-width: 768px) { .ia-gerando { padding: 0 0.9rem; } }
+/* A regra geral de "menos movimento" (topo do arquivo) zera todas as animações;
+   esta é pequena e foi pedida, então continua rodando. */
+@media (prefers-reduced-motion: reduce) {
+    #chat-input-text.ia-gerando-ativo { animation-duration: 2.4s !important; animation-iteration-count: infinite !important; }
+    .ia-gerando .ia-gerando__txt { animation-duration: 1.8s !important; animation-iteration-count: infinite !important; }
+    .ia-gerando .ia-gerando__ico { animation-duration: 1.6s !important; animation-iteration-count: infinite !important; }
+    .ia-gerando .ia-gerando__pontos i { animation-duration: 1.2s !important; animation-iteration-count: infinite !important; }
+    .copilot-icon-btn.is-loading i { animation-duration: 1.2s !important; animation-iteration-count: infinite !important; }
+}

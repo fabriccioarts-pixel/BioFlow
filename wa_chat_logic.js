@@ -6628,8 +6628,10 @@ async function copilotDraftReply() {
     const input = document.getElementById('chat-input-text');
     const btn = document.getElementById('btn-copilot-draft');
     const prevPlaceholder = input ? input.placeholder : '';
-    if (input) { input.disabled = true; input.placeholder = 'Gerando resposta...'; }
+    if (input) { input.disabled = true; input.placeholder = ''; }
     if (btn) { btn.disabled = true; btn.classList.add('is-loading'); }
+    const fimAnimacao = iaGerandoMostrar(input);
+    let textoGerado = '';
     try {
         const res = await fetch('/api/copilot/draft-reply', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -6638,19 +6640,59 @@ async function copilotDraftReply() {
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || 'Falha ao gerar.');
         if (input && data.text) {
-            input.value = data.text;
-            if (typeof autoExpandChatInput === 'function') autoExpandChatInput(input);
-            if (typeof saveChatDraftFromInput === 'function') saveChatDraftFromInput();
-            input.focus();
+            textoGerado = String(data.text);
         } else if (typeof showToast === 'function') {
             showToast('A IA não retornou texto.', 'danger');
         }
     } catch (e) {
         if (typeof showToast === 'function') showToast('Erro: ' + e.message, 'danger');
     } finally {
+        fimAnimacao();
         if (input) { input.disabled = false; input.placeholder = prevPlaceholder; }
         if (btn) { btn.disabled = false; btn.classList.remove('is-loading'); }
     }
+    if (input && textoGerado) {
+        await iaDigitarNoInput(input, textoGerado);
+        if (typeof saveChatDraftFromInput === 'function') saveChatDraftFromInput();
+        input.focus();
+    }
+}
+
+// Animação enquanto a IA escreve: brilho correndo na caixa de mensagem e o
+// texto "Escrevendo resposta" com reticências. Devolve a função que desliga.
+function iaGerandoMostrar(input) {
+    if (!input || !input.parentElement) return () => {};
+    const caixa = input.parentElement;
+    const aviso = document.createElement('div');
+    aviso.className = 'ia-gerando';
+    aviso.setAttribute('aria-live', 'polite');
+    aviso.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles ia-gerando__ico"></i>'
+        + '<span class="ia-gerando__txt">Escrevendo resposta</span>'
+        + '<span class="ia-gerando__pontos"><i></i><i></i><i></i></span>';
+    caixa.appendChild(aviso);
+    input.classList.add('ia-gerando-ativo');
+    return () => { aviso.remove(); input.classList.remove('ia-gerando-ativo'); };
+}
+
+// Coloca a resposta na caixa como se estivesse sendo digitada (rápido: no
+// máximo ~1,2 s, qualquer tamanho).
+function iaDigitarNoInput(input, texto) {
+    const fim = () => { input.value = texto; if (typeof autoExpandChatInput === 'function') autoExpandChatInput(input); };
+    const letras = Array.from(texto);
+    const passos = Math.min(60, letras.length);
+    const porPasso = Math.ceil(letras.length / passos);
+    input.classList.add('ia-digitando');
+    return new Promise((resolve) => {
+        let i = 0;
+        const tick = () => {
+            i = Math.min(letras.length, i + porPasso);
+            input.value = letras.slice(0, i).join('');
+            if (typeof autoExpandChatInput === 'function') autoExpandChatInput(input);
+            if (i < letras.length) setTimeout(tick, 20);
+            else { fim(); input.classList.remove('ia-digitando'); resolve(); }
+        };
+        tick();
+    });
 }
 
 // ==========================================================================
