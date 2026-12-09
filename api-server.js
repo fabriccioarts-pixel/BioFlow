@@ -250,7 +250,7 @@ function requireAuth(req, res, next) {
 
     // A extensão "fotos de perfil" manda a mesma sessão do login no cabeçalho
     // (o navegador nem sempre anexa o cookie em pedidos de extensão).
-    const bearer = String(req.headers.authorization || '').match(/^Bearers+(.+)$/);
+    const bearer = String(req.headers.authorization || '').match(/^Bearer\s+(.+)$/);
     const token = (req.cookies && req.cookies.crm_token) || (bearer && bearer[1]);
     if (!token) {
         return res.status(401).json({ error: 'Não autenticado.' });
