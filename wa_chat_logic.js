@@ -2473,8 +2473,10 @@ function renderContactsList(chats) {
             }
 
             const windowBadgeHTML = whatsappWindowBadgeHTML(chat.last_inbound_at);
-            if (stateBadgeHTML || displayTagIds.length > 0 || isBlockedTag || ownerBadgeHTML || windowBadgeHTML) {
+            const numeroBadgeHTML = waNumeroBadgeHTML(chat.phone);
+            if (stateBadgeHTML || displayTagIds.length > 0 || isBlockedTag || ownerBadgeHTML || windowBadgeHTML || numeroBadgeHTML) {
                 leadTagsHTML = `<div class="chat-row__tags">` +
+                    numeroBadgeHTML +
                     stateBadgeHTML +
                     ownerBadgeHTML +
                     blockedTagBadge +
@@ -2720,7 +2722,8 @@ function syncSidebarWithOpenChat(phone, lastMsg) {
 let lastChatsRev = null;
 
 async function loadChats(silent = false) {
-    if (!silent) document.getElementById('chat-contacts-list').innerHTML = '<div style="padding: 2rem; text-align: center; color: var(--text-muted);"><span class="amicro-loader"><span></span><span></span><span></span></span> Carregando conversas...</div>';
+    waCarregarNumerosConversas();
+    if (!silent)document.getElementById('chat-contacts-list').innerHTML = '<div style="padding: 2rem; text-align: center; color: var(--text-muted);"><span class="amicro-loader"><span></span><span></span><span></span></span> Carregando conversas...</div>';
 
     try {
         const url = (silent && hasLoadedChatsOnce && lastChatsRev) ? `/api/whatsapp/chats?rev=${encodeURIComponent(lastChatsRev)}` : '/api/whatsapp/chats';
@@ -4438,7 +4441,8 @@ function switchSettingsTab(tab) {
     const tabs = {
         crm: { tabEl: document.getElementById('settings-tab-crm'), panelEl: document.getElementById('settings-panel-crm') },
         whatsapp: { tabEl: document.getElementById('settings-tab-whatsapp'), panelEl: document.getElementById('settings-panel-whatsapp') },
-        unidades: { tabEl: document.getElementById('settings-tab-unidades'), panelEl: document.getElementById('settings-panel-unidades') }
+        unidades: { tabEl: document.getElementById('settings-tab-unidades'), panelEl: document.getElementById('settings-panel-unidades') },
+        numeros: { tabEl: document.getElementById('settings-tab-numeros'), panelEl: document.getElementById('settings-panel-numeros') }
     };
 
     Object.entries(tabs).forEach(([key, { tabEl, panelEl }]) => {
@@ -4455,6 +4459,8 @@ function switchSettingsTab(tab) {
         fetchWhatsAppBusinessProfile();
     } else if (tab === 'unidades') {
         loadUnidades();
+    } else if (tab === 'numeros') {
+        waCarregarNumeros();
     }
 }
 
@@ -5629,6 +5635,7 @@ function buildChatMessagesHTML() {
                     ${reactionBadge}
                 </div>
                 <div style="display: flex; align-items: center; gap: 0.4rem; margin-top: 0.25rem; padding: 0 0.2rem;">
+                    ${msg.sent_by === 'celular' ? `<span class="wa-pelo-celular" title="Enviada pelo app do WhatsApp no celular"><i class="fa-solid fa-mobile-screen"></i> pelo celular</span>` : ''}
                     <span style="font-size: 0.73rem; color: var(--text-muted);">${timeString}</span>
                     ${statusIcon}
                 </div>
@@ -5766,6 +5773,7 @@ async function openChat(phone, name, silent = false) {
     const phoneNumEl = document.getElementById('chat-active-phone-number');
     if (phoneNumEl) phoneNumEl.textContent = "+" + phone;
     else document.getElementById('chat-active-phone').textContent = "+" + phone;
+    waAtualizarNumeroDoChat(phone);
     renderChatActiveHeaderAiStatus(phone);
 
     const targetChat = (typeof allChatsList !== 'undefined' && Array.isArray(allChatsList))
@@ -7484,4 +7492,202 @@ async function figurinhaDeArquivo(input) {
     } catch (e) {
         if (typeof showToast === 'function') showToast(e && e.message === 'webp' ? 'Este navegador não consegue criar figurinhas. Use o Chrome ou o Edge.' : 'Não deu para usar essa imagem.', 'danger');
     }
+}
+
+// ============================================================================
+// VÁRIOS NÚMEROS DO WHATSAPP (coexistência)
+// Etiqueta do número na lista e no cabeçalho (só aparece com 2+ números) e a
+// aba "Números" das configurações, com o botão que abre o cadastro da Meta.
+// ============================================================================
+let waNumerosConv = { mapa: {}, numeros: {}, carregadoEm: 0, carregando: false };
+async function waCarregarNumerosConversas(forcar = false) {
+    if (waNumerosConv.carregando || (!forcar && Date.now() - waNumerosConv.carregadoEm < 5 * 60 * 1000)) return;
+    waNumerosConv.carregando = true;
+    try {
+        const r = await fetch('/api/whatsapp/numeros/conversas');
+        if (!r.ok) return;
+        const j = await r.json();
+        const antes = Object.keys(waNumerosConv.mapa).length;
+        waNumerosConv.mapa = {};
+        for (const [p, id] of Object.entries(j.mapa || {})) waNumerosConv.mapa[String(p).replace(/\D/g, '')] = id;
+        waNumerosConv.numeros = j.numeros || {};
+        waNumerosConv.carregadoEm = Date.now();
+        if (Object.keys(waNumerosConv.mapa).length !== antes && typeof reapplyChatFilters === 'function') reapplyChatFilters();
+        if (window.currentActiveChat && window.currentActiveChat.phone) waAtualizarNumeroDoChat(window.currentActiveChat.phone);
+    } catch (e) { /* etiqueta é só informativa */ }
+    finally { waNumerosConv.carregando = false; }
+}
+function waNumeroDaConversa(phone) {
+    const d = String(phone || '').replace(/\D/g, '');
+    if (!d) return null;
+    let id = waNumerosConv.mapa[d];
+    if (!id && d.startsWith('55')) {
+        // com/sem o 9º dígito
+        const sem9 = d.length === 13 ? d.slice(0, 4) + d.slice(5) : null;
+        const com9 = d.length === 12 ? d.slice(0, 4) + '9' + d.slice(4) : null;
+        id = (sem9 && waNumerosConv.mapa[sem9]) || (com9 && waNumerosConv.mapa[com9]) || null;
+    }
+    return id ? waNumerosConv.numeros[id] || null : null;
+}
+function waNumeroBadgeHTML(phone) {
+    const n = waNumeroDaConversa(phone);
+    if (!n) return '';
+    return `<span class="chat-chip wa-numero-chip" title="Conversa no número ${escapeHtml(n.display_phone || '')}"><i class="fa-solid fa-mobile-screen"></i> ${escapeHtml(n.rotulo)}</span>`;
+}
+function waAtualizarNumeroDoChat(phone) {
+    const el = document.getElementById('chat-active-numero');
+    if (!el) return;
+    const n = waNumeroDaConversa(phone);
+    if (!n) { el.style.display = 'none'; el.textContent = ''; return; }
+    el.style.display = '';
+    el.innerHTML = `<i class="fa-solid fa-mobile-screen"></i> pelo número ${escapeHtml(n.rotulo)}`;
+    el.title = n.display_phone || '';
+}
+
+// ----- Aba "Números" -----
+let waNumerosCfg = null;
+const WA_SYNC_TEXTO = {
+    historico_pedido: 'Histórico do celular pedido — chegando aos poucos',
+    historico_recebendo: 'Importando o histórico do celular',
+    historico_completo: 'Histórico do celular importado',
+    historico_recusado: 'O histórico não foi compartilhado no celular',
+    erro_sync: 'Não deu para pedir o histórico do celular',
+};
+async function waCarregarNumeros() {
+    const lista = document.getElementById('wa-numeros-lista');
+    const area = document.getElementById('wa-numeros-conectar');
+    if (!lista) return;
+    try {
+        const r = await fetch('/api/whatsapp/numeros?vivo=1');
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || 'erro');
+        waNumerosCfg = j;
+        lista.innerHTML = (j.numeros || []).map(waNumeroCartaoHTML).join('') || '<div class="wa-numeros__vazio">Nenhum número cadastrado.</div>';
+        if (area) area.innerHTML = j.podeConectar
+            ? `<button type="button" class="wa-numeros__conectar" onclick="waConectarNumero()"><i class="fa-brands fa-whatsapp"></i> Conectar número do WhatsApp</button>
+               <div class="wa-numeros__ajuda">Tenha em mãos o celular com o número no app <strong>WhatsApp Business</strong> (versão 2.24.17 ou mais nova). Na janela da Meta, escolha a conta <strong>Natuclinic</strong> e aceite compartilhar o histórico.</div>`
+            : `<div class="wa-numeros__ajuda">Só administradores podem conectar números.</div>`;
+        waCarregarNumerosConversas(true);
+    } catch (e) {
+        lista.innerHTML = '<div class="wa-numeros__vazio">Não deu para carregar os números.</div>';
+    }
+}
+function waNumeroCartaoHTML(n) {
+    const m = n.meta || {};
+    const desconectado = n.status === 'desconectado' || (m.status && m.status !== 'CONNECTED');
+    const tags = [];
+    if (n.padrao) tags.push('<span class="wa-numeros__tag">Principal</span>');
+    if (Number(n.coexistencia) === 1 || m.is_on_biz_app) tags.push('<span class="wa-numeros__tag wa-numeros__tag--cel">Também no celular</span>');
+    tags.push(desconectado ? '<span class="wa-numeros__tag wa-numeros__tag--erro">Desconectado</span>' : '<span class="wa-numeros__tag wa-numeros__tag--ok">Conectado</span>');
+    const sync = n.sync_estado && WA_SYNC_TEXTO[n.sync_estado]
+        ? `<div class="wa-numeros__sync">${WA_SYNC_TEXTO[n.sync_estado]}${n.sync_estado === 'historico_recebendo' && n.historico_progresso != null ? ` (${n.historico_progresso}%)` : ''}${n.sync_erro ? `<br><small>${escapeHtml(n.sync_erro)}</small>` : ''}${n.sync_estado === 'erro_sync' && waNumerosCfg && waNumerosCfg.podeConectar ? ` <button type="button" class="wa-numeros__link" onclick="waPedirHistorico('${n.phone_number_id}')">Tentar de novo</button>` : ''}</div>`
+        : '';
+    const id = escapeHtml(n.phone_number_id);
+    return `<div class="wa-numeros__card">
+        <div class="wa-numeros__topo">
+            <div>
+                <div class="wa-numeros__fone">${escapeHtml(m.display_phone_number || n.display_phone || n.phone_number_id)}</div>
+                <div class="wa-numeros__nome-verif">${escapeHtml(m.verified_name || n.verified_name || '')}</div>
+            </div>
+            <div class="wa-numeros__tags">${tags.join('')}</div>
+        </div>
+        ${waNumerosCfg && waNumerosCfg.podeConectar ? `<div class="wa-numeros__apelido">
+            <input type="text" id="wa-num-nome-${id}" maxlength="40" placeholder="Apelido no CRM (ex.: Recepção)" value="${escapeHtml(n.nome || '')}">
+            <button type="button" onclick="waSalvarApelido('${id}')">Salvar</button>
+        </div>` : (n.nome ? `<div class="wa-numeros__nome-verif">Apelido: ${escapeHtml(n.nome)}</div>` : '')}
+        ${sync}
+    </div>`;
+}
+async function waSalvarApelido(id) {
+    const inp = document.getElementById('wa-num-nome-' + id);
+    try {
+        const r = await fetch('/api/whatsapp/numeros/' + encodeURIComponent(id), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nome: inp ? inp.value : '' }) });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'erro');
+        if (typeof showToast === 'function') showToast('Apelido salvo.', 'success');
+        waCarregarNumerosConversas(true);
+    } catch (e) { if (typeof showToast === 'function') showToast(e.message || 'Não deu para salvar.', 'danger'); }
+}
+async function waPedirHistorico(id) {
+    try {
+        const r = await fetch('/api/whatsapp/numeros/' + encodeURIComponent(id) + '/sincronizar', { method: 'POST' });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || 'erro');
+        if (typeof showToast === 'function') showToast(j.estado === 'erro_sync' ? 'A Meta recusou de novo: ' + (j.erros || []).join(' | ') : 'Histórico pedido. Ele chega aos poucos.', j.estado === 'erro_sync' ? 'danger' : 'success');
+        waCarregarNumeros();
+    } catch (e) { if (typeof showToast === 'function') showToast(e.message, 'danger'); }
+}
+
+function waCarregarSdkFacebook(appId) {
+    return new Promise((ok, erro) => {
+        if (window.FB && window.FB.login) return ok(window.FB);
+        window.fbAsyncInit = function () {
+            window.FB.init({ appId, autoLogAppEvents: true, xfbml: false, version: 'v23.0' });
+            ok(window.FB);
+        };
+        const s = document.createElement('script');
+        s.async = true; s.defer = true; s.crossOrigin = 'anonymous';
+        s.src = 'https://connect.facebook.net/pt_BR/sdk.js';
+        s.onerror = () => erro(new Error('Não deu para abrir a janela da Meta. Verifique a internet ou bloqueadores de anúncio.'));
+        document.body.appendChild(s);
+        setTimeout(() => { if (!(window.FB && window.FB.login)) erro(new Error('A janela da Meta demorou demais para abrir.')); }, 20000);
+    });
+}
+
+// Abre o Cadastro Incorporado da Meta no modo coexistência (número que fica
+// no app WhatsApp Business do celular e também no CRM).
+async function waConectarNumero() {
+    const area = document.getElementById('wa-numeros-conectar');
+    const cfg = waNumerosCfg && waNumerosCfg.cadastro;
+    if (!cfg) return;
+    let FBsdk;
+    try { FBsdk = await waCarregarSdkFacebook(cfg.app_id); }
+    catch (e) { if (typeof showToast === 'function') showToast(e.message, 'danger'); return; }
+
+    let sessao = null;
+    const ouvir = (ev) => {
+        let host = '';
+        try { host = new URL(ev.origin).hostname; } catch (e) { return; }
+        if (!/(^|\.)facebook\.com$/.test(host)) return;
+        try {
+            const d = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
+            if (d && d.type === 'WA_EMBEDDED_SIGNUP') sessao = d;
+        } catch (e) { /* outras mensagens da janela */ }
+    };
+    window.addEventListener('message', ouvir);
+
+    const terminar = async (code) => {
+        // O aviso da janela (com a conta escolhida) pode chegar logo depois.
+        for (let i = 0; i < 30 && !(sessao && sessao.data && sessao.data.waba_id) && !(sessao && /CANCEL|ERROR/.test(sessao.event || '')); i++) {
+            await new Promise(r => setTimeout(r, 100));
+        }
+        window.removeEventListener('message', ouvir);
+        if (sessao && sessao.event === 'CANCEL') { if (typeof showToast === 'function') showToast('Conexão cancelada na janela da Meta.', 'danger'); return; }
+        if (sessao && sessao.event === 'ERROR') { if (typeof showToast === 'function') showToast('A Meta deu erro: ' + ((sessao.data && sessao.data.error_message) || 'tente de novo'), 'danger'); return; }
+        if (!code) { if (typeof showToast === 'function') showToast('A janela foi fechada antes de terminar.', 'danger'); return; }
+        const d = (sessao && sessao.data) || {};
+        if (area) area.innerHTML = '<div class="wa-numeros__ajuda"><span class="amicro-loader"><span></span><span></span><span></span></span> Conectando o número e pedindo o histórico do celular…</div>';
+        try {
+            const r = await fetch('/api/whatsapp/numeros/conectar', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ code, waba_id: d.waba_id, phone_number_id: d.phone_number_id })
+            });
+            const j = await r.json();
+            if (!r.ok) throw new Error(j.error || 'Falha ao conectar.');
+            const avisos = (j.avisos || []).concat((j.sync && j.sync.erros) || []);
+            if (typeof showToast === 'function') showToast(`Número ${j.numero.display_phone || ''} conectado!${avisos.length ? ' Atenção: ' + avisos.join(' | ') : ''}`, avisos.length ? 'warning' : 'success', avisos.length ? 15000 : 6000);
+        } catch (e) {
+            if (typeof showToast === 'function') showToast(e.message, 'danger');
+        }
+        waCarregarNumeros();
+    };
+
+    FBsdk.login(function (resp) {
+        const code = resp && resp.authResponse && resp.authResponse.code;
+        terminar(code);
+    }, {
+        config_id: cfg.config_id,
+        response_type: 'code',
+        override_default_response_type: true,
+        extras: { setup: {}, featureType: 'whatsapp_business_app_onboarding', sessionInfoVersion: '3' }
+    });
 }

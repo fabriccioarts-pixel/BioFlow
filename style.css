@@ -11689,3 +11689,26 @@ header { border-right: 1px solid hsl(16 28% 14%); }
 .wa-nao-suportada div { display: flex; flex-direction: column; gap: 0.2rem; }
 .wa-nao-suportada strong { font-size: 0.86rem; font-weight: 600; }
 .wa-nao-suportada span { font-size: 0.78rem; color: var(--text-muted); line-height: 1.4; }
+
+/* Vários números do WhatsApp (coexistência) */
+.wa-numero-chip { display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.72rem; font-weight: 600; color: var(--accent-success); background: color-mix(in srgb, var(--accent-success) 12%, transparent); border-radius: 999px; padding: 0.1rem 0.5rem; }
+.wa-pelo-celular { font-size: 0.7rem; color: var(--text-muted); display: inline-flex; align-items: center; gap: 0.25rem; }
+.wa-numeros__intro { font-size: 0.82rem; color: var(--text-muted); line-height: 1.45; }
+.wa-numeros__vazio { font-size: 0.82rem; color: var(--text-muted); padding: 0.8rem 0; }
+#wa-numeros-lista { display: flex; flex-direction: column; gap: 0.6rem; }
+.wa-numeros__card { background: var(--bg-main); border: 1px solid var(--border-color); border-radius: 10px; padding: 0.85rem 0.95rem; display: flex; flex-direction: column; gap: 0.55rem; }
+.wa-numeros__topo { display: flex; justify-content: space-between; gap: 0.6rem; align-items: flex-start; flex-wrap: wrap; }
+.wa-numeros__fone { font-weight: 600; font-size: 0.95rem; color: var(--text-main); }
+.wa-numeros__nome-verif { font-size: 0.78rem; color: var(--text-muted); }
+.wa-numeros__tags { display: flex; gap: 0.3rem; flex-wrap: wrap; }
+.wa-numeros__tag { font-size: 0.7rem; font-weight: 600; border-radius: 999px; padding: 0.12rem 0.5rem; background: var(--bg-card); border: 1px solid var(--border-color); color: var(--text-muted); }
+.wa-numeros__tag--ok { color: var(--accent-success); border-color: color-mix(in srgb, var(--accent-success) 35%, transparent); }
+.wa-numeros__tag--erro { color: var(--accent-danger); border-color: color-mix(in srgb, var(--accent-danger) 35%, transparent); }
+.wa-numeros__tag--cel { color: var(--accent-primary); border-color: color-mix(in srgb, var(--accent-primary) 35%, transparent); }
+.wa-numeros__apelido { display: flex; gap: 0.4rem; }
+.wa-numeros__apelido input { flex: 1; min-width: 0; font-size: 0.82rem; padding: 0.4rem 0.6rem; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-card); color: var(--text-main); }
+.wa-numeros__apelido button, .wa-numeros__link { font-size: 0.78rem; font-weight: 600; border: 1px solid var(--border-color); background: var(--bg-card); color: var(--text-main); border-radius: 8px; padding: 0.35rem 0.7rem; cursor: pointer; }
+.wa-numeros__sync { font-size: 0.78rem; color: var(--text-muted); line-height: 1.4; }
+.wa-numeros__conectar { width: 100%; display: inline-flex; justify-content: center; align-items: center; gap: 0.5rem; padding: 0.7rem 1rem; border: none; border-radius: 10px; background: var(--accent-success); color: #fff; font-weight: 600; font-size: 0.9rem; cursor: pointer; }
+.wa-numeros__conectar:hover { filter: brightness(1.06); }
+.wa-numeros__ajuda { font-size: 0.78rem; color: var(--text-muted); line-height: 1.45; margin-top: 0.5rem; }

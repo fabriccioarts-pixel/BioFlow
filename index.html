@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=57">
+    <link rel="stylesheet" href="style.css?v=58">
     <script src="theme.js?v=7"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -4195,6 +4195,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                         <p id="chat-active-phone"
                             style="font-size: 0.85rem; color: var(--text-muted); display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.2rem;">
                             <span id="chat-active-phone-number">+55 00 00000-0000</span>
+                            <span id="chat-active-numero" class="wa-numero-chip" style="display: none;"></span>
                         </p>
                     </div>
                 </div>
@@ -5470,6 +5471,10 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                     style="flex: 1; padding: 0.6rem 0; border: none; background: transparent; border-bottom: 2px solid transparent; color: var(--text-muted); font-weight: 600; cursor: pointer; font-size: 0.88rem; display: flex; align-items: center; justify-content: center; gap: 0.4rem;">
                     <i class="fa-solid fa-hospital"></i> Unidades
                 </button>
+                <button type="button" id="settings-tab-numeros" class="tab-btn" onclick="switchSettingsTab('numeros')"
+                    style="flex: 1; padding: 0.6rem 0; border: none; background: transparent; border-bottom: 2px solid transparent; color: var(--text-muted); font-weight: 600; cursor: pointer; font-size: 0.88rem; display: flex; align-items: center; justify-content: center; gap: 0.4rem;">
+                    <i class="fa-solid fa-mobile-screen"></i> Números
+                </button>
             </div>
 
             <div style="display: flex; flex-direction: column; gap: 1.2rem;">
@@ -5615,6 +5620,15 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                     </div>
                 </div>
 
+                <!-- Painel 4: Números do WhatsApp (coexistência) -->
+                <div id="settings-panel-numeros" class="wa-numeros" style="display: none; flex-direction: column; gap: 0.9rem; max-height: 420px; overflow-y: auto;">
+                    <div class="wa-numeros__intro">
+                        Os números de WhatsApp que o CRM usa. Cada conversa é respondida pelo número em que chegou; conversa nova sai pelo número principal.
+                    </div>
+                    <div id="wa-numeros-lista"><div class="wa-numeros__vazio">Carregando…</div></div>
+                    <div id="wa-numeros-conectar"></div>
+                </div>
+
                 <!-- Painel 3: Unidades (multi-clínica) -->
                 <div id="settings-panel-unidades"
                     style="display: none; flex-direction: column; gap: 1rem;">
@@ -5661,7 +5675,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <!-- Scripts da Aplicação -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
     <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.min.js"></script>
-    <script src="wa_chat_logic.js?v=49"></script>
+    <script src="wa_chat_logic.js?v=50"></script>
     <script src="disparo-lista.js?v=1"></script>
     <script src="app.js?v=46"></script>
     <script src="hoje.js?v=1"></script>
