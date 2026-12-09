@@ -1382,6 +1382,16 @@ function getMessagePreviewText(msgText) {
     if (msgText.includes('data:image/')) return ico('fa-regular fa-image', (legenda && legenda.trim()) || 'Foto');
     if (msgText.includes('data:audio/')) return ico('fa-solid fa-microphone', 'Áudio');
     if (msgText.includes('data:video/')) return ico('fa-solid fa-video', (legenda && legenda.trim()) || 'Vídeo');
+    // Mídia já guardada no servidor (/api/whatsapp/media/ID.ext): o tipo vem da extensão.
+    const caminho = String(msgText).match(/\/api\/whatsapp\/media\/[^\s.?#]+\.([a-z0-9]+)/i);
+    if (caminho || customFileName) {
+        const ext = ((caminho && caminho[1]) || (customFileName.split('.').pop() || '')).toLowerCase();
+        if (/^figurinha\.webp$/i.test(customFileName)) return ico('fa-regular fa-face-smile', 'Figurinha');
+        if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic'].includes(ext)) return ico('fa-regular fa-image', (legenda && legenda.trim()) || 'Foto');
+        if (['ogg', 'opus', 'mp3', 'm4a', 'aac', 'wav', 'amr', 'webm'].includes(ext) && !/^v[ií]deo/i.test(customFileName)) return ico('fa-solid fa-microphone', 'Áudio');
+        if (['mp4', 'mov', '3gp', '3gpp', 'avi'].includes(ext)) return ico('fa-solid fa-video', (legenda && legenda.trim()) || 'Vídeo');
+        if (caminho) return ico('fa-regular fa-file-lines', customFileName || 'Documento');
+    }
     if (msgText.includes('data:application/') || msgText.includes('data:text/') || msgText.includes('.pdf') || msgText.includes('.doc') || msgText.includes('.xlsx')) {
         return ico('fa-regular fa-file-lines', customFileName || 'Documento');
     }
