@@ -1115,6 +1115,12 @@ function renderChatMessageContent(msgText) {
         }
     }
 
+    if (/^figurinha\.webp$/i.test(customFileName) && (cleanMsgText.includes('.webp') || cleanMsgText.includes('data:image/'))) {
+        const i = cleanMsgText.indexOf('data:image/');
+        const src = (i !== -1 ? cleanMsgText.substring(i) : cleanMsgText).trim();
+        return `<img class="wa-figurinha" src="${src.replace(/"/g, '&quot;')}" alt="Figurinha" loading="lazy">`;
+    }
+
     if (cleanMsgText.includes('data:image/') || cleanMsgText.startsWith('data:image/') || cleanMsgText.includes('.jpg') || cleanMsgText.includes('.jpeg') || cleanMsgText.includes('.png') || cleanMsgText.includes('.gif') || cleanMsgText.includes('.webp')) {
         const idx = cleanMsgText.indexOf('data:image/');
         const src = idx !== -1 ? cleanMsgText.substring(idx) : cleanMsgText;
@@ -5511,6 +5517,8 @@ function buildChatMessagesHTML() {
             ? '1px solid transparent'
             : '1px solid var(--border-color)';
         const boxShadow = 'none';
+        // Figurinha: sem balão, como no WhatsApp.
+        const ehFigurinha = /^\[FILE:Figurinha\.webp\]/i.test(String(msg.message || '').trim());
 
         const timeString = formatChatTime(msg.timestamp);
         const statusIcon = isOut ? renderStatusIcon(msg.status) : '';
@@ -5570,7 +5578,7 @@ function buildChatMessagesHTML() {
 
         html += `
             <div class="msg-bubble-container" style="display: flex; flex-direction: column; align-items: ${align}; margin-bottom: 0.85rem; position: relative;">
-                <div id="msg-bubble-${msg.id}" style="position: relative; background: ${bg}; color: ${color}; padding: 0.65rem 1rem; border-radius: ${borderRadius}; max-width: 75%; border: ${border}; box-shadow: none; font-size: 0.9rem; line-height: 1.5; transition: background 0.3s ease, box-shadow 0.3s ease, transform 0.3s ease;">
+                <div id="msg-bubble-${msg.id}" class="${ehFigurinha ? 'msg-figurinha' : ''}" style="position: relative; background: ${ehFigurinha ? 'transparent' : bg}; color: ${color}; padding: ${ehFigurinha ? '0' : '0.65rem 1rem'}; border-radius: ${borderRadius}; max-width: 75%; border: ${ehFigurinha ? 'none' : border}; box-shadow: none; font-size: 0.9rem; line-height: 1.5; transition: background 0.3s ease, box-shadow 0.3s ease, transform 0.3s ease;">
                     <!-- Botão Dropdown de Ações -->
                     ${isDeleted ? '' : `
                     <button class="msg-dropdown-trigger" onclick="toggleMsgDropdown(event, '${msg.id}')" style="
@@ -7370,4 +7378,92 @@ function renderPixBubble(raw) {
         texto: `Segue o Pix de ${valor} referente a ${item} 💚`,
         codigo: campo('Código')
     });
+}
+
+
+// ============================================================================
+// FIGURINHAS: painel com as recentes (recebidas e enviadas) + criar a partir de
+// uma imagem (vira WebP 512x512 com fundo transparente, como o WhatsApp exige).
+// ============================================================================
+function fecharFigurinhas() { document.getElementById('wa-figurinhas-painel')?.remove(); document.removeEventListener('mousedown', figurinhasCliqueFora, true); }
+function figurinhasCliqueFora(e) {
+    const p = document.getElementById('wa-figurinhas-painel');
+    if (p && !p.contains(e.target) && !e.target.closest('#btn-chat-sticker')) fecharFigurinhas();
+}
+async function abrirFigurinhas() {
+    if (document.getElementById('wa-figurinhas-painel')) return fecharFigurinhas();
+    if (!window.currentActiveChat) { if (typeof showToast === 'function') showToast('Abra uma conversa primeiro.', 'danger'); return; }
+    const btn = document.getElementById('btn-chat-sticker');
+    const painel = document.createElement('div');
+    painel.id = 'wa-figurinhas-painel';
+    painel.className = 'wa-figurinhas';
+    painel.innerHTML = `
+        <div class="wa-figurinhas__topo">
+            <span>Figurinhas</span>
+            <label class="wa-figurinhas__criar" title="Transforma uma imagem em figurinha">
+                <i class="fa-solid fa-plus"></i> Criar de uma imagem
+                <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onchange="figurinhaDeArquivo(this)">
+            </label>
+        </div>
+        <div class="wa-figurinhas__grade" id="wa-figurinhas-grade"><div class="wa-figurinhas__vazio">Carregando…</div></div>`;
+    document.body.appendChild(painel);
+    const r = btn.getBoundingClientRect();
+    painel.style.left = Math.max(8, Math.min(window.innerWidth - painel.offsetWidth - 8, r.right - painel.offsetWidth)) + 'px';
+    painel.style.top = Math.max(8, r.top - painel.offsetHeight - 10) + 'px';
+    setTimeout(() => document.addEventListener('mousedown', figurinhasCliqueFora, true), 0);
+    try {
+        const j = await (await fetch('/api/whatsapp/stickers')).json();
+        const grade = document.getElementById('wa-figurinhas-grade');
+        if (!grade) return;
+        const lista = j.figurinhas || [];
+        grade.innerHTML = lista.length
+            ? lista.map(src => `<button class="wa-figurinhas__item" title="Enviar" onclick="enviarFigurinha('${src}')"><img src="${src}" alt="" loading="lazy" onerror="this.parentElement.remove()"></button>`).join('')
+            : '<div class="wa-figurinhas__vazio">As figurinhas que chegarem nas conversas aparecem aqui. Você também pode criar uma a partir de uma imagem.</div>';
+        painel.style.top = Math.max(8, r.top - painel.offsetHeight - 10) + 'px';
+    } catch (e) {
+        const grade = document.getElementById('wa-figurinhas-grade');
+        if (grade) grade.innerHTML = '<div class="wa-figurinhas__vazio">Não deu para carregar as figurinhas.</div>';
+    }
+}
+function enviarFigurinha(src) {
+    fecharFigurinhas();
+    sendCustomChatMessage('[FILE:Figurinha.webp]\n' + src, 'Figurinha.webp');
+}
+function figurinhaLerArquivo(file) {
+    return new Promise((ok, erro) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = erro; r.readAsDataURL(file); });
+}
+function figurinhaCarregarImagem(src) {
+    return new Promise((ok, erro) => { const img = new Image(); img.onload = () => ok(img); img.onerror = erro; img.src = src; });
+}
+// WhatsApp exige WebP 512x512; estática até 100 KB, animada até 500 KB.
+async function figurinhaDeArquivo(input) {
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    try {
+        const dataUrl = await figurinhaLerArquivo(file);
+        const img = await figurinhaCarregarImagem(dataUrl);
+        if (file.type === 'image/webp' && img.naturalWidth === 512 && img.naturalHeight === 512 && file.size <= 500 * 1024) {
+            return enviarFigurinha(dataUrl); // já está no formato (pode ser animada)
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = 512; canvas.height = 512;
+        const ctx = canvas.getContext('2d');
+        const esc = Math.min(512 / img.naturalWidth, 512 / img.naturalHeight);
+        const w = Math.round(img.naturalWidth * esc), h = Math.round(img.naturalHeight * esc);
+        ctx.drawImage(img, Math.round((512 - w) / 2), Math.round((512 - h) / 2), w, h);
+        let saida = '';
+        for (const q of [0.92, 0.8, 0.65, 0.5, 0.35, 0.2, 0.1]) {
+            saida = canvas.toDataURL('image/webp', q);
+            if (!saida.startsWith('data:image/webp')) throw new Error('webp');
+            if ((saida.length - saida.indexOf(',') - 1) * 0.75 <= 100 * 1024) break;
+        }
+        if ((saida.length - saida.indexOf(',') - 1) * 0.75 > 100 * 1024) {
+            if (typeof showToast === 'function') showToast('Essa imagem ficou grande demais para virar figurinha. Tente uma mais simples.', 'danger');
+            return;
+        }
+        enviarFigurinha(saida);
+    } catch (e) {
+        if (typeof showToast === 'function') showToast(e && e.message === 'webp' ? 'Este navegador não consegue criar figurinhas. Use o Chrome ou o Edge.' : 'Não deu para usar essa imagem.', 'danger');
+    }
 }

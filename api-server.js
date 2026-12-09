@@ -799,6 +799,21 @@ async function uploadMediaToMeta(buffer, mimeType, fileName) {
 }
 
 // 3. Send Message to WhatsApp (Suporta texto e mídias via Base64 do frontend)
+// Figurinhas recentes (recebidas e enviadas) pra reenviar com um clique.
+app.get('/api/whatsapp/stickers', async (req, res) => {
+    try {
+        const rows = await queryD1("SELECT message FROM wa_messages WHERE message LIKE '[FILE:Figurinha.webp]%' ORDER BY timestamp DESC LIMIT 300");
+        const vistos = new Set(), lista = [];
+        for (const r of rows || []) {
+            const m = /\/api\/whatsapp\/media\/[A-Za-z0-9_-]+\.webp/.exec(String(r.message || ''));
+            if (!m || vistos.has(m[0])) continue;
+            vistos.add(m[0]); lista.push(m[0]);
+            if (lista.length >= 60) break;
+        }
+        res.json({ figurinhas: lista });
+    } catch (e) { console.error(e); res.status(500).json({ error: 'Erro ao listar figurinhas.' }); }
+});
+
 app.post('/api/whatsapp/send', async (req, res) => {
     const { to, isTemplate, templateName, languageCode, templateParams, quoted_id, isReaction, reactionEmoji } = req.body;
     // mutável: resolvida abaixo se vier uma referência [MEDIALIB:id] da Biblioteca de Mídia
@@ -937,6 +952,13 @@ app.post('/api/whatsapp/send', async (req, res) => {
                     throw new Error("Formato de arquivo base64 ou mídia inválido.");
                 }
             }
+        }
+
+        // Figurinha: arquivo "Figurinha.webp" vai como tipo sticker (sem legenda),
+        // do mesmo jeito que chega do WhatsApp — assim aparece como figurinha no celular.
+        if (isMedia && mediaType === 'image' && /^figurinha\.webp$/i.test(fileName || '')) {
+            mediaType = 'sticker';
+            captionText = '';
         }
 
         // Configura o payload para a API do WhatsApp da Meta
