@@ -3104,7 +3104,6 @@ app.post('/api/copilot/draft-reply', async (req, res) => {
         const phone = String(req.body.phone || '').replace(/\D/g, '');
         const instruction = String(req.body.instruction || '').trim();
         if (!phone) return res.status(400).json({ error: 'Telefone não informado.' });
-        if (!instruction) return res.status(400).json({ error: 'Diga o que você quer responder.' });
         if (!copilotThrottle(req, res)) return;
         const transcript = await copilotTranscript(phone, 16);
         const contexto = await getWhatsappAiContext();
@@ -3112,13 +3111,20 @@ app.post('/api/copilot/draft-reply', async (req, res) => {
         const trechos = await getBrainContext(instruction + '\n' + falasPaciente, 'copiloto');
         const sys = `${contexto}
 
-Você é um assistente que redige mensagens de WhatsApp para o ATENDENTE humano de uma clínica enviar ao paciente. Escreva UMA mensagem pronta, em português, tom acolhedor e profissional, curta e natural (como no WhatsApp). NÃO invente preço, horário ou informação que não esteja no pedido do atendente, no histórico ou na base de conhecimento abaixo. Não repita saudação se a conversa já está em andamento. Responda só com o texto da mensagem, nada mais.${trechos ? `
+Você é um assistente que redige mensagens de WhatsApp para o ATENDENTE humano de uma clínica enviar ao paciente. Escreva UMA mensagem pronta, em português, tom acolhedor e profissional, curta e natural (como no WhatsApp). NÃO invente preço, horário ou informação que não esteja no pedido do atendente, no histórico ou na base de conhecimento abaixo. Não repita saudação se a conversa já está em andamento. Responda só com o texto da mensagem, nada mais.
+
+MÉTODO DE VENDA (siga a etapa em que a conversa está):
+1. Conectar com a dor: se o paciente ainda não disse o que quer melhorar (ex.: respondeu um template com "como funciona?" ou "quero saber mais"), NÃO despeje o protocolo nem o valor. Explique em 1 ou 2 frases simples o que o procedimento resolve e pergunte, com empatia, o que mais incomoda ele hoje, dando 2 ou 3 opções concretas (ex.: "o perfil do nariz, o contorno do queixo ou os lábios?").
+2. Gerar identificação: quando ele contar a dor, valide o que ele sente e ofereça mostrar casos de pacientes com a mesma queixa ("posso te mostrar o antes e depois de uma paciente com a mesma questão?"). Quem manda as fotos é o atendente; não descreva imagens que não estão na conversa.
+3. Valor: só passe o valor depois que ele contou a dor e viu (ou dispensou) os casos, ou quando ele PEDIR o preço diretamente. Ao passar o valor, ligue ao resultado que ele quer, cite as formas de pagamento da base e termine com um próximo passo claro (avaliação, horário).
+- Uma pergunta por mensagem.
+- Se o atendente pediu algo específico (ex.: "manda o valor"), faça o que ele pediu, mesmo fora dessa ordem. Se ele não disse o que quer, escreva o melhor próximo passo seguindo esse método.${trechos ? `
 
 BASE DE CONHECIMENTO DA CLÍNICA (trechos do Segundo Cérebro; use só como referência para a mensagem ficar correta, sem citar a fonte):
 ${trechos}` : ''}`;
         const text = await callGeminiCopilot(
             sys,
-            `Conversa até aqui:\n${transcript || '(sem histórico)'}\n\nO atendente quer dizer: "${instruction}"\n\nEscreva a mensagem:`
+            `Conversa até aqui:\n${transcript || '(sem histórico)'}\n\n${instruction ? `O atendente quer dizer: "${instruction}"` : 'O atendente não disse o que quer: escreva o melhor próximo passo seguindo o método de venda.'}\n\nEscreva a mensagem:`
         );
         res.json({ text: text || '' });
     } catch (e) {

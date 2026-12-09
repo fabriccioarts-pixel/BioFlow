@@ -6744,11 +6744,9 @@ async function copilotDraftReply() {
     }
     let instruction = '';
     if (typeof customPrompt === 'function') {
-        instruction = await customPrompt('O que você quer dizer ao paciente?', '', 'Escrever resposta com IA');
-    } else {
-        instruction = window.prompt('O que você quer dizer ao paciente?') || '';
+        instruction = await customPrompt('O que você quer dizer ao paciente? Deixe em branco para a IA sugerir o próximo passo da venda.', '', 'Escrever resposta com IA');
     }
-    if (instruction == null || !String(instruction).trim()) return;
+    if (instruction == null) return;
 
     const input = document.getElementById('chat-input-text');
     const btn = document.getElementById('btn-copilot-draft');
