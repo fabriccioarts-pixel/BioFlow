@@ -3999,6 +3999,103 @@ app.get('/api/whatsapp/chats', async (req, res) => {
     }
 });
 
+// ===== Fotos de perfil dos leads =====
+// A API oficial da Meta não entrega a foto de quem manda mensagem. A extensão
+// "Fotos de perfil" roda no WhatsApp Web do comercial, pede aqui quais números
+// ainda estão sem foto, busca devagar (um de cada vez) e devolve a imagem já
+// reduzida. Quem não tem foto visível fica registrado também, pra não ser
+// perguntado de novo toda hora.
+queryD1(`CREATE TABLE IF NOT EXISTS wa_profile_photos (
+    phone TEXT PRIMARY KEY,
+    data_url TEXT,
+    checked_at TEXT DEFAULT CURRENT_TIMESTAMP
+)`).catch(() => {});
+
+const FOTO_MAX_BYTES = 60000;          // ~ miniatura 96x96 em JPEG
+const FOTO_RECHECAR_COM = 14;          // dias até buscar de novo quem tem foto
+const FOTO_RECHECAR_SEM = 5;           // dias até tentar de novo quem não tinha
+const FOTO_JANELA_DIAS = 60;           // só conversas recentes
+
+// Números que a extensão deve buscar agora (no máximo "limite").
+app.get('/api/profile-photos/pending', async (req, res) => {
+    try {
+        const limite = Math.min(Math.max(parseInt(req.query.limit, 10) || 5, 1), 10);
+        const { rows } = await getWaChatsList();
+        const corte = Date.now() - FOTO_JANELA_DIAS * 86400000;
+        const recentes = (rows || [])
+            .filter(c => c.phone && /^\d{10,15}$/.test(String(c.phone)))
+            .filter(c => { const t = Date.parse(String(c.last_interaction || '').replace(' ', 'T') + 'Z'); return !t || t >= corte; });
+        const vistos = await queryD1('SELECT phone, (data_url IS NOT NULL) AS tem, checked_at FROM wa_profile_photos');
+        const mapa = new Map((vistos || []).map(r => [r.phone, r]));
+        const agora = Date.now();
+        const pendentes = [];
+        for (const c of recentes) {
+            const v = mapa.get(String(c.phone));
+            if (v) {
+                const t = Date.parse(String(v.checked_at).replace(' ', 'T') + 'Z') || 0;
+                const dias = Number(v.tem) ? FOTO_RECHECAR_COM : FOTO_RECHECAR_SEM;
+                if (agora - t < dias * 86400000) continue;
+            }
+            pendentes.push(String(c.phone));
+            if (pendentes.length >= limite) break;
+        }
+        res.json({ success: true, phones: pendentes });
+    } catch (e) {
+        console.error('fotos pendentes:', e.message);
+        res.status(500).json({ error: 'Erro ao listar fotos pendentes.' });
+    }
+});
+
+// A extensão devolve a foto (data URL JPEG/PNG/WebP) ou null quando não há foto visível.
+app.post('/api/profile-photos', async (req, res) => {
+    try {
+        const phone = String((req.body && req.body.phone) || '').replace(/\D/g, '');
+        if (!/^\d{10,15}$/.test(phone)) return res.status(400).json({ error: 'Telefone inválido.' });
+        let data = req.body && req.body.data_url;
+        if (data != null) {
+            data = String(data);
+            if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(data)) return res.status(400).json({ error: 'Imagem inválida.' });
+            if (data.length > FOTO_MAX_BYTES * 1.4) return res.status(413).json({ error: 'Imagem grande demais.' });
+        }
+        await queryD1(
+            "INSERT INTO wa_profile_photos (phone, data_url, checked_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(phone) DO UPDATE SET data_url = excluded.data_url, checked_at = excluded.checked_at",
+            [phone, data || null]
+        );
+        res.json({ success: true });
+    } catch (e) {
+        console.error('salvar foto:', e.message);
+        res.status(500).json({ error: 'Erro ao salvar a foto.' });
+    }
+});
+
+// Quais números têm foto (e a versão, pra o navegador saber quando trocar).
+app.get('/api/profile-photos/map', async (req, res) => {
+    try {
+        const rows = await queryD1('SELECT phone, checked_at FROM wa_profile_photos WHERE data_url IS NOT NULL');
+        const map = {};
+        for (const r of rows || []) map[r.phone] = String(r.checked_at || '').replace(/\D/g, '');
+        res.json({ success: true, map });
+    } catch (e) {
+        res.status(500).json({ error: 'Erro ao listar fotos.' });
+    }
+});
+
+// A imagem em si (o navegador guarda em cache; a versão vai na URL).
+app.get('/api/profile-photos/img/:phone', async (req, res) => {
+    try {
+        const phone = String(req.params.phone || '').replace(/\D/g, '');
+        const rows = await queryD1('SELECT data_url FROM wa_profile_photos WHERE phone = ?', [phone]);
+        const data = rows && rows[0] && rows[0].data_url;
+        const m = data && String(data).match(/^data:(image\/[a-z]+);base64,(.+)$/);
+        if (!m) return res.status(404).end();
+        res.set('Content-Type', m[1]);
+        res.set('Cache-Control', 'private, max-age=604800');
+        res.send(Buffer.from(m[2], 'base64'));
+    } catch (e) {
+        res.status(500).end();
+    }
+});
+
 // Base de contatos: todo número que já trocou mensagem no WhatsApp, com a data do
 // primeiro e do último contato e o volume de mensagens. O cruzamento com a ficha
 // do lead (nome, origem, etapa no funil) é feito no cliente, que já mantém o
@@ -4216,6 +4313,8 @@ app.delete('/api/whatsapp/chat/:phone', async (req, res) => {
         const phonesArr = buildPhoneVariants(req.params.phone);
         const placeholders = phonesArr.map(() => '?').join(', ');
         await queryD1(`DELETE FROM wa_messages WHERE phone IN (${placeholders})`, phonesArr);
+        // Sem conversa, o aviso "pronto pra ser atendido" não tem o que mostrar.
+        await queryD1(`UPDATE leads SET qualificado_em = NULL WHERE telefone IN (${placeholders})`, phonesArr);
         await waChatsCacheMarkDeleted(req.params.phone);
         res.json({ success: true });
     } catch (e) {
@@ -4235,6 +4334,7 @@ app.delete('/api/whatsapp/chats', async (req, res) => {
             const variants = buildPhoneVariants(String(phone));
             const placeholders = variants.map(() => '?').join(', ');
             await queryD1(`DELETE FROM wa_messages WHERE phone IN (${placeholders})`, variants);
+            await queryD1(`UPDATE leads SET qualificado_em = NULL WHERE telefone IN (${placeholders})`, variants);
             await waChatsCacheMarkDeleted(phone);
         }
         res.json({ success: true, deleted: phones.length });

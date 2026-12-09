@@ -346,6 +346,37 @@ function isSamePhone(p1, p2) {
     return canonicalPhoneBR(p1) === canonicalPhoneBR(p2);
 }
 
+// ===== Fotos de perfil dos leads =====
+// Buscadas pela extensão "fotos de perfil" no WhatsApp Web do comercial e
+// guardadas no servidor. Aqui só o mapa telefone -> versão; a imagem vem por URL
+// (cache do navegador). Sem foto, continua a bolinha com as iniciais.
+let waFotosMapa = {};
+async function waFotosCarregar() {
+    try {
+        const r = await fetch('/api/profile-photos/map');
+        if (!r.ok) return;
+        const j = await r.json();
+        const novo = (j && j.map) || {};
+        const mudou = JSON.stringify(novo) !== JSON.stringify(waFotosMapa);
+        waFotosMapa = novo;
+        if (mudou && typeof reapplyChatFilters === 'function' && typeof allChatsList !== 'undefined' && Array.isArray(allChatsList)) reapplyChatFilters();
+    } catch (e) { /* sem fotos, segue com iniciais */ }
+}
+function fotoPerfilUrl(phone) {
+    const p = String(phone || '').replace(/\D/g, '');
+    if (!p) return null;
+    let v = waFotosMapa[p];
+    let chave = p;
+    if (!v) {
+        // Mesmo número com/sem o 9 extra.
+        chave = Object.keys(waFotosMapa).find(k => typeof isSamePhone === 'function' && isSamePhone(k, p));
+        v = chave && waFotosMapa[chave];
+    }
+    return v ? `/api/profile-photos/img/${chave}?v=${v}` : null;
+}
+setTimeout(waFotosCarregar, 1500);
+setInterval(waFotosCarregar, 5 * 60 * 1000);
+
 function renderAvatarHTML(name, imgUrl = null, status = 'online', size = 40) {
     const cleanName = (name || 'Contato').replace(/^Contato\s*/i, '').trim() || name || '?';
     const parts = cleanName.split(/\s+/).filter(Boolean);
@@ -2104,6 +2135,12 @@ function closeActiveChat() {
     }
 }
 
+function limparQualificadoLocal(phones) {
+    if (typeof leads === 'undefined' || !Array.isArray(leads)) return;
+    leads.forEach(l => { if (l.telefone && phones.some(p => isSamePhone(p, l.telefone))) l.qualificado_em = null; });
+    if (typeof renderHotLeadsBadge === 'function') renderHotLeadsBadge();
+}
+
 async function deleteConversation(phone, displayName) {
     if (!await customConfirm(`Apagar toda a conversa com ${displayName}? Essa ação não pode ser desfeita.`, 'Apagar Conversa')) return;
     try {
@@ -2111,6 +2148,7 @@ async function deleteConversation(phone, displayName) {
         if (!res.ok) throw new Error((await res.json()).error || 'Erro ao apagar conversa');
 
         if (window.currentActiveChat && window.currentActiveChat.phone === phone) closeActiveChat();
+        limparQualificadoLocal([phone]);
         if (typeof showToast === 'function') showToast('Conversa apagada.', 'success');
         await loadChats();
     } catch (e) {
@@ -2133,6 +2171,7 @@ async function deleteSelectedConversations() {
         if (!res.ok) throw new Error((await res.json()).error || 'Erro ao apagar conversas');
 
         if (window.currentActiveChat && phones.includes(window.currentActiveChat.phone)) closeActiveChat();
+        limparQualificadoLocal(phones);
         if (typeof showToast === 'function') showToast(`${phones.length} conversa(s) apagada(s).`, 'success');
 
         chatSelectMode = false;
@@ -2347,7 +2386,7 @@ function renderContactsList(chats) {
             leadTagsHTML = `<div class="chat-row__tags">${stateBadgeHTML}</div>`;
         }
 
-        const avatarHTML = renderAvatarHTML(displayName, null, null, 49);
+        const avatarHTML = renderAvatarHTML(displayName, fotoPerfilUrl(chat.phone), null, 49);
 
         const unreadCount = Number(chat.unread_count || 0);
         const markedUnread = isMarkedUnreadChat(chat.phone);
@@ -2950,7 +2989,7 @@ function renderLeadInfoPanel(lead, phone, lastInteraction) {
     if (identityContainer) {
         const leadName = (lead && lead.nome) || (window.currentActiveChat && window.currentActiveChat.name) || 'Contato';
         const identityAvatarHTML = typeof renderAvatarHTML === 'function'
-            ? renderAvatarHTML(leadName, null, null, 44)
+            ? renderAvatarHTML(leadName, fotoPerfilUrl((lead && lead.telefone) || phone), null, 44)
             : '';
         const identityHTML = `
             ${identityAvatarHTML}
@@ -5584,7 +5623,7 @@ async function openChat(phone, name, silent = false) {
 
     const avatarSlot = document.getElementById('chat-header-avatar-slot');
     if (avatarSlot) {
-        avatarSlot.innerHTML = renderAvatarHTML(name, null, null, 44);
+        avatarSlot.innerHTML = renderAvatarHTML(name, fotoPerfilUrl(phone), null, 44);
     }
 
     // Marcar mensagens do chat como lidas
