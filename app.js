@@ -1015,7 +1015,7 @@ function rowMatchesSegment(row, f) {
     if (!f) return true;
     const lead = row.lead;
     if (f.status === 'sem_lead') return !lead;
-    if (!lead && (f.etapa || f.origem || f.owner || f.tag || f.campaign || f.status || f.agendado || f.ultimo || f.texto)) return false;
+    if (!lead && (f.etapa || f.origem || f.owner || f.tag || f.campaign || f.status || f.agendado || f.ultimo || f.texto || f.interesse || f.situacao || f.sem_situacao || f.duvida)) return false;
     if (f.etapa && (lead.column || lead.column_id) !== f.etapa) return false;
     if (f.origem && (lead.origem || '') !== f.origem) return false;
     if (f.owner === '__none' && lead.owner_id) return false;
@@ -1052,6 +1052,18 @@ function rowMatchesSegment(row, f) {
     if (f.texto) {
         const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
         if (!norm([lead.nome, lead.notas, lead.orcamento].join(' ')).includes(norm(f.texto))) return false;
+    }
+    // Perfil lido da conversa pela IA (perfil-lead.js), mesmo critério do agente.
+    if (f.interesse) {
+        const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        if (!norm(lead.ia_interesse).includes(norm(f.interesse))) return false;
+    }
+    if (f.situacao && !String(f.situacao).split(',').includes(lead.ia_situacao || '')) return false;
+    if (f.sem_situacao && String(f.sem_situacao).split(',').includes(lead.ia_situacao || '')) return false;
+    if (f.duvida) {
+        let d = [];
+        try { d = JSON.parse(lead.ia_duvidas || '[]'); } catch (e) { d = []; }
+        if (!Array.isArray(d) || !d.includes(f.duvida)) return false;
     }
     return true;
 }
@@ -10500,6 +10512,38 @@ function lppNovoOrcamento() {
     openOrcamentoModal(_lppCurrentLeadId);
 }
 
+// Card "Pela conversa": o que a IA entendeu lendo a conversa do lead.
+const LPP_DUVIDAS = { preco: 'Preço', pagamento: 'Pagamento', local: 'Endereço', horarios: 'Horários', como_funciona: 'Como funciona', resultado: 'Resultado', dor: 'Dor', recuperacao: 'Recuperação', sessoes: 'Sessões', seguranca: 'Segurança', profissional: 'Quem faz', consulta: 'Avaliação', outra: 'Outra' };
+const LPP_SITUACAO_COR = { quer_agendar: 'var(--accent-success)', agendado: 'var(--accent-success)', ja_paciente: 'var(--accent-success)', negociando: 'var(--accent-primary)', vai_pensar: 'var(--accent-warning, #d39b2a)', achou_caro: 'var(--accent-warning, #d39b2a)', sumiu: 'var(--text-muted)', nunca_respondeu: 'var(--text-muted)', sem_interesse: 'var(--accent-danger)', pediu_parar: 'var(--accent-danger)', fora_perfil: 'var(--accent-danger)' };
+async function lppCarregarPerfilConversa(leadId, reler = false) {
+    const box = document.getElementById('lpp-perfil-ia');
+    if (!box) return;
+    box.innerHTML = `<div class="lpp-ia-vazio">${reler ? 'Lendo a conversa…' : 'Carregando…'}</div>`;
+    try {
+        if (reler) {
+            const rr = await fetch(`/api/perfil-leads/lead/${encodeURIComponent(leadId)}/reler`, { method: 'POST' });
+            if (!rr.ok) throw new Error((await rr.json().catch(() => ({}))).error || 'Falhou');
+        }
+        const r = await fetch(`/api/perfil-leads/lead/${encodeURIComponent(leadId)}`);
+        const { perfil: p } = await r.json();
+        if (_lppCurrentLeadId !== leadId) return;
+        const botao = `<button class="lpp-ia-reler" onclick="lppCarregarPerfilConversa('${String(leadId).replace(/'/g, "\\'")}', true)"><i class="fa-solid fa-rotate"></i> Ler a conversa de novo</button>`;
+        if (!p) { box.innerHTML = `<div class="lpp-ia-vazio">A IA ainda não leu a conversa desse lead.</div>${botao}`; return; }
+        const cor = LPP_SITUACAO_COR[p.situacao] || 'var(--text-muted)';
+        box.innerHTML = `
+            <div class="lpp-ia-linha">
+                <span class="lpp-ia-situacao" style="color:${cor};border-color:color-mix(in srgb, ${cor} 35%, transparent);background:color-mix(in srgb, ${cor} 10%, transparent)">${escapeHtml(p.situacao_nome)}</span>
+                ${p.interesse ? `<span class="lpp-ia-interesse"><i class="fa-solid fa-heart"></i> ${escapeHtml(p.interesse)}</span>` : ''}
+            </div>
+            ${(p.outros_interesses || []).length ? `<div class="lpp-ia-outros">Também perguntou: ${p.outros_interesses.map(escapeHtml).join(', ')}</div>` : ''}
+            ${p.resumo ? `<p class="lpp-ia-resumo">${escapeHtml(p.resumo)}</p>` : ''}
+            ${(p.perguntas || []).length ? `<div class="lpp-ia-rotulo">Dúvidas que ele teve</div><ul class="lpp-ia-perguntas">${p.perguntas.map(q => `<li>${escapeHtml(q.texto || q)}${q.duvida ? ` <span>${escapeHtml(LPP_DUVIDAS[q.duvida] || '')}</span>` : ''}</li>`).join('')}</ul>` : ''}
+            ${botao}`;
+    } catch (e) {
+        box.innerHTML = `<div class="lpp-ia-vazio">Não deu para carregar agora.</div>`;
+    }
+}
+
 async function openLeadProfile(leadId) {
     const lead = leads.find(l => l.id === leadId);
     if (!lead) return;
@@ -10550,6 +10594,8 @@ async function openLeadProfile(leadId) {
     badge.style.background = `color-mix(in srgb, ${colInfo.color} 10%, transparent)`;
     badge.style.border = `1px solid color-mix(in srgb, ${colInfo.color} 25%, transparent)`;
     badge.style.color = colInfo.color;
+
+    lppCarregarPerfilConversa(leadId);
 
     // Origem
     const origemEl = document.getElementById('lpp-origem');

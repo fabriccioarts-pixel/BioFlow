@@ -1,3 +1,4 @@
+import { SITUACOES, DUVIDAS } from './perfil-lead.js';
 // Agente de IA da gestão (fala com a EQUIPE, nunca com paciente).
 // Aqui fica o que não depende do banco: os 4 agentes, o filtro de leads (o mesmo
 // critério dos "Públicos" da Base de Contatos, pra um grupo criado pelo agente
@@ -12,7 +13,7 @@ export const AGENTES = {
         icone: 'fa-solid fa-chart-line',
         descricao: 'Lê o funil e as conversas e mostra onde está o dinheiro parado e o que fazer primeiro.',
         foco: 'Você é o ANALISTA DE VENDAS. Mostre oportunidades concretas com números reais (use contar_leads e resumo_funil), em ordem de impacto, e para cada uma proponha o próximo passo como ação (grupo, mensagem, disparo ou tela a abrir).',
-        sugestoes: ['Onde estou perdendo mais vendas?', 'Quais leads eu deveria atacar hoje?', 'Como está o funil esta semana?'],
+        sugestoes: ['Quais as dúvidas mais recorrentes dos leads?', 'Onde estou perdendo mais vendas?', 'Quais leads eu deveria atacar hoje?', 'Como está o funil esta semana?'],
     },
     followup: {
         id: 'followup',
@@ -28,7 +29,7 @@ export const AGENTES = {
         icone: 'fa-solid fa-bullhorn',
         descricao: 'Cria a campanha do zero: público, texto do template da Meta e calendário de envios.',
         foco: 'Você é o CRIADOR DE CAMPANHAS. Ajude a montar campanhas completas: objetivo, público (propor_grupo), texto do template para aprovação na Meta (propor_template), e um calendário simples de envios. Faça no máximo uma pergunta por vez quando faltar algo essencial (objetivo, procedimento, oferta).',
-        sugestoes: ['Crie uma campanha de Harmone Bee', 'Campanha para quem fez botox há 4 meses', 'Monte um calendário de campanhas para o mês'],
+        sugestoes: ['O que os leads mais procuram hoje?', 'Crie uma campanha de Harmone Bee', 'Campanha para quem fez botox há 4 meses', 'Monte um calendário de campanhas para o mês'],
     },
     organizador: {
         id: 'organizador',
@@ -86,7 +87,12 @@ function diasDesde(ts, agora) {
 //   sem_contato_min / sem_contato_max (dias desde a última mensagem),
 //   ultimo ('clinica' = a clínica falou por último e o paciente não respondeu | 'paciente'),
 //   texto (procura nas notas, orçamento e nome).
-export const FILTRO_CAMPOS = ['etapa', 'origem', 'owner', 'tag', 'status', 'last', 'first_from', 'first_to', 'sem_contato_min', 'sem_contato_max', 'ultimo', 'texto'];
+// e os do perfil lido da conversa pela IA (perfil-lead.js):
+//   interesse (procedimento, busca sem acento), situacao / sem_situacao (ids separados
+//   por vírgula: inclui só esses / tira esses), duvida (id da dúvida).
+export const FILTRO_CAMPOS = ['etapa', 'origem', 'owner', 'tag', 'status', 'last', 'first_from', 'first_to', 'sem_contato_min', 'sem_contato_max', 'ultimo', 'texto', 'interesse', 'situacao', 'sem_situacao', 'duvida'];
+function listaIds(v, validos) { return String(v || '').split(',').map(x => x.trim()).filter(x => validos[x]); }
+function duvidasDoLead(lead) { try { const d = JSON.parse(lead.ia_duvidas || '[]'); return Array.isArray(d) ? d : []; } catch (e) { return []; } }
 
 export function limparFiltros(f) {
     const out = {};
@@ -100,6 +106,8 @@ export function limparFiltros(f) {
         if (k === 'ultimo' && !['clinica', 'paciente'].includes(v)) continue;
         if (k === 'status' && !['qualificado', 'optout', 'optin'].includes(v)) continue;
         if (k === 'last' && !['7', '30', 'gt30', 'gt90'].includes(v)) continue;
+        if (k === 'situacao' || k === 'sem_situacao') { v = listaIds(v, SITUACOES).join(','); if (!v) continue; }
+        if (k === 'duvida' && !DUVIDAS[v]) continue;
         out[k] = v;
     }
     return out;
@@ -135,6 +143,10 @@ export function leadPassaFiltro(lead, f, agora = Date.now()) {
         const alvo = semAcento([lead.nome, lead.notas, lead.orcamento].join(' '));
         if (!alvo.includes(semAcento(f.texto))) return false;
     }
+    if (f.interesse && !semAcento(lead.ia_interesse || '').includes(semAcento(f.interesse))) return false;
+    if (f.situacao && !f.situacao.split(',').includes(lead.ia_situacao || '')) return false;
+    if (f.sem_situacao && f.sem_situacao.split(',').includes(lead.ia_situacao || '')) return false;
+    if (f.duvida && !duvidasDoLead(lead).includes(f.duvida)) return false;
     return true;
 }
 
@@ -156,6 +168,10 @@ export function descreverFiltros(f) {
     if (f.ultimo === 'clinica') p.push('a clínica falou por último (sem resposta)');
     if (f.ultimo === 'paciente') p.push('o paciente falou por último');
     if (f.texto) p.push(`menciona "${f.texto}"`);
+    if (f.interesse) p.push(`interesse em ${f.interesse}`);
+    if (f.situacao) p.push(`conversa: ${f.situacao.split(',').map(x => SITUACOES[x]).join(' ou ')}`);
+    if (f.sem_situacao) p.push(`fora quem está: ${f.sem_situacao.split(',').map(x => SITUACOES[x]).join(', ')}`);
+    if (f.duvida) p.push(`perguntou sobre ${DUVIDAS[f.duvida].toLowerCase()}`);
     if (f.first_from || f.first_to) p.push(`entraram ${f.first_from ? 'de ' + f.first_from : ''}${f.first_to ? ' até ' + f.first_to : ''}`.trim());
     return p.join(', ') || 'todos os leads';
 }
@@ -201,6 +217,10 @@ const FILTROS_SCHEMA = {
         texto: { type: 'STRING', description: 'Palavra que aparece nas notas/orçamento do lead (ex.: botox).' },
         first_from: { type: 'STRING', description: 'Entrou a partir de AAAA-MM-DD.' },
         first_to: { type: 'STRING', description: 'Entrou até AAAA-MM-DD.' },
+        interesse: { type: 'STRING', description: 'Procedimento que o lead procura, lido da conversa (ex.: Harmone Bee, Depilação a laser).' },
+        situacao: { type: 'STRING', description: 'Só leads nessa situação da conversa. Ids separados por vírgula: ' + Object.keys(SITUACOES).join(', ') },
+        sem_situacao: { type: 'STRING', description: 'Tira os leads nessas situações (ids separados por vírgula).' },
+        duvida: { type: 'STRING', description: 'Leads que perguntaram sobre: ' + Object.keys(DUVIDAS).join(', ') },
     },
 };
 
@@ -209,6 +229,7 @@ export const FERRAMENTAS = [
     { name: 'contar_leads', description: 'Conta quantos leads batem com os filtros e mostra alguns exemplos. Use pra medir um grupo antes de propor.', parameters: { type: 'OBJECT', properties: { filtros: FILTROS_SCHEMA }, required: ['filtros'] } },
     { name: 'listar_templates', description: 'Templates de mensagem já aprovados na Meta (nome, categoria e texto). Veja antes de propor um template novo.', parameters: { type: 'OBJECT', properties: {} } },
     { name: 'listar_grupos', description: 'Grupos (públicos) já salvos no CRM.', parameters: { type: 'OBJECT', properties: {} } },
+    { name: 'perfil_conversas', description: 'O que os leads procuram e perguntam, lido conversa por conversa pela IA: procedimentos de interesse (com a situação de cada um), situações das conversas e dúvidas recorrentes com exemplos reais de perguntas. Aceita filtros para olhar só um grupo.', parameters: { type: 'OBJECT', properties: { filtros: FILTROS_SCHEMA } } },
     { name: 'analise_conversas', description: 'Última análise das conversas: principais queixas e motivos de não fechar.', parameters: { type: 'OBJECT', properties: {} } },
     { name: 'buscar_notas', description: 'Procura nas notas internas da clínica (Segundo Cérebro): procedimentos, protocolos, processo de vendas, campanhas.', parameters: { type: 'OBJECT', properties: { consulta: { type: 'STRING' } }, required: ['consulta'] } },
     { name: 'propor_grupo', description: 'Propõe criar um grupo (público salvo) com filtros. Vira um botão para a pessoa confirmar.', parameters: { type: 'OBJECT', properties: { nome: { type: 'STRING' }, filtros: FILTROS_SCHEMA, motivo: { type: 'STRING' } }, required: ['nome', 'filtros'] } },
@@ -230,6 +251,9 @@ COMO TRABALHAR:
 - Quando der pra agir, não descreva a ação em texto: chame a ferramenta propor_... certa. Cada proposta vira um botão que a pessoa clica para confirmar. Nada acontece sem esse clique.
 - Antes de propor grupo, mover ou etiquetar, confira o tamanho com contar_leads e diga o número.
 - Nunca proponha disparo para quem pediu pra não receber: os grupos de campanha devem ter status "optin".
+- Cada conversa foi lida pela IA e o lead tem interesse, situação e dúvidas (filtros interesse, situacao, sem_situacao, duvida; visão geral em perfil_conversas). Use isso para grupos certeiros, como quem achou caro o Harmone Bee, e para falar das dúvidas recorrentes.
+- Em grupos de follow-up, reativação ou campanha, tire quem não deve receber com sem_situacao "sem_interesse,pediu_parar,fora_perfil,agendado,ja_paciente", a não ser que o pedido seja justamente sobre esses leads.
+- Leads sem situação ainda não tiveram a conversa lida (ou não têm conversa).
 - Mensagens para pacientes no tom da clínica: acolhedor, curto, sem prometer resultado, no máximo 1 ou 2 emojis.
 - Se faltar uma informação essencial, faça UMA pergunta objetiva.
 - Termine chamando sugerir_perguntas com próximos passos curtos.

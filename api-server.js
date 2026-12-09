@@ -15,6 +15,7 @@ import path from 'path';
 import { Readable } from 'stream';
 import webpush from 'web-push';
 import { WHATSAPP_AI_NAO_REPETIR_RULE, perguntaPendenteRule } from './ia-anti-repeticao.js';
+import { montarPrompt as perfilMontarPrompt, validarPerfil, perfilSemResposta, resumirPerfis, ESQUEMA_RESPOSTA as PERFIL_ESQUEMA, SITUACOES as PERFIL_SITUACOES } from './perfil-lead.js';
 import { AGENTES, ETAPAS, ETAPAS_QUE_O_AGENTE_MOVE, TELAS, FERRAMENTAS as AGENTE_FERRAMENTAS, limparFiltros, leadPassaFiltro, descreverFiltros, validarTemplate, componentesDoTemplate, parseTags as agenteParseTags, promptDoAgente } from './agente-gestor.js';
 import { respostaPrecoParaIa, valorAntesDeAgendarRule, separarHandoff, formatarReais, podeInformarValor, CONSULTA_AVALIACAO } from './ia-valor.js';
 import { ehPedidoDeSoro, ehPedidoDeInjetavel, respostaSoroterapiaParaIa, foraDeLinha } from './ia-soroterapia.js';
@@ -7774,10 +7775,13 @@ app.get('/api/leads', async (req, res) => {
     const { owner_id } = req.query;
     try {
         let rows;
+        // Junta o perfil lido da conversa pela IA (perfil-lead.js): vira filtro e aparece na ficha.
+        await perfilTabela();
+        const PERFIL_COLS = 'p.interesse AS ia_interesse, p.situacao AS ia_situacao, p.duvidas AS ia_duvidas';
         if (owner_id && owner_id !== 'admin') {
-            rows = await queryD1('SELECT * FROM leads WHERE owner_id = ? ORDER BY created_at ASC', [owner_id]);
+            rows = await queryD1(`SELECT l.*, ${PERFIL_COLS} FROM leads l LEFT JOIN lead_perfil_ia p ON p.lead_id = l.id WHERE l.owner_id = ? ORDER BY l.created_at ASC`, [owner_id]);
         } else {
-            rows = await queryD1('SELECT * FROM leads ORDER BY created_at ASC');
+            rows = await queryD1(`SELECT l.*, ${PERFIL_COLS} FROM leads l LEFT JOIN lead_perfil_ia p ON p.lead_id = l.id ORDER BY l.created_at ASC`);
         }
         // A lista inteira passa de 3 MB e o front pede de novo a cada 90s. Se o front
         // manda o ETag da última e nada mudou, responde 304 sem corpo. A comparação é
@@ -12387,11 +12391,15 @@ app.all('/api/flow-tick', async (req, res) => {
         let gestor = { skipped: 'erro' };
         try { gestor = await gestorBriefingTick(); } catch (e) { console.error('Erro no briefing do gestor:', e); }
 
+        // Lê as conversas que mudaram e atualiza interesse/dúvidas/situação de cada lead.
+        let perfis = { skipped: 'erro' };
+        try { perfis = await perfilLeadTick(); } catch (e) { console.error('Erro no perfil dos leads:', e); }
+
         // Resumo da página "Hoje" — uma vez por dia a partir das 7:30 (o cron da Vercel também chama).
         let hoje = { skipped: 'erro' };
         try { hoje = await hojeTick(); } catch (e) { console.error('Erro no resumo do dia:', e); }
 
-        res.json({ processed, followup, programadas, lembretes, opps, insights, marketing, leadAds, kanbanRegras, waChats, gestor, hoje, prev_run: prevRun, prev_run_ago_sec: prevRunAgoSec, followup_ativo: (await followupGetConfig()).ativo });
+        res.json({ processed, followup, programadas, lembretes, opps, insights, marketing, leadAds, kanbanRegras, waChats, gestor, hoje, perfis, prev_run: prevRun, prev_run_ago_sec: prevRunAgoSec, followup_ativo: (await followupGetConfig()).ativo });
     } catch (e) { console.error('Erro no tick de fluxos:', e); res.status(500).json({ error: 'Erro interno.' }); }
 });
 
@@ -14246,7 +14254,8 @@ async function agenteTabelas() {
 const agenteId = (p) => p + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 async function agenteLerLeads() {
-    return await queryD1('SELECT id, nome, telefone, origem, owner_id, column_id, created_at, notas, tags, orcamento, last_msg_at, last_msg_direction, qualificado_em, campaign_opt_out FROM leads') || [];
+    await perfilTabela();
+    return await queryD1('SELECT l.id, l.nome, l.telefone, l.origem, l.owner_id, l.column_id, l.created_at, l.notas, l.tags, l.orcamento, l.last_msg_at, l.last_msg_direction, l.qualificado_em, l.campaign_opt_out, p.interesse AS ia_interesse, p.situacao AS ia_situacao, p.duvidas AS ia_duvidas FROM leads l LEFT JOIN lead_perfil_ia p ON p.lead_id = l.id') || [];
 }
 
 async function agenteEtiquetas() {
@@ -14332,6 +14341,13 @@ async function rodarAgenteGestor({ conversaId, agente, historico, usuario }) {
             if (nome === 'listar_grupos') {
                 const g = await queryD1('SELECT id, name, filters, created_at FROM lead_audiences ORDER BY created_at DESC LIMIT 40');
                 return { grupos: (g || []).map(x => ({ id: x.id, nome: x.name, filtros: x.filters ? JSON.parse(x.filters) : {} })) };
+            }
+            if (nome === 'perfil_conversas') {
+                const f = limparFiltros(args.filtros || {});
+                const alvo = new Set((await agenteLerLeads()).filter(l => leadPassaFiltro(l, f)).map(l => l.id));
+                const perfis = (await queryD1('SELECT lead_id, interesse, situacao, duvidas, perguntas FROM lead_perfil_ia') || []).filter(p => alvo.has(p.lead_id));
+                const st = await perfilStatus();
+                return { grupo: descreverFiltros(f), leads_no_grupo: alvo.size, ...resumirPerfis(perfis), leitura: st };
             }
             if (nome === 'analise_conversas') {
                 const r = await queryD1("SELECT value FROM crm_settings WHERE key = 'ai_insights_digest'");
@@ -14760,6 +14776,181 @@ app.get('/api/link-preview', async (req, res) => {
         console.error('link-preview', e);
         res.status(500).json({ error: 'Não deu para ler o site.' });
     }
+});
+
+// ============================================================================
+// PERFIL DO LEAD PELA CONVERSA (interesse, dúvidas, situação, resumo)
+// A IA lê a conversa inteira (perfil-lead.js monta o texto com quem falou o quê)
+// e grava em lead_perfil_ia. O tick pega as conversas que mudaram há 10+ min.
+// Se só entraram mensagens automáticas (follow-up, programada) desde a última
+// leitura, não gasta IA: só marca como lida até ali.
+// ============================================================================
+let perfilTabelaOk = false;
+async function perfilTabela() {
+    if (perfilTabelaOk) return;
+    await queryD1(`CREATE TABLE IF NOT EXISTS lead_perfil_ia (
+        lead_id TEXT PRIMARY KEY, telefone TEXT, interesse TEXT, outros_interesses TEXT, duvidas TEXT,
+        perguntas TEXT, situacao TEXT, resumo TEXT, msgs_ate TEXT, updated_at TEXT)`);
+    perfilTabelaOk = true;
+}
+const PERFIL_LOTE = 12;
+const PERFIL_ETAPA_NOME = { 'col-entrada': 'Entrada', 'col-contatado': 'Contatado', 'col-orcado': 'Orçado', 'col-agendado': 'Agendado', 'col-ganho': 'Ganho', 'col-perdido': 'Follow Up' };
+
+async function perfilChamarIA(sistema, usuario) {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) { const e = new Error('GEMINI_API_KEY não configurada.'); e.parar = true; throw e; }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 40000);
+    try {
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${COPILOT_MODEL}:generateContent`, {
+            method: 'POST', signal: ctrl.signal,
+            headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
+            body: JSON.stringify({
+                systemInstruction: { parts: [{ text: sistema }] },
+                contents: [{ role: 'user', parts: [{ text: usuario }] }],
+                generationConfig: { temperature: 0.2, maxOutputTokens: 4096, responseMimeType: 'application/json', responseSchema: PERFIL_ESQUEMA },
+            }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) {
+            const e = new Error((j.error && j.error.message) || ('Gemini ' + r.status));
+            // Cota/instabilidade: para o lote e tenta no próximo tick sem marcar nada.
+            if (r.status === 429 || r.status >= 500) e.parar = true;
+            throw e;
+        }
+        const texto = (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
+        return validarPerfil(texto);
+    } finally { clearTimeout(timer); }
+}
+
+async function perfilGravar(lead, perfil, msgsAte) {
+    await queryD1(
+        `INSERT INTO lead_perfil_ia (lead_id, telefone, interesse, outros_interesses, duvidas, perguntas, situacao, resumo, msgs_ate, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+         ON CONFLICT(lead_id) DO UPDATE SET telefone = excluded.telefone, interesse = excluded.interesse, outros_interesses = excluded.outros_interesses,
+           duvidas = excluded.duvidas, perguntas = excluded.perguntas, situacao = excluded.situacao, resumo = excluded.resumo,
+           msgs_ate = excluded.msgs_ate, updated_at = excluded.updated_at`,
+        [lead.id, lead.telefone || '', perfil.interesse || '', JSON.stringify(perfil.outros_interesses || []), JSON.stringify(perfil.duvidas || []),
+         JSON.stringify(perfil.perguntas || []), perfil.situacao || null, perfil.resumo || '', msgsAte || null]
+    );
+}
+
+// Lê a conversa de um lead e grava o perfil. Retorna 'ia' | 'sem_ia' | 'sem_conversa'.
+async function perfilClassificarLead(lead, anterior, forcar = false) {
+    const variantes = [...buildPhoneVariants(String(lead.telefone || ''))];
+    if (!variantes.length || !lead.telefone) return 'sem_conversa';
+    const msgs = await queryD1(`SELECT direction, message, timestamp, sent_by, referral FROM wa_messages WHERE phone IN (${variantes.map(() => '?').join(',')}) ORDER BY timestamp ASC`, variantes) || [];
+    if (!msgs.length) {
+        await perfilGravar(lead, { interesse: '', outros_interesses: [], duvidas: [], perguntas: [], situacao: null, resumo: '' }, lead.last_msg_at);
+        return 'sem_conversa';
+    }
+    const ultima = msgs[msgs.length - 1].timestamp;
+    if (!forcar && anterior && anterior.msgs_ate && anterior.situacao) {
+        const novas = msgs.filter(m => String(m.timestamp) > String(anterior.msgs_ate));
+        const soAutomaticas = novas.length && novas.every(m => m.direction === 'out' && ['followup', 'programada'].includes(m.sent_by));
+        if (soAutomaticas) {
+            await queryD1('UPDATE lead_perfil_ia SET msgs_ate = ? WHERE lead_id = ?', [ultima > (lead.last_msg_at || '') ? ultima : lead.last_msg_at, lead.id]);
+            return 'sem_ia';
+        }
+    }
+    const semResposta = perfilSemResposta(msgs);
+    if (semResposta) { await perfilGravar(lead, semResposta, ultima > (lead.last_msg_at || '') ? ultima : lead.last_msg_at); return 'sem_ia'; }
+    let anuncio = '';
+    for (const m of msgs) {
+        if (!m.referral) continue;
+        try { const r = JSON.parse(m.referral); anuncio = [r.headline, r.body].filter(Boolean).join(' — ').slice(0, 200); } catch (e) { /* segue */ }
+        if (anuncio) break;
+    }
+    const hoje = new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+    const { sistema, usuario } = perfilMontarPrompt({ lead, etapaNome: PERFIL_ETAPA_NOME[lead.column_id], anuncio, mensagens: msgs, hoje });
+    const perfil = await perfilChamarIA(sistema, usuario);
+    await perfilGravar(lead, perfil, ultima > (lead.last_msg_at || '') ? ultima : lead.last_msg_at);
+    return 'ia';
+}
+
+async function perfilGetConfig() {
+    try {
+        const r = await queryD1("SELECT value FROM crm_settings WHERE key = 'perfil_ia_config'");
+        if (r && r[0] && r[0].value) return { ativo: true, ...JSON.parse(r[0].value) };
+    } catch (e) { /* padrão */ }
+    return { ativo: true };
+}
+
+const PERFIL_SELECT = `SELECT l.id, l.nome, l.telefone, l.origem, l.column_id, l.tags, l.orcamento, l.notas, l.last_msg_at, p.msgs_ate, p.situacao
+    FROM leads l LEFT JOIN lead_perfil_ia p ON p.lead_id = l.id`;
+const PERFIL_PENDENTE = `l.telefone IS NOT NULL AND l.telefone != '' AND l.last_msg_at IS NOT NULL
+    AND (p.lead_id IS NULL OR p.msgs_ate IS NULL OR p.msgs_ate < l.last_msg_at)`;
+
+async function perfilLeadTick() {
+    const cfg = await perfilGetConfig();
+    if (!cfg.ativo) return { skipped: 'inativo' };
+    await perfilTabela();
+    // Espera a conversa assentar 10 min, pra não ler no meio de um papo.
+    const corte = flowDbTime(-10 * 60000);
+    const fila = await queryD1(`${PERFIL_SELECT} WHERE ${PERFIL_PENDENTE} AND l.last_msg_at <= ? ORDER BY l.last_msg_at DESC LIMIT ${PERFIL_LOTE}`, [corte]) || [];
+    if (!fila.length) return { lidos: 0 };
+    let ia = 0, semIa = 0, erros = 0, parou = false;
+    await Promise.all(fila.map(async (lead) => {
+        if (parou) return;
+        try {
+            const r = await perfilClassificarLead(lead, lead.msgs_ate ? { msgs_ate: lead.msgs_ate, situacao: lead.situacao } : null);
+            if (r === 'ia') ia++; else semIa++;
+        } catch (e) {
+            erros++;
+            if (e.parar) { parou = true; return; }
+            // Erro que não é de cota (resposta estranha etc.): marca como lido até aqui
+            // pra não travar a fila; volta a ler quando chegar mensagem nova.
+            console.error('perfil do lead', lead.id, e.message);
+            try { await queryD1('INSERT INTO lead_perfil_ia (lead_id, telefone, msgs_ate, updated_at) VALUES (?, ?, ?, datetime(\'now\')) ON CONFLICT(lead_id) DO UPDATE SET msgs_ate = excluded.msgs_ate', [lead.id, lead.telefone || '', lead.last_msg_at]); } catch (e2) { /* segue */ }
+        }
+    }));
+    return { lidos: ia, sem_ia: semIa, erros, parou };
+}
+
+async function perfilStatus() {
+    await perfilTabela();
+    const [t] = await queryD1(`SELECT
+        (SELECT count(*) FROM leads l WHERE l.telefone IS NOT NULL AND l.telefone != '' AND l.last_msg_at IS NOT NULL) AS com_conversa,
+        (SELECT count(*) FROM lead_perfil_ia WHERE situacao IS NOT NULL) AS lidos,
+        (SELECT count(*) FROM leads l LEFT JOIN lead_perfil_ia p ON p.lead_id = l.id WHERE ${PERFIL_PENDENTE}) AS na_fila`) || [{}];
+    return t || {};
+}
+
+app.get('/api/perfil-leads/status', async (req, res) => {
+    try { res.json(await perfilStatus()); } catch (e) { console.error(e); res.status(500).json({ error: 'Erro ao ler o status.' }); }
+});
+
+app.get('/api/perfil-leads/resumo', async (req, res) => {
+    try {
+        await perfilTabela();
+        const dias = Math.max(0, Math.min(3650, Number(req.query.dias) || 0));
+        const perfis = dias
+            ? await queryD1("SELECT p.interesse, p.situacao, p.duvidas, p.perguntas FROM lead_perfil_ia p JOIN leads l ON l.id = p.lead_id WHERE l.last_msg_at >= ?", [flowDbTime(-dias * 86400000)])
+            : await queryD1('SELECT interesse, situacao, duvidas, perguntas FROM lead_perfil_ia');
+        res.json({ ...resumirPerfis(perfis || []), status: await perfilStatus() });
+    } catch (e) { console.error(e); res.status(500).json({ error: 'Erro ao montar o resumo.' }); }
+});
+
+app.get('/api/perfil-leads/lead/:id', async (req, res) => {
+    try {
+        await perfilTabela();
+        const r = await queryD1('SELECT * FROM lead_perfil_ia WHERE lead_id = ?', [req.params.id]);
+        const p = r && r[0];
+        if (!p || !p.situacao) return res.json({ perfil: null });
+        const ler = (v) => { try { return JSON.parse(v || '[]'); } catch (e) { return []; } };
+        res.json({ perfil: { interesse: p.interesse, outros_interesses: ler(p.outros_interesses), duvidas: ler(p.duvidas), perguntas: ler(p.perguntas), situacao: p.situacao, situacao_nome: PERFIL_SITUACOES[p.situacao] || '', resumo: p.resumo, atualizado: p.updated_at } });
+    } catch (e) { console.error(e); res.status(500).json({ error: 'Erro ao ler o perfil.' }); }
+});
+
+// Reler agora (botão na ficha do lead).
+app.post('/api/perfil-leads/lead/:id/reler', async (req, res) => {
+    try {
+        await perfilTabela();
+        const r = await queryD1(`${PERFIL_SELECT} WHERE l.id = ?`, [req.params.id]);
+        if (!r || !r[0]) return res.status(404).json({ error: 'Lead não encontrado.' });
+        const resultado = await perfilClassificarLead(r[0], null, true);
+        res.json({ success: true, resultado });
+    } catch (e) { console.error(e); res.status(500).json({ error: 'Não deu para ler a conversa agora.' }); }
 });
 
 // Linha do tempo estruturada do lead (quem iniciou/finalizou atendimento,
