@@ -14600,7 +14600,7 @@ async function agenteExecutarAcao(acao, usuario) {
     if (acao.tipo === 'abrir_disparo') {
         let grupoId = p.grupo_id;
         if (!grupoId && p.grupo_acao_id) {
-            const g = await queryD1('SELECT id, status, params, resultado FROM ai_agente_acoes WHERE id = ?', [p.grupo_acao_id]);
+            const g = await queryD1('SELECT id, tipo, status, params, resultado FROM ai_agente_acoes WHERE id = ?', [p.grupo_acao_id]);
             const ga = g && g[0];
             if (ga && ga.status === 'feito') grupoId = JSON.parse(ga.resultado || '{}').grupo_id;
             else if (ga) {
