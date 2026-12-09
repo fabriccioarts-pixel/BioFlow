@@ -10349,7 +10349,7 @@ textarea.sched-input { resize: vertical; min-height: 84px; line-height: 1.45; }
    ============================================================================ */
 :root {
     --nc-foil: #ffc2c2;
-    --nc-serif: 'Playfair Display', Georgia, 'Times New Roman', serif;
+    --nc-serif: var(--nc-sans); /* títulos sem serifa, como o resto do sistema */
     --nc-sans: 'Aspekta', 'Schibsted Grotesk', system-ui, -apple-system, 'Segoe UI', sans-serif;
     --nc-ease: cubic-bezier(0.22, 1, 0.36, 1);
     --nc-dur: 180ms;
