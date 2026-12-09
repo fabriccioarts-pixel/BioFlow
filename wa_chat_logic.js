@@ -4375,6 +4375,40 @@ function switchSettingsTab(tab) {
     }
 }
 
+// Cartão do topo da aba "Perfil do WhatsApp": como o paciente vê a clínica.
+const WA_QUALIDADE = {
+    GREEN: { txt: 'Alta', cls: 'is-verde', dica: 'Número saudável: poucos bloqueios e denúncias.' },
+    YELLOW: { txt: 'Média', cls: 'is-amarelo', dica: 'Atenção: aumentaram bloqueios ou denúncias. Reveja mensagens em massa e templates.' },
+    RED: { txt: 'Baixa', cls: 'is-vermelho', dica: 'Risco de restrição: muitos bloqueios ou denúncias. Pare envios em massa até melhorar.' },
+};
+function waPerfilCartao(perfil, numero) {
+    const el = document.getElementById('wa-perfil-cartao');
+    if (!el) return;
+    const nome = (numero && numero.verified_name) || 'Perfil comercial';
+    const tel = (numero && numero.display_phone_number) || '';
+    const q = numero && WA_QUALIDADE[numero.quality_rating];
+    const foto = perfil && perfil.profile_picture_url;
+    const fotoHTML = foto
+        ? `<img class="wa-perfil__foto" src="${escapeHtml(foto)}" alt="Foto de perfil" referrerpolicy="no-referrer" onerror="this.outerHTML = '&lt;div class=&quot;wa-perfil__foto wa-perfil__foto--vazia&quot;&gt;&lt;i class=&quot;fa-solid fa-store&quot;&gt;&lt;/i&gt;&lt;/div&gt;'">`
+        : '<div class="wa-perfil__foto wa-perfil__foto--vazia"><i class="fa-solid fa-store"></i></div>';
+    const recado = perfil && perfil.about ? escapeHtml(perfil.about) : '<span class="wa-perfil__vazio">Sem recado</span>';
+    el.innerHTML = `
+        ${fotoHTML}
+        <div class="wa-perfil__info">
+            <div class="wa-perfil__nome">${escapeHtml(nome)}${numero && numero.name_status === 'APPROVED' ? ' <i class="fa-solid fa-circle-check wa-perfil__ok" title="Nome aprovado pela Meta"></i>' : ''}</div>
+            ${tel ? `<div class="wa-perfil__tel"><i class="fa-solid fa-phone"></i> ${escapeHtml(tel)} <button type="button" class="wa-perfil__copiar" title="Copiar número" onclick="navigator.clipboard.writeText('${escapeHtml(tel)}'); if (typeof showToast === 'function') showToast('Número copiado.', 'success');"><i class="fa-regular fa-copy"></i></button></div>` : ''}
+            <div class="wa-perfil__recado">${recado}</div>
+        </div>
+        ${q ? `<div class="wa-perfil__qualidade ${q.cls}" title="${escapeHtml(q.dica)}"><span class="wa-perfil__ponto"></span>Qualidade ${q.txt}</div>` : ''}
+    `;
+    el.style.display = 'flex';
+}
+function waPerfilContarRecado() {
+    const i = document.getElementById('setting-wa-about');
+    const c = document.getElementById('setting-wa-about-conta');
+    if (i && c) c.textContent = `${i.value.length}/139`;
+}
+
 async function fetchWhatsAppBusinessProfile() {
     if (isFetchingWaProfile || hasLoadedWaProfile) return;
     isFetchingWaProfile = true;
@@ -4405,6 +4439,9 @@ async function fetchWhatsAppBusinessProfile() {
             const web2Input = document.getElementById('setting-wa-website-2');
             const verticalSelect = document.getElementById('setting-wa-vertical');
             
+            waPerfilCartao(data, json.numero);
+            const aboutInput = document.getElementById('setting-wa-about');
+            if (aboutInput) { aboutInput.value = data.about || ''; waPerfilContarRecado(); }
             if (addrInput) addrInput.value = data.address || '';
             if (descInput) descInput.value = data.description || '';
             if (emailInput) emailInput.value = data.email || '';
@@ -4527,6 +4564,7 @@ async function saveCRMSettings() {
             const web1 = document.getElementById('setting-wa-website-1')?.value.trim() || '';
             const web2 = document.getElementById('setting-wa-website-2')?.value.trim() || '';
             const vertical = document.getElementById('setting-wa-vertical')?.value || 'OTHER';
+            const about = document.getElementById('setting-wa-about')?.value.trim() || '';
             
             const websites = [];
             if (web1) websites.push(web1);
@@ -4540,7 +4578,8 @@ async function saveCRMSettings() {
                     description: desc,
                     email: email,
                     vertical: vertical,
-                    websites: websites
+                    websites: websites,
+                    about: about
                 })
             });
             const json = await res.json();

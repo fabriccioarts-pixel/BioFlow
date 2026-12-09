@@ -4355,12 +4355,17 @@ app.get('/api/whatsapp/business-profile', async (req, res) => {
         return res.status(500).json({ error: "Credenciais do WhatsApp não configuradas no servidor." });
     }
     try {
-        const response = await fetch(`https://graph.facebook.com/v20.0/${phone_id}/whatsapp_business_profile?fields=about,address,description,email,vertical,websites`, {
-            headers: { "Authorization": `Bearer ${token}` }
-        });
+        const headers = { "Authorization": `Bearer ${token}` };
+        const [response, respNumero] = await Promise.all([
+            fetch(`https://graph.facebook.com/v20.0/${phone_id}/whatsapp_business_profile?fields=about,address,description,email,vertical,websites,profile_picture_url`, { headers }),
+            fetch(`https://graph.facebook.com/v20.0/${phone_id}?fields=display_phone_number,verified_name,quality_rating,name_status`, { headers })
+        ]);
         const result = await response.json();
         if (!response.ok) throw new Error(result.error?.message || "Erro ao buscar perfil da Meta");
-        res.status(200).json({ success: true, data: result.data ? result.data[0] : {} });
+        // Número, nome verificado e qualidade: se falhar, o resto do perfil ainda aparece.
+        let numero = null;
+        try { const n = await respNumero.json(); if (respNumero.ok) numero = n; } catch (e) { /* segue sem */ }
+        res.status(200).json({ success: true, data: result.data ? result.data[0] : {}, numero });
     } catch(e) {
         console.error(e);
         res.status(500).json({ error: 'Erro interno do servidor.' });
@@ -4374,7 +4379,7 @@ app.post('/api/whatsapp/business-profile', async (req, res) => {
     if (!phone_id || !token) {
         return res.status(500).json({ error: "Credenciais do WhatsApp não configuradas no servidor." });
     }
-    const { address, description, email, vertical, websites } = req.body;
+    const { address, description, email, vertical, websites, about } = req.body;
     try {
         const response = await fetch(`https://graph.facebook.com/v20.0/${phone_id}/whatsapp_business_profile`, {
             method: "POST",
@@ -4388,7 +4393,9 @@ app.post('/api/whatsapp/business-profile', async (req, res) => {
                 description: description || "",
                 email: email || "",
                 vertical: vertical || "OTHER",
-                websites: Array.isArray(websites) ? websites : []
+                websites: Array.isArray(websites) ? websites : [],
+                // Recado ("sobre"): a Meta aceita até 139 caracteres e não aceita vazio.
+                ...(typeof about === 'string' && about.trim() ? { about: about.trim().slice(0, 139) } : {})
             })
         });
         const result = await response.json();
