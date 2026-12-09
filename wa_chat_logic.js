@@ -961,8 +961,107 @@ function renderQuotedMessage(quotedMsg, quotedDirection, quotedId) {
     `;
 }
 
+// === BALÃO DE TEMPLATE DA META ===
+// O histórico guarda o template como texto ("📋 _Template: nome_" + cabeçalho,
+// corpo e rodapé). Aqui o balão é remontado como no WhatsApp oficial: cabeçalho
+// em negrito, corpo, rodapé discreto e os botões embaixo, separados por linha.
+// Os botões não ficam no histórico: vêm da lista de templates da Meta, buscada
+// uma vez por sessão; quando ela chega, os balões já na tela são redesenhados.
+let waTplCache = null;
+let waTplLoading = false;
+
+function waTplLoad() {
+    if (waTplCache || waTplLoading) return;
+    waTplLoading = true;
+    fetch('/api/whatsapp/templates')
+        .then(r => r.json())
+        .then(j => {
+            const map = new Map();
+            (j.data || []).forEach(t => {
+                if (!map.has(t.name) || t.status === 'APPROVED') map.set(t.name, t);
+            });
+            waTplCache = map;
+        })
+        .catch(() => { waTplCache = new Map(); })
+        .finally(() => {
+            waTplLoading = false;
+            document.querySelectorAll('.wa-tpl[data-tpl-raw]').forEach(el => {
+                el.outerHTML = renderTemplateBubble(el.getAttribute('data-tpl-raw'));
+            });
+        });
+}
+
+function waTplRegexDe(texto) {
+    const partes = String(texto).split(/\{\{\s*[\w\d_]+\s*\}\}/);
+    return new RegExp('^' + partes.map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s\\S]+?') + '$');
+}
+
+function renderTemplateBubble(raw) {
+    const m = String(raw).match(/^📋 _Template: (.+?)_\n([\s\S]*)$/) || String(raw).match(/^📋 Template enviado: \*(.+?)\*\s*$/);
+    if (!m) return formatWhatsAppFormatting(raw);
+    const nome = m[1];
+    let resto = (m[2] || '').trim();
+    if (!waTplCache) waTplLoad();
+    const tpl = waTplCache && waTplCache.get(nome);
+    const comps = (tpl && tpl.components) || [];
+    const header = comps.find(c => c.type === 'HEADER');
+    const footer = comps.find(c => c.type === 'FOOTER');
+    const botoes = ((comps.find(c => c.type === 'BUTTONS') || {}).buttons) || [];
+
+    // Rodapé: é o último bloco, sem variáveis.
+    let rodape = '';
+    if (footer && footer.text && resto.endsWith(footer.text)) {
+        rodape = footer.text;
+        resto = resto.slice(0, -footer.text.length).trim();
+    }
+
+    // Cabeçalho: primeiro bloco. Mídia fica salva como "[image]", "[video]"...
+    let cabecalho = '';
+    let midia = '';
+    const blocos = resto.split('\n\n');
+    if (blocos.length > 1) {
+        const primeiro = blocos[0];
+        const fmt = header ? String(header.format || 'TEXT').toUpperCase() : null;
+        const midiaSalva = primeiro.match(/^\[(image|video|document|location)\]$/i);
+        if (midiaSalva) {
+            midia = midiaSalva[1].toLowerCase();
+            resto = blocos.slice(1).join('\n\n');
+        } else if (fmt === 'TEXT' && header.text && waTplRegexDe(header.text).test(primeiro)) {
+            cabecalho = primeiro;
+            resto = blocos.slice(1).join('\n\n');
+        }
+    }
+
+    const ICONE_MIDIA = { image: 'fa-image', video: 'fa-video', document: 'fa-file-lines', location: 'fa-location-dot' };
+    const ICONE_BOTAO = { QUICK_REPLY: 'fa-reply', URL: 'fa-arrow-up-right-from-square', PHONE_NUMBER: 'fa-phone', COPY_CODE: 'fa-copy', OTP: 'fa-copy', FLOW: 'fa-list-check', CATALOG: 'fa-store', MPM: 'fa-store' };
+    // Como no WhatsApp: até 3 botões aparecem; com mais, 2 e "Ver todas as opções".
+    const visiveis = botoes.length > 3
+        ? [...botoes.slice(0, 2), { type: 'ALL', text: 'Ver todas as opções' }]
+        : botoes;
+    const botao = (b) => {
+        const icone = b.type === 'ALL' ? 'fa-list-ul' : (ICONE_BOTAO[b.type] || 'fa-reply');
+        const dica = b.type === 'URL' && b.url ? b.url
+            : b.type === 'PHONE_NUMBER' && b.phone_number ? b.phone_number
+            : b.type === 'ALL' ? botoes.map(x => x.text).join(' • ')
+            : 'Resposta rápida';
+        return `<div class="wa-tpl-btn" title="${escapeHtml(dica)}"><i class="fa-solid ${icone}"></i><span>${escapeHtml(b.text || '')}</span></div>`;
+    };
+
+    return `
+        <div class="wa-tpl" data-tpl-raw="${escapeHtml(raw)}">
+            <div class="wa-tpl-tag"><i class="fa-brands fa-meta"></i> Template · ${escapeHtml(nome.replace(/_/g, ' '))}</div>
+            ${midia ? `<div class="wa-tpl-media"><i class="fa-solid ${ICONE_MIDIA[midia]}"></i></div>` : ''}
+            ${cabecalho ? `<div class="wa-tpl-header">${formatWhatsAppFormatting(cabecalho)}</div>` : ''}
+            ${resto ? `<div class="wa-tpl-body">${formatWhatsAppFormatting(resto)}</div>` : ''}
+            ${rodape ? `<div class="wa-tpl-footer">${escapeHtml(rodape)}</div>` : ''}
+            ${visiveis.length ? `<div class="wa-tpl-btns">${visiveis.map(botao).join('')}</div>` : ''}
+        </div>
+    `;
+}
+
 function renderChatMessageContent(msgText) {
     if (!msgText) return '';
+    if (/^📋 (_Template: |Template enviado: \*)/.test(msgText)) return renderTemplateBubble(msgText);
     
     let customFileName = '';
     let cleanMsgText = msgText;
