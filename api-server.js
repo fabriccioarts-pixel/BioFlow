@@ -478,8 +478,18 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                         'INSERT INTO wa_messages (id, phone, direction, message, status, referral, quoted_id, timestamp, biz_phone_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
                         [msg_id, from, 'in', msg_body, 'received', referral, quoted_id, msgTimestamp, bizPhoneIdIn]
                     );
-                } catch (e) {
-                    if (/UNIQUE constraint failed/i.test(e.message || '')) {
+                } catch (e0) {
+                    // Coluna nova ainda não criada (falha passageira do D1): grava sem ela.
+                    let e = e0;
+                    if (/biz_phone_id/i.test(e0.message || '')) {
+                        try {
+                            await queryD1('INSERT INTO wa_messages (id, phone, direction, message, status, referral, quoted_id, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                                [msg_id, from, 'in', msg_body, 'received', referral, quoted_id, msgTimestamp]);
+                            e = null;
+                        } catch (e1) { e = e1; }
+                    }
+                    if (!e) { /* gravada */ }
+                    else if (/UNIQUE constraint failed/i.test(e.message || '')) {
                         // A Meta reentregou uma mensagem que já processamos — normalmente
                         // porque a 1ª tentativa demorou a responder (ex.: a IA levando vários
                         // segundos simulando "digitando..."). Não é erro de verdade: não
@@ -488,7 +498,7 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                         console.log(`Webhook: mensagem ${msg_id} já processada (reentrega da Meta) — ignorando.`);
                         return res.sendStatus(200);
                     }
-                    throw e;
+                    if (e) throw e;
                 }
                 await waChatsCacheTouch(from, msg_body, 'in', msgTimestamp);
                 await waMarcarConversa(from, bizPhoneIdIn, msgTimestamp);
@@ -830,6 +840,7 @@ let waNumTabelasP = null;
 function waNumerosTabelas() {
     if (!waNumTabelasP) {
         waNumTabelasP = (async () => {
+            await queryD1("ALTER TABLE wa_messages ADD COLUMN biz_phone_id TEXT").catch(() => {});
             await queryD1(`CREATE TABLE IF NOT EXISTS wa_numeros (
                 phone_number_id TEXT PRIMARY KEY, display_phone TEXT, verified_name TEXT, nome TEXT, waba_id TEXT,
                 coexistencia INTEGER DEFAULT 0, status TEXT DEFAULT 'conectado', sync_estado TEXT, sync_erro TEXT,
@@ -838,7 +849,6 @@ function waNumerosTabelas() {
                 phone TEXT PRIMARY KEY, biz_phone_id TEXT NOT NULL, ultima_msg DATETIME, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)`);
             await queryD1(`CREATE TABLE IF NOT EXISTS wa_contatos_celular (
                 phone TEXT PRIMARY KEY, nome TEXT, removido INTEGER DEFAULT 0, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)`);
-            await queryD1("ALTER TABLE wa_messages ADD COLUMN biz_phone_id TEXT").catch(() => {});
         })().catch(e => { waNumTabelasP = null; throw e; });
     }
     return waNumTabelasP;
