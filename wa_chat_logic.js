@@ -1281,13 +1281,20 @@ function getMessagePreviewText(msgText) {
         return `<i class="fa-brands fa-pix chat-preview-ico chat-preview-ico--pix"></i> Pix de ${escapeHtml(pix[1])}${pix[2] ? ' · ' + escapeHtml(pix[2]) : ''}`;
     }
 
-    if (msgText.includes('data:image/')) return customFileName ? `📷 ${customFileName}` : '📷 [Imagem]';
-    if (msgText.includes('data:audio/')) return customFileName ? `🎤 ${customFileName}` : '🎤 [Áudio]';
-    if (msgText.includes('data:video/')) return customFileName ? `🎥 ${customFileName}` : '🎥 [Vídeo]';
+    const ico = (cls, texto) => `<i class="${cls} chat-preview-ico"></i> ${escapeHtml(texto)}`;
+    const legenda = (String(msgText).match(/\[CAPTION:([\s\S]*?)\]/) || [])[1];
+    if (msgText.includes('data:image/')) return ico('fa-regular fa-image', (legenda && legenda.trim()) || 'Foto');
+    if (msgText.includes('data:audio/')) return ico('fa-solid fa-microphone', 'Áudio');
+    if (msgText.includes('data:video/')) return ico('fa-solid fa-video', (legenda && legenda.trim()) || 'Vídeo');
     if (msgText.includes('data:application/') || msgText.includes('data:text/') || msgText.includes('.pdf') || msgText.includes('.doc') || msgText.includes('.xlsx')) {
-        return customFileName ? `📄 ${customFileName}` : '📄 [Documento / PDF]';
+        return ico('fa-regular fa-file-lines', customFileName || 'Documento');
     }
-    return msgText.replace(/\[FILE:.*?\]\n?/, '');
+    const limpo = String(msgText)
+        .replace(/\[FILE:.*?\]\n?/, '')
+        .replace(/([*_~])(\S(?:[^\n]*?\S)?)\1/g, '$2')
+        .replace(/\s+/g, ' ')
+        .trim();
+    return escapeHtml(limpo);
 }
 
 let allChatsList = [];
@@ -2246,11 +2253,6 @@ function renderContactsList(chats) {
         // Divisor grosso quando a conversa muda de dia (a lista vem ordenada por
         // data em quase todos os filtros) — mesmo texto Hoje/Ontem/data do
         // divisor de dia dentro da conversa aberta.
-        const dayKey = waDayKey(chat.last_interaction);
-        if (dayKey && dayKey !== lastDayKey) {
-            html += `<div class="chat-day-divider">${formatFullChatDate(chat.last_interaction)}</div>`;
-            lastDayKey = dayKey;
-        }
 
         const isActive = !!(window.currentActiveChat && window.currentActiveChat.phone === chat.phone);
 
@@ -2398,7 +2400,6 @@ function renderContactsList(chats) {
                 <div class="chat-row__body">
                     <div class="chat-row__top">
                         <span class="chat-row__name">
-                            ${pinnedHTML}
                             ${favStarHTML}
                             <strong>${displayName}</strong>
                             ${aiBadgeHTML}
@@ -2414,7 +2415,7 @@ function renderContactsList(chats) {
                         <div class="chat-row__preview">
                             ${previewLineHTML}
                         </div>
-                        ${unreadBadgeHTML}
+                        <span class="chat-row__side">${pinnedHTML}${unreadBadgeHTML}</span>
                     </div>
                     ${leadTagsHTML}
                 </div>
