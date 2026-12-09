@@ -21,6 +21,7 @@ import { respostaPrecoParaIa, valorAntesDeAgendarRule, separarHandoff, formatarR
 import { ehPedidoDeSoro, ehPedidoDeInjetavel, respostaSoroterapiaParaIa, foraDeLinha } from './ia-soroterapia.js';
 import { iaRelClassificar, iaRelTs, IA_REL_ORDEM } from './ia-relatorio.js';
 import { pediuParaParar } from './followup-optout.js';
+import { pediuExclusaoDeDados, RESPOSTA_PEDIDO_EXCLUSAO } from './pedido-exclusao.js';
 import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
 import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade } from './media-match.js';
@@ -613,6 +614,14 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                 if (resolvedLeadId && (msg_type === 'text' || msg_type === 'button' || msg_type === 'interactive') && pediuParaParar(msg_body)) {
                     pediuParar = true;
                     await aplicarOptOutFollowup(resolvedLeadId, from, msg_body).catch(e => console.error('opt-out do follow-up falhou:', e.message));
+                }
+
+                // Pedido de exclusão de dados (LGPD), como a política de privacidade
+                // orienta: a IA e os fluxos não respondem, o CRM confirma o recebimento
+                // e a equipe é avisada pra fazer a exclusão. Ver pedido-exclusao.js.
+                if (!pediuParar && resolvedLeadId && msg_type === 'text' && pediuExclusaoDeDados(msg_body)) {
+                    pediuParar = true;
+                    await aplicarPedidoExclusao(resolvedLeadId, from, msg_body).catch(e => console.error('pedido de exclusão falhou:', e.message));
                 }
 
                 // Agente de IA de pré-qualificação — precisa de "await" aqui: na Vercel
@@ -5273,6 +5282,35 @@ async function aplicarOptOutFollowup(leadId, phone, texto) {
     await queryD1(
         `UPDATE crm_followup_runs SET status = 'opt_out', updated_at = CURRENT_TIMESTAMP WHERE status IN ('agendado','enviando') AND phone IN (${ph})`, v);
     logLeadEvent(leadId, 'opt_out_followup', 'paciente', String(texto || '').slice(0, 120));
+}
+
+async function aplicarPedidoExclusao(leadId, phone, texto) {
+    // IA desligada e fora de follow-up/campanhas: a conversa fica com a equipe.
+    await queryD1('UPDATE leads SET ai_enabled = 0, campaign_opt_out = 1 WHERE id = ?', [leadId]);
+    const v = phoneVariants(phone);
+    await queryD1(
+        `UPDATE crm_followup_runs SET status = 'opt_out', updated_at = CURRENT_TIMESTAMP WHERE status IN ('agendado','enviando') AND phone IN (${v.map(() => '?').join(', ')})`, v).catch(() => {});
+    const quando = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+    const prazo = new Date(Date.now() + 15 * 864e5).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+    const rows = await queryD1('SELECT nome, notas FROM leads WHERE id = ?', [leadId]);
+    const notaAtual = rows?.[0]?.notas || '';
+    await queryD1('UPDATE leads SET notas = ? WHERE id = ?',
+        [`${notaAtual}${notaAtual ? '\n' : ''}🗑️ Pediu exclusão dos dados (LGPD) em ${quando} — concluir até ${prazo} e avisar o paciente.`, leadId]);
+    logLeadEvent(leadId, 'pedido_exclusao_dados', 'paciente', String(texto || '').slice(0, 120));
+
+    try { await sendWhatsappTextInternal(phone, RESPOSTA_PEDIDO_EXCLUSAO, 'sistema'); }
+    catch (e) { console.error('confirmação do pedido de exclusão não saiu:', e.message); }
+
+    const nomeBruto = (rows?.[0]?.nome || '').replace(' [MKT]', '').trim();
+    const nome = (nomeBruto && !LEAD_NOME_PLACEHOLDER_RE.test(nomeBruto)) ? nomeBruto : phone;
+    const msg = `🗑️ ${nome} pediu a exclusão dos dados (LGPD) — concluir até ${prazo}`;
+    const id = `exclusao-${leadId}-${Date.now()}`;
+    try {
+        await queryD1('INSERT INTO crm_notifications (id, message, created_at, action_phone) VALUES (?, ?, CURRENT_TIMESTAMP, ?)', [id, msg, phone]);
+    } catch (e) {
+        await queryD1('INSERT INTO crm_notifications (id, message, created_at) VALUES (?, ?, CURRENT_TIMESTAMP)', [id, msg]).catch(() => {});
+    }
+    await sendPushToAll('Pedido de exclusão de dados', msg, { phone }).catch(() => {});
 }
 
 async function logLeadEvent(leadId, tipo, actor, detalhe) {
