@@ -15,7 +15,7 @@ import path from 'path';
 import { Readable } from 'stream';
 import webpush from 'web-push';
 import { WHATSAPP_AI_NAO_REPETIR_RULE, perguntaPendenteRule } from './ia-anti-repeticao.js';
-import { respostaPrecoParaIa, valorAntesDeAgendarRule, separarHandoff, formatarReais, podeInformarValor } from './ia-valor.js';
+import { respostaPrecoParaIa, valorAntesDeAgendarRule, separarHandoff, formatarReais, podeInformarValor, CONSULTA_AVALIACAO } from './ia-valor.js';
 import { ehPedidoDeSoro, ehPedidoDeInjetavel, respostaSoroterapiaParaIa, foraDeLinha } from './ia-soroterapia.js';
 import { iaRelClassificar, iaRelTs, IA_REL_ORDEM } from './ia-relatorio.js';
 import { pediuParaParar } from './followup-optout.js';
@@ -25,6 +25,7 @@ import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
 import { gerarPixCopiaECola, normalizarChavePix, montarPedidoPixWhatsapp } from './pix.js';
+import { PIX_TOOL_DECLARATION, WHATSAPP_AI_PIX_RULE, validarPixDaIa, valoresPermitidos, valorDoPixNoHistorico } from './ia-pix.js';
 
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 
@@ -2487,7 +2488,9 @@ async function callGeminiForWhatsappReply(phone) {
     // (contexto editável) e "termine com o próximo passo" (modo vendas).
     const valorRule = valorAntesDeAgendarRule({ temFerramentaPreco: precoAtivo, temFerramentaFoto: mediaEnabled });
     // DDD depois das regras de valor: vale sobre o "você é de Brasília ou região?" do contexto.
-    const systemPrompt = context + nowContext + adContext + brainRule + behaviorRule + mediaRule + precoRule + valorRule + regraDddParaIa(phone) + WHATSAPP_AI_RETORNO_RULE + WHATSAPP_AI_FORMAT_RULE
+    const pixAtivo = !!(await getPixConfig());
+    const pixRule = pixAtivo ? WHATSAPP_AI_PIX_RULE : '';
+    const systemPrompt = context + nowContext + adContext + brainRule + behaviorRule + mediaRule + precoRule + pixRule + valorRule + regraDddParaIa(phone) + WHATSAPP_AI_RETORNO_RULE + WHATSAPP_AI_FORMAT_RULE
         + WHATSAPP_AI_NAO_REPETIR_RULE + perguntaPendenteRule(historyMeta.rows);
 
     const body = {
@@ -2498,7 +2501,8 @@ async function callGeminiForWhatsappReply(phone) {
     body.tools = [{ functionDeclarations: [
         RETORNO_TOOL_DECLARATION,
         ...(mediaEnabled ? [MEDIA_TOOL_DECLARATION] : []),
-        ...(precoAtivo ? [PRECO_TOOL_DECLARATION] : [])
+        ...(precoAtivo ? [PRECO_TOOL_DECLARATION] : []),
+        ...(pixAtivo ? [PIX_TOOL_DECLARATION] : [])
     ] }];
 
     const call = async (b) => {
@@ -2514,8 +2518,27 @@ async function callGeminiForWhatsappReply(phone) {
 
     // Roda UMA ferramenta e devolve o que o modelo recebe de volta.
     let mediaId = null;
+    let pixPedido = null;
     const rodarFerramenta = async (fnCall) => {
         const args = fnCall.args || {};
+        if (fnCall.name === 'enviar_pix') {
+            try {
+                if (pixPedido) return { enviado: true, aviso: 'O Pix já vai nesta resposta. Não chame de novo.' };
+                // Mesma conversa que o modelo está lendo (últimas mensagens, mais nova por último).
+                const msgs = (history || []).map(m => ({ out: m.role === 'model', texto: (m.parts || []).map(p => p.text || '').join(' ') }));
+                const doPaciente = [];
+                for (let i = msgs.length - 1; i >= 0 && !msgs[i].out; i--) doPaciente.push(msgs[i].texto);
+                const daClinica = msgs.filter(m => m.out).map(m => m.texto);
+                const pixRecentes = daClinica.map(t => valorDoPixNoHistorico(t.trim())).filter(x => x != null);
+                const permitidos = valoresPermitidos(await getPrecosIa(), podeInformarValor, [CONSULTA_AVALIACAO.valor, 150]);
+                const r = validarPixDaIa({ valor: args.valor, textosPaciente: doPaciente, mensagensDaClinica: daClinica.filter(m => !m.startsWith('💠')), permitidos, pixRecentes });
+                if (!r.ok) return { enviado: false, motivo: r.motivo, ...(r.ja_enviado ? { ja_enviado: true } : {}) };
+                pixPedido = { valor: r.valor, item: String(args.referente || '').slice(0, 60) || 'Atendimento Natuclinic' };
+                return { enviado: true, valor: r.valor, aviso: 'O cartão do Pix vai logo depois da sua mensagem. Escreva só o aviso curto de como pagar.' };
+            } catch (e) {
+                return { enviado: false, motivo: 'Não foi possível gerar o Pix agora. Diga que a equipe já envia o Pix em seguida.' };
+            }
+        }
         if (fnCall.name === 'agendar_retorno') {
             try { return await aiAgendarRetorno(phone, args); }
             catch (e) { return { agendado: false, motivo: e.message }; }
@@ -2556,7 +2579,7 @@ async function callGeminiForWhatsappReply(phone) {
         const fnParts = parts.filter(p => p.functionCall);
         if (!fnParts.length || rodada >= AI_MAX_TOOL_ROUNDS) {
             const text = parts.map(p => p.text || '').join('').trim();
-            return { text: normalizeAiReply(text), mediaId };
+            return { text: normalizeAiReply(text), mediaId, pixPedido };
         }
         const respostas = [];
         for (const p of fnParts) {
@@ -3469,7 +3492,7 @@ async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs
         // Meta etc.), desiste na hora — a invocação da mensagem mais nova cuida.
         if (await aiReplySupersededBy(phone, incomingWamid, triggerTs)) return;
 
-        const { text: replyText, mediaId } = await callGeminiForWhatsappReply(phone);
+        const { text: replyText, mediaId, pixPedido } = await callGeminiForWhatsappReply(phone);
         if (!replyText) return;
 
         // A chamada ao Gemini acima já deu tempo de uma mensagem-irmã da mesma
@@ -3488,6 +3511,10 @@ async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs
                     () => aiReplySupersededBy(phone, incomingWamid, triggerTs));
                 // Chegou mensagem nova no meio: a execução dela decide o handoff já lendo tudo.
                 if (!enviou) return;
+                if (pixPedido) {
+                    try { await sendWhatsappPixInternal(phone, pixPedido, 'ia'); }
+                    catch (e) { console.error('IA: falha ao mandar o Pix:', e.message); }
+                }
             }
             const aiMode = await getWhatsappAiMode();
             await queryD1('UPDATE leads SET ai_enabled = 0 WHERE id = ?', [leadId]);
@@ -3544,6 +3571,12 @@ async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs
         // Só manda se o texto saiu inteiro: se a resposta foi cancelada (chegou
         // mensagem nova e outra execução assumiu), a foto vai junto com a resposta
         // de quem assumiu — mandar aqui também era o que duplicava a imagem.
+        // Cobrança Pix pedida pela IA (já validada em rodarFerramenta): depois do texto.
+        if (pixPedido && textoCompleto) {
+            try { await sendWhatsappPixInternal(phone, pixPedido, 'ia'); }
+            catch (e) { console.error('IA: falha ao mandar o Pix:', e.message); }
+        }
+
         if (mediaId) {
             if (!textoCompleto) {
                 console.log('IA: resposta cancelada no meio, foto de exemplo não enviada (a execução que assumiu cuida).');
