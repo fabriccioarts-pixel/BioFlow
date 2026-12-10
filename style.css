@@ -11824,3 +11824,39 @@ header { border-right: 1px solid hsl(16 28% 14%); }
     font-size: 0.7rem; font-weight: 700; display: flex; align-items: center; justify-content: center;
 }
 .wap-enviar { position: relative; }
+
+/* ===== Barra de mensagem estilo WhatsApp: uma pílula só ===== */
+#chat-active-input.wa-barra-area {
+    padding: 0.45rem 1rem 0.75rem;
+    background: transparent;
+    border-top: none;
+    align-items: flex-end;
+}
+.wa-barra {
+    flex: 1; min-width: 0;
+    display: flex; align-items: flex-end; gap: 0.1rem;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 26px;
+    padding: 3px 6px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.wa-barra .chat-input-icon-btn,
+.wa-barra .chat-input-send-btn { width: 40px; height: 40px; margin-bottom: 2px; }
+.wa-barra .chat-input-icon-btn { color: var(--text-main); opacity: 0.75; }
+.wa-barra .chat-input-icon-btn:hover { opacity: 1; }
+.wa-barra #btn-chat-attach i { font-size: 1.2rem; }
+.wa-barra #chat-input-text:focus { outline: none; box-shadow: none; }
+.wa-barra #chat-input-text::placeholder { color: var(--text-muted); }
+/* Microfone quando o campo está vazio, Enviar quando há texto (como no WhatsApp). */
+.wa-barra-area:not(.tem-texto) #btn-chat-send { display: none; }
+.wa-barra-area.tem-texto #btn-chat-mic { display: none; }
+.wa-barra-area.gravando #btn-chat-mic { display: flex; }
+.wa-barra-area.gravando #btn-chat-send,
+.wa-barra-area.gravando #btn-chat-schedule,
+.wa-barra-area.gravando #btn-copilot-draft { display: none; }
+@media (max-width: 768px) {
+    #chat-active-input.wa-barra-area { padding: 0.4rem 0.5rem 0.55rem !important; }
+    .wa-barra { padding: 2px 4px; }
+    .wa-barra .chat-input-icon-btn, .wa-barra .chat-input-send-btn { width: 36px; height: 36px; }
+}
