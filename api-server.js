@@ -24,6 +24,7 @@ import { pediuParaParar } from './followup-optout.js';
 import { pediuExclusaoDeDados, RESPOSTA_PEDIDO_EXCLUSAO } from './pedido-exclusao.js';
 import { decidirEsperaIa, horarioDaResposta, RITMO_IA_PADRAO } from './ia-ritmo.js';
 import { deveReativarPorTemplate } from './reativacao-template.js';
+import { formatoWhatsapp } from './formato-whatsapp.js';
 import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
 import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade } from './media-match.js';
@@ -1559,6 +1560,8 @@ app.post('/api/whatsapp/send', async (req, res) => {
 // a lógica de mídia/template/reação de /api/whatsapp/send (que continua sendo
 // o único caminho pra esses casos, usados só pelo atendente humano no CRM).
 async function sendWhatsappTextInternal(to, text, sentBy = 'ia') {
+    // Texto da IA: **negrito** do Markdown vira *negrito* do WhatsApp.
+    if (sentBy === 'ia') text = formatoWhatsapp(text);
     const phone_id = await waNumeroPara(to);
     const token = process.env.META_WA_ACCESS_TOKEN;
     if (!phone_id || !token) throw new Error('Credenciais do WhatsApp não configuradas no servidor.');
@@ -1973,7 +1976,8 @@ FORMATO DA RESPOSTA (OBRIGATÓRIO):
 - No MÁXIMO 2 mensagens curtas, separadas por UMA linha em branco. Cada mensagem com 1 ou 2 frases.
 - NUNCA repita a mesma informação nem a mesma pergunta na mesma resposta.
 - No máximo UMA pergunta na resposta inteira, sempre na última mensagem.
-- Escreva como no WhatsApp: direto, sem "Prezado(a)", sem listas, sem títulos.`;
+- Escreva como no WhatsApp: direto, sem "Prezado(a)", sem listas, sem títulos.
+- Negrito no WhatsApp é com UM asterisco de cada lado (*axilas*), nunca dois (**axilas**). Use negrito pouco.`;
 
 // Só anexada quando whatsapp_ai_media_enabled está ligado (ver
 // getWhatsappAiMediaEnabled). Mesma cautela da regra de agendamento: só usa
