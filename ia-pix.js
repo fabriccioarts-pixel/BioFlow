@@ -65,7 +65,7 @@ export function validarPixDaIa({ valor, textosPaciente, mensagensDaClinica, perm
         return { ok: false, motivo: 'O paciente não pediu pra pagar nem pediu o Pix. Não ofereça Pix por conta própria; siga a ordem do atendimento.' };
     }
     if (!permitidos.has(Math.round(v * 100))) {
-        return { ok: false, motivo: `R$ ${BRL(v)} não é um valor da tabela de preços. Não mande Pix; diga que a equipe confirma o valor certinho e já envia o Pix.` };
+        return { ok: false, motivo: `R$ ${BRL(v)} não é um valor da tabela de preços. Não mande Pix; diga que vai confirmar o valor certinho e já envia o Pix (sem falar em equipe).` };
     }
     if (!valorJaInformado(v, mensagensDaClinica)) {
         return { ok: false, motivo: `O valor de R$ ${BRL(v)} ainda não foi informado ao paciente nesta conversa. Informe o valor (consulte consultar_preco) e confirme com ele antes de mandar o Pix.` };
@@ -104,7 +104,7 @@ REGRA DO PIX (ferramenta enviar_pix):
 - PAGAMENTO (tipo "pagamento"): mande SÓ quando o paciente pedir pra pagar, pedir o Pix ou a chave ("como faço pra pagar?", "me manda o pix", "quero pagar agora"). Nunca ofereça esse Pix por conta própria e nunca mande junto com a primeira informação de valor.
 - O valor é EXATAMENTE o que você já informou nesta conversa (da tabela de preços). Limpeza de pele: R$ 179,90, ou R$ 150,00 só se você já ofereceu o valor à vista. Nunca some procedimentos, nunca invente valor e nunca mande Pix de parcela.
 - Se o paciente quiser pagar sem saber o valor, consulte consultar_preco, informe o valor e pergunte se pode mandar o Pix.
-- SINAL DA CONSULTA (tipo "sinal"): procedimento que precisa de consulta de avaliação (o valor dele não é passado por WhatsApp e você informou a consulta) tem sinal de ${sinal} pra garantir o horário; ${abatimento}. Quando esse paciente responder o período (manhã ou tarde) ou pedir pra marcar, na MESMA resposta do handoff: explique em uma frase que, pra garantir o horário, a clínica pede o sinal de ${sinal}, que é o valor da consulta e é abatido do procedimento como já combinado, chame enviar_pix com tipo "sinal" e valor ${BRL(sinalValor).replace(',', '.')}, e avise que a equipe confirma o dia e o horário assim que o comprovante chegar. Procedimento com valor da tabela (ex.: limpeza de pele, depilação, botox) NÃO tem sinal.
+- SINAL DA CONSULTA (tipo "sinal"): procedimento que precisa de consulta de avaliação (o valor dele não é passado por WhatsApp e você informou a consulta) tem sinal de ${sinal} pra garantir o horário; ${abatimento}. Quando esse paciente responder o período (manhã ou tarde) ou pedir pra marcar, na MESMA resposta do handoff: explique em uma frase que, pra garantir o horário, a clínica pede o sinal de ${sinal}, que é o valor da consulta e é abatido do procedimento como já combinado, chame enviar_pix com tipo "sinal" e valor ${BRL(sinalValor).replace(',', '.')}, e avise que já passa os horários assim que o comprovante chegar (sem dizer que a equipe vai confirmar). Procedimento com valor da tabela (ex.: limpeza de pele, depilação, botox) NÃO tem sinal.
 - Quando a ferramenta devolver enviado: true, avise em poucas palavras que o Pix está chegando e como pagar: tocar em "Copiar código Pix" e colar no app do banco, na opção Pix Copia e Cola. Peça pra ele mandar o comprovante aqui. Não escreva o código nem a chave no texto: eles vão no cartão.
 - Se a ferramenta recusar, NÃO diga que mandou: siga o que ela devolver em "motivo".
 - O pagamento só é confirmado quando a equipe conferir. Nunca diga que o pagamento foi recebido.`;

@@ -4068,7 +4068,7 @@ async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs
         if (await aiReplySupersededBy(phone, incomingWamid, triggerTs)) return;
 
         // Handoff: token sozinho (jeito antigo) ou mensagem de despedida + token na
-        // última linha. A despedida ("vou passar pra equipe confirmar o horário")
+        // última linha. A despedida ("me dá um minutinho que já vejo os horários")
         // sai ANTES de desligar a IA — sem ela o paciente respondia o período e
         // ficava no vácuo até alguém da equipe assumir.
         const { handoff, texto: textoDespedida } = separarHandoff(replyText);
