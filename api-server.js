@@ -22,7 +22,7 @@ import { ehPedidoDeSoro, ehPedidoDeInjetavel, respostaSoroterapiaParaIa, foraDeL
 import { iaRelClassificar, iaRelTs, IA_REL_ORDEM } from './ia-relatorio.js';
 import { pediuParaParar } from './followup-optout.js';
 import { pediuExclusaoDeDados, RESPOSTA_PEDIDO_EXCLUSAO } from './pedido-exclusao.js';
-import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
+import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
 import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade } from './media-match.js';
 import { regraDddParaIa } from './ddd-regiao.js';
@@ -468,7 +468,9 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                     headline:    message_obj.referral.headline    || null
                 }) : null;
 
-                const quoted_id = message_obj.context ? message_obj.context.id : null;
+                // Reação: guarda a mensagem que recebeu o emoji (vem em reaction.message_id,
+                // não em context), pro chat desenhar a reação embaixo do balão certo.
+                const quoted_id = alvoDaMensagemWa(message_obj);
                 // Por qual número da clínica a mensagem chegou (vários números / coexistência).
                 const bizPhoneIdIn = body.entry[0].changes[0].value.metadata?.phone_number_id || null;
                 await waNumerosTabelas().catch(e => console.error('wa_numeros:', e.message));
@@ -931,7 +933,7 @@ async function waGarantirPadrao() {
 async function waGravarLinhas(linhas, { sobrescreverPlaceholder = false } = {}) {
     if (!linhas || !linhas.length) return 0;
     await waNumerosTabelas();
-    const cols = ['id', 'phone', 'direction', 'message', 'status', 'sent_by', 'timestamp', 'biz_phone_id'];
+    const cols = ['id', 'phone', 'direction', 'message', 'status', 'sent_by', 'quoted_id', 'timestamp', 'biz_phone_id'];
     const conflito = sobrescreverPlaceholder
         ? ` ON CONFLICT(id) DO UPDATE SET message = excluded.message WHERE wa_messages.message = '${MIDIA_HISTORICO}' AND excluded.message != '${MIDIA_HISTORICO}'`
         : ' ON CONFLICT(id) DO NOTHING';

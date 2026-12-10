@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { corpoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero, MIDIA_HISTORICO } from '../wa-numeros.js';
+import { alvoDaMensagemWa, corpoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero, MIDIA_HISTORICO } from '../wa-numeros.js';
 
 const meta = { phone_number_id: '999', display_phone_number: '+55 61 99999-0000' };
 
@@ -16,7 +16,7 @@ test('corpo: texto, imagem com legenda, figurinha, placeholder', () => {
 test('eco do celular vira mensagem de saída do número certo', () => {
     const l = linhasDoEco({ metadata: meta, message_echoes: [{ from: '5561999990000', to: '5561988887777', id: 'wamid.A', timestamp: '1765000000', type: 'text', text: { body: 'Oi, tudo bem?' } }] });
     assert.equal(l.length, 1);
-    assert.deepEqual({ ...l[0], timestamp: undefined }, { id: 'wamid.A', phone: '5561988887777', direction: 'out', message: 'Oi, tudo bem?', status: 'sent', sent_by: 'celular', timestamp: undefined, biz_phone_id: '999' });
+    assert.deepEqual({ ...l[0], timestamp: undefined }, { id: 'wamid.A', phone: '5561988887777', direction: 'out', message: 'Oi, tudo bem?', status: 'sent', sent_by: 'celular', quoted_id: null, timestamp: undefined, biz_phone_id: '999' });
 });
 
 test('histórico separa quem mandou e lê o progresso', () => {
@@ -46,4 +46,13 @@ test('contatos, conta e lotes', () => {
     assert.deepEqual(emLotes([1, 2, 3, 4, 5], 8, 20).map(l => l.length), [2, 2, 1]);
     assert.equal(rotuloDoNumero({ nome: 'Recepção' }), 'Recepção');
     assert.equal(rotuloDoNumero({ display_phone: '+55 61 8258-2150' }), '…2150');
+});
+
+test('reação aponta pra mensagem que recebeu o emoji', () => {
+    assert.equal(alvoDaMensagemWa({ type: 'reaction', reaction: { message_id: 'wamid.ALVO', emoji: '❤️' } }), 'wamid.ALVO');
+    assert.equal(alvoDaMensagemWa({ type: 'text', text: { body: 'oi' }, context: { id: 'wamid.CITADA' } }), 'wamid.CITADA');
+    assert.equal(alvoDaMensagemWa({ type: 'text', text: { body: 'oi' } }), null);
+    const l = linhasDoEco({ metadata: meta, message_echoes: [{ to: '5561988887777', id: 'wamid.R', timestamp: '1765000000', type: 'reaction', reaction: { message_id: 'wamid.ALVO', emoji: '👍' } }] });
+    assert.equal(l[0].quoted_id, 'wamid.ALVO');
+    assert.equal(l[0].message, '[Reagiu com: 👍]');
 });

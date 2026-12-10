@@ -11712,3 +11712,28 @@ header { border-right: 1px solid hsl(16 28% 14%); }
 .wa-numeros__conectar { width: 100%; display: inline-flex; justify-content: center; align-items: center; gap: 0.5rem; padding: 0.7rem 1rem; border: none; border-radius: 10px; background: var(--accent-success); color: #fff; font-weight: 600; font-size: 0.9rem; cursor: pointer; }
 .wa-numeros__conectar:hover { filter: brightness(1.06); }
 .wa-numeros__ajuda { font-size: 0.78rem; color: var(--text-muted); line-height: 1.45; margin-top: 0.5rem; }
+
+
+/* Reação embaixo do balão, encostada na borda inferior (como no WhatsApp) */
+.tem-reacao { margin-bottom: 14px; }
+.message-reaction-badge {
+    position: absolute;
+    bottom: -16px;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 6px;
+    min-height: 22px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 999px;
+    font-size: 0.82rem;
+    line-height: 1;
+    user-select: none;
+    white-space: nowrap;
+    z-index: 5;
+    cursor: default;
+}
+.message-reaction-badge.is-in { left: 10px; }
+.message-reaction-badge.is-out { right: 10px; }
+.message-reaction-badge .mrb-count { font-size: 0.7rem; color: var(--text-muted); font-weight: 600; }
