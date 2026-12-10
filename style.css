@@ -11860,3 +11860,19 @@ header { border-right: 1px solid hsl(16 28% 14%); }
     .wa-barra { padding: 2px 4px; }
     .wa-barra .chat-input-icon-btn, .wa-barra .chat-input-send-btn { width: 36px; height: 36px; }
 }
+
+/* ===== Balão de imagem estilo WhatsApp: foto ocupa o balão, borda fina, sem nome do arquivo ===== */
+.wa-img-msg { display: flex; flex-direction: column; width: 300px; max-width: 100%; }
+.wa-img-msg img {
+    display: block; width: 100%; height: auto; max-height: 340px;
+    object-fit: cover; border-radius: 6px; cursor: pointer;
+    background: rgba(0, 0, 0, 0.06);
+}
+.wa-img-msg__legenda {
+    padding: 0.35rem 0.45rem 0.15rem;
+    font-size: 0.9rem; line-height: 1.4; color: inherit;
+    overflow-wrap: anywhere;
+}
+/* o botão de opções fica sobre a foto: fundo escuro pra aparecer */
+.msg-imagem .msg-dropdown-trigger { top: 8px !important; right: 8px !important; }
+@media (max-width: 768px) { .wa-img-msg { width: 240px; } }
