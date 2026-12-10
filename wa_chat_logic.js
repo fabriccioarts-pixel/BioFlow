@@ -2869,7 +2869,10 @@ function updateChatStageUI(columnId) {
 
     if (labelEl) labelEl.innerHTML = `<i class="${meta.icone}"></i> ${escapeHtml(meta.nome)}`;
     if (badgeEl) {
-        badgeEl.style.color = meta.cor;
+        // Cor do estágio misturada com a cor do texto do tema: amarelo, verde-claro
+        // etc. ficam legíveis no tema claro (escurece) e no escuro (clareia).
+        badgeEl.style.color = `color-mix(in srgb, ${meta.cor} 40%, var(--text-main))`;
+        badgeEl.style.background = `color-mix(in srgb, ${meta.cor} 14%, transparent)`;
         badgeEl.style.borderColor = `color-mix(in srgb, ${meta.cor} 40%, transparent)`;
     }
 }
