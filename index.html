@@ -1515,13 +1515,14 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                         <i class="fa-solid fa-calendar-check"></i>
                     </div>
                     <span
-                        style="font-size: 0.7rem; background: var(--header-btn-bg); color: var(--text-muted); padding: 0.2rem 0.55rem; border-radius: 20px; font-weight: 600;">total</span>
+                        style="font-size: 0.7rem; background: var(--header-btn-bg); color: var(--text-muted); padding: 0.2rem 0.55rem; border-radius: 20px; font-weight: 600;">no período</span>
                 </div>
                 <div id="dash-agendamentos-total"
                     style="font-size: 1.6rem; font-weight: 800; color: var(--text-main); letter-spacing: -0.5px;">0
                 </div>
                 <div style="font-size: 0.78rem; color: var(--text-muted); margin-top: 0.3rem; font-weight: 500;">
                     Agendamentos</div>
+                <div id="dash-agendamentos-det" style="font-size: 0.72rem; color: var(--text-muted); margin-top: 0.2rem;"></div>
             </div>
             <div class="dash-kpi-card"
                 style="background: var(--sb-card-bg); border-radius: 14px; padding: 1.5rem; border: 1px solid var(--header-btn-border); position: relative; overflow: hidden;">
@@ -1540,6 +1541,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                 </div>
                 <div style="font-size: 0.78rem; color: var(--text-muted); margin-top: 0.3rem; font-weight: 500;">
                     Entraram em Contato</div>
+                <div id="dash-leads-hoje-det" style="font-size: 0.72rem; color: var(--text-muted); margin-top: 0.2rem;"></div>
             </div>
             <div class="dash-kpi-card"
                 style="background: var(--sb-card-bg); border-radius: 14px; padding: 1.5rem; border: 1px solid var(--header-btn-border); position: relative; overflow: hidden;">
@@ -1572,17 +1574,17 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                 style="background: var(--sb-card-bg); border-radius: 14px; padding: 1.5rem; border: 1px solid var(--header-btn-border); position: relative; overflow: hidden;">
                 <div style="display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 1rem;">
                     <div style="background: rgba(45,212,191,0.12); border-radius: 10px; padding: 0.6rem; color: #2dd4bf; font-size: 1.1rem;"><i class="fa-solid fa-user-check"></i></div>
-                    <span style="font-size: 0.7rem; background: var(--header-btn-bg); color: var(--text-muted); padding: 0.2rem 0.55rem; border-radius: 20px; font-weight: 600;">agenda Amigo</span>
+                    <span style="font-size: 0.7rem; background: var(--header-btn-bg); color: var(--text-muted); padding: 0.2rem 0.55rem; border-radius: 20px; font-weight: 600;" title="Todas as consultas da agenda do Amigo, não só os pacientes do CRM">clínica toda</span>
                 </div>
                 <div id="dash-comparecimento" style="font-size: 1.6rem; font-weight: 800; color: var(--text-main); letter-spacing: -0.5px;">--</div>
-                <div style="font-size: 0.78rem; color: var(--text-muted); margin-top: 0.3rem; font-weight: 500;">Comparecimento</div>
+                <div style="font-size: 0.78rem; color: var(--text-muted); margin-top: 0.3rem; font-weight: 500;">Comparecimento <span style="font-weight: 400;">· agenda do Amigo</span></div>
                 <div id="dash-comparecimento-det" style="font-size: 0.72rem; color: var(--text-muted); margin-top: 0.2rem;"></div>
             </div>
             <div class="dash-kpi-card"
                 style="background: var(--sb-card-bg); border-radius: 14px; padding: 1.5rem; border: 1px solid var(--header-btn-border); position: relative; overflow: hidden;">
                 <div style="display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 1rem;">
                     <div style="background: rgba(234,179,8,0.12); border-radius: 10px; padding: 0.6rem; color: #eab308; font-size: 1.1rem;"><i class="fa-solid fa-reply"></i></div>
-                    <span style="font-size: 0.7rem; background: var(--header-btn-bg); color: #eab308; padding: 0.2rem 0.55rem; border-radius: 20px; font-weight: 600;">WhatsApp</span>
+                    <span style="font-size: 0.7rem; background: var(--header-btn-bg); color: #eab308; padding: 0.2rem 0.55rem; border-radius: 20px; font-weight: 600;" title="Situação de agora: não muda com o período">agora</span>
                 </div>
                 <div id="dash-aguardando-resposta" style="font-size: 1.6rem; font-weight: 800; color: var(--text-main); letter-spacing: -0.5px;">0</div>
                 <div style="font-size: 0.78rem; color: var(--text-muted); margin-top: 0.3rem; font-weight: 500;">Aguardando Resposta</div>
@@ -5756,7 +5758,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.min.js"></script>
     <script src="wa_chat_logic.js?v=54"></script>
     <script src="disparo-lista.js?v=1"></script>
-    <script src="app.js?v=57"></script>
+    <script src="app.js?v=58"></script>
     <script src="hoje.js?v=1"></script>
     <script src="procedimentos.js?v=2"></script>
     <script src="precos-agenda.js?v=1"></script>
