@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=40">
+    <link rel="stylesheet" href="style.css?v=58">
     <script src="theme.js?v=7"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -21,7 +21,6 @@
     <!-- PWA: instalável como app (Android/desktop) + "Adicionar à Tela de Início" no iOS -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&display=swap">
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="apple-touch-icon" href="vendor/illustrations/apple-touch-icon.png">
     <meta name="theme-color" content="#24140f">
@@ -632,7 +631,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
             </div>
         </div>
 
-        <button class="sb-icon-btn" id="ai-agent-toggle-btn" onclick="toggleAiAgentPanel()" title="Agente de IA — pergunte sobre a carteira de leads"
+        <button class="sb-icon-btn" id="ai-agent-toggle-btn" onclick="switchTab('agente')" title="Agente de IA: vendas, follow-up, campanhas e organização do funil"
             style="flex-shrink: 0;">
             <span class="lqa" data-liquid aria-hidden="true"></span>
         </button>
@@ -2014,9 +2013,37 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
             </div>
 
             <div class="modal-actions aix-footer">
+                <button class="btn-cancel iarel-open-btn" onclick="openIaRelatorio()"><i class="fa-solid fa-clipboard-list"></i>
+                    Relatório da IA</button>
                 <button class="btn-cancel" onclick="closeModals()">Cancelar</button>
                 <button class="btn-save" onclick="saveWhatsappAiSettings()"><i class="fa-solid fa-floppy-disk"></i>
                     Salvar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Relatório da IA do WhatsApp: conversas reais pra melhorar instruções e Segundo Cérebro -->
+    <div class="modal-overlay" id="modalIaRelatorio">
+        <div class="modal aix-modal iarel-modal">
+            <div class="aix-head">
+                <span class="aix-head-icon"><i class="fa-solid fa-clipboard-list"></i></span>
+                <div>
+                    <h2>Relatório da IA</h2>
+                    <p class="aix-sub">Conversas em que a IA respondeu e como terminaram. Use os casos para corrigir as
+                        instruções principais e o Segundo Cérebro: o que a equipe respondeu é o exemplo do que faltou.</p>
+                </div>
+            </div>
+            <div class="aix-body">
+                <div class="aix-chips" id="iarel-dias-chips">
+                    <button type="button" class="aix-chip active" data-dias="7" onclick="loadIaRelatorio(7)">7 dias</button>
+                    <button type="button" class="aix-chip" data-dias="14" onclick="loadIaRelatorio(14)">14 dias</button>
+                    <button type="button" class="aix-chip" data-dias="30" onclick="loadIaRelatorio(30)">30 dias</button>
+                </div>
+                <div class="iarel-resumo" id="iarel-resumo"></div>
+                <div id="iarel-casos" class="iarel-casos"></div>
+            </div>
+            <div class="modal-actions aix-footer">
+                <button class="btn-cancel" onclick="closeModals()">Fechar</button>
             </div>
         </div>
     </div>
@@ -3038,6 +3065,30 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     </div>
 
     <!-- SEGUNDO CÉREBRO — notas da clínica que a IA consulta -->
+    <!-- AGENTE DE IA (tela cheia, conversas da equipe) -->
+    <div class="view-section" id="view-agente" style="display: none;">
+        <div class="agt-pagina" id="agt-pagina">
+            <div class="agt-lado">
+                <button class="agt-nova" onclick="agtNovaConversa()"><i class="fa-solid fa-plus"></i> Nova conversa</button>
+                <div class="agt-lista" id="agt-lista"></div>
+            </div>
+            <div class="agt-principal">
+                <div class="agt-topo">
+                    <button class="agt-topo__lista" onclick="document.getElementById('agt-pagina').classList.toggle('lista-aberta')" title="Conversas"><i class="fa-solid fa-bars"></i></button>
+                    <div class="agt-topo__nome" id="agt-cabecalho"><i class="fa-solid fa-wand-magic-sparkles"></i> Agente de IA</div>
+                </div>
+                <div class="agt-conteudo" id="agt-conteudo"></div>
+                <div class="agt-entrada">
+                    <div class="agt-entrada__caixa">
+                        <textarea id="agt-input" rows="1" placeholder="Pergunte ou peça algo ao agente..." onkeydown="agtTeclado(event)" oninput="agtAutoAltura(this)"></textarea>
+                        <button class="agt-entrada__enviar" id="agt-enviar" onclick="agtEnviar()" title="Enviar"><i class="fa-solid fa-arrow-up"></i></button>
+                    </div>
+                    <div class="agt-entrada__nota">As ações só acontecem quando alguém clica no botão. As conversas ficam visíveis para toda a equipe.</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div class="view-section" id="view-cerebro" style="display: none;">
         <div class="brn-modebar" role="tablist" aria-label="Segundo Cérebro">
             <button class="brn-mode is-active" data-mode="painel" role="tab" onclick="brnSetMode('painel')"><i class="fa-solid fa-brain"></i> Painel</button>
@@ -4144,6 +4195,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                         <p id="chat-active-phone"
                             style="font-size: 0.85rem; color: var(--text-muted); display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.2rem;">
                             <span id="chat-active-phone-number">+55 00 00000-0000</span>
+                            <span id="chat-active-numero" class="wa-numero-chip" style="display: none;"></span>
                         </p>
                     </div>
                 </div>
@@ -4240,6 +4292,13 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                             <i class="fa-solid fa-bolt-lightning" style="color: #fbbf24; font-size: 1rem;"></i>
                             Respostas Rápidas (/)
                         </div>
+                        <div onclick="toggleAttachMenu(); openPixModal();"
+                            style="padding: 0.75rem 1rem; cursor: pointer; display: flex; align-items: center; gap: 0.7rem; font-size: 0.85rem; color: var(--text-main); font-weight: 500; transition: 0.15s;"
+                            onmouseover="this.style.background='rgba(255,255,255,0.08)'"
+                            onmouseout="this.style.background='transparent'">
+                            <i class="fa-brands fa-pix" style="color: #32bcad; font-size: 1rem;"></i>
+                            Cobrar com Pix
+                        </div>
                         <div onclick="toggleAttachMenu(); openTemplateModal();"
                             style="padding: 0.75rem 1rem; cursor: pointer; display: flex; align-items: center; gap: 0.7rem; font-size: 0.85rem; color: var(--text-main); font-weight: 500; transition: 0.15s;"
                             onmouseover="this.style.background='rgba(255,255,255,0.08)'"
@@ -4298,6 +4357,9 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                 <!-- Botões Redondos de Ação à Direita -->
                 <div style="display: flex; gap: 0.5rem; flex-shrink: 0; align-items: center;">
 
+                    <button id="btn-chat-sticker" title="Figurinhas" onclick="abrirFigurinhas()" class="chat-input-icon-btn">
+                        <i class="fa-regular fa-face-smile"></i>
+                    </button>
                     <button id="btn-chat-schedule" title="Programar mensagem" onclick="openScheduleMsgModal()" class="chat-input-icon-btn">
                         <i class="fa-regular fa-clock"></i>
                     </button>
@@ -4597,6 +4659,72 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                 <button class="btn-cancel"
                     onclick="document.getElementById('modalNewChat').classList.remove('active')">Cancelar</button>
                 <button class="btn-save" onclick="startNewChat()"><i class="fa-brands fa-whatsapp"></i> Iniciar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Cobrar com Pix -->
+    <div class="modal-overlay" id="modalSendPix">
+        <div class="modal pixm-modal" role="dialog" aria-modal="true" aria-labelledby="pixm-title">
+            <div class="stx-head">
+                <span class="stx-head-icon pixm-head-icon" aria-hidden="true"><i class="fa-brands fa-pix"></i></span>
+                <div>
+                    <h2 id="pixm-title">Cobrar com Pix</h2>
+                    <p class="stx-sub">O paciente recebe o valor e o código Pix copia e cola. É só copiar e pagar no app do banco.</p>
+                </div>
+            </div>
+
+            <div class="pixm-body">
+                <div class="pixm-recebedor" id="pixm-recebedor">
+                    <span class="pixm-recebedor-txt" id="pixm-recebedor-txt">Carregando chave Pix…</span>
+                    <button type="button" class="pixm-link" id="pixm-edit-btn" onclick="pixmToggleConfig(true)">Alterar</button>
+                </div>
+
+                <div class="pixm-config" id="pixm-config" hidden>
+                    <label class="pixm-field">
+                        <span>Chave Pix da clínica</span>
+                        <input type="text" id="pixm-chave" placeholder="CNPJ, CPF, e-mail, telefone ou chave aleatória" autocomplete="off">
+                    </label>
+                    <div class="pixm-row">
+                        <label class="pixm-field">
+                            <span>Nome do recebedor</span>
+                            <input type="text" id="pixm-nome" placeholder="Como aparece no banco" maxlength="60">
+                        </label>
+                        <label class="pixm-field pixm-field-sm">
+                            <span>Cidade</span>
+                            <input type="text" id="pixm-cidade" placeholder="Brasília" maxlength="40">
+                        </label>
+                    </div>
+                    <div class="pixm-config-actions">
+                        <button type="button" class="pixm-link" id="pixm-config-cancel" onclick="pixmToggleConfig(false)">Cancelar</button>
+                        <button type="button" class="btn-save pixm-save-cfg" onclick="pixmSaveConfig()">Salvar chave</button>
+                    </div>
+                </div>
+
+                <div class="pixm-row">
+                    <label class="pixm-field pixm-field-sm">
+                        <span>Valor</span>
+                        <div class="pixm-money"><em>R$</em><input type="text" id="pixm-valor" inputmode="decimal" placeholder="0,00" oninput="pixmPreview()"></div>
+                    </label>
+                    <label class="pixm-field">
+                        <span>Referente a</span>
+                        <input type="text" id="pixm-item" placeholder="Ex.: Limpeza de pele" maxlength="60" oninput="pixmPreview()">
+                    </label>
+                </div>
+
+                <div class="pixm-preview-wrap">
+                    <span class="pixm-preview-label">Como o paciente vê</span>
+                    <div class="pixm-preview" id="pixm-preview"></div>
+                </div>
+
+                <p class="pixm-msg" id="pixm-msg" role="status"></p>
+            </div>
+
+            <div class="modal-actions">
+                <button class="btn-cancel" onclick="closePixModal()">Cancelar</button>
+                <button type="button" class="btn-save" id="pixm-send-btn" onclick="sendPixCharge()" disabled>
+                    <i class="fa-brands fa-pix"></i> Enviar Pix
+                </button>
             </div>
         </div>
     </div>
@@ -5343,6 +5471,10 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                     style="flex: 1; padding: 0.6rem 0; border: none; background: transparent; border-bottom: 2px solid transparent; color: var(--text-muted); font-weight: 600; cursor: pointer; font-size: 0.88rem; display: flex; align-items: center; justify-content: center; gap: 0.4rem;">
                     <i class="fa-solid fa-hospital"></i> Unidades
                 </button>
+                <button type="button" id="settings-tab-numeros" class="tab-btn" onclick="switchSettingsTab('numeros')"
+                    style="flex: 1; padding: 0.6rem 0; border: none; background: transparent; border-bottom: 2px solid transparent; color: var(--text-muted); font-weight: 600; cursor: pointer; font-size: 0.88rem; display: flex; align-items: center; justify-content: center; gap: 0.4rem;">
+                    <i class="fa-solid fa-mobile-screen"></i> Números
+                </button>
             </div>
 
             <div style="display: flex; flex-direction: column; gap: 1.2rem;">
@@ -5412,6 +5544,15 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                     </div>
 
                     <div id="wa-profile-form" style="display: none; flex-direction: column; gap: 0.8rem;">
+                        <div id="wa-perfil-cartao" class="wa-perfil" style="display: none;"></div>
+
+                        <div class="form-group" style="text-align: left;">
+                            <label for="setting-wa-about" style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted); display: flex; justify-content: space-between;">Recado (aparece abaixo do nome):<span id="setting-wa-about-conta" style="font-weight: 400;">0/139</span></label>
+                            <input type="text" id="setting-wa-about" maxlength="139" oninput="waPerfilContarRecado()"
+                                placeholder="ex: Estética e nutrição em Brasília-DF ✨"
+                                style="width: 100%; box-sizing: border-box; background: var(--bg-card); border: 1px solid var(--border-color); color: var(--text-main); padding: 0.65rem 0.85rem; border-radius: 8px; outline: none; font-size: 0.9rem; margin-top: 0.3rem;">
+                        </div>
+
                         <div class="form-group" style="text-align: left;">
                             <label style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted);">Endereço
                                 Comercial:</label>
@@ -5479,6 +5620,15 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                     </div>
                 </div>
 
+                <!-- Painel 4: Números do WhatsApp (coexistência) -->
+                <div id="settings-panel-numeros" class="wa-numeros" style="display: none; flex-direction: column; gap: 0.9rem; max-height: 420px; overflow-y: auto;">
+                    <div class="wa-numeros__intro">
+                        Os números de WhatsApp que o CRM usa. Cada conversa é respondida pelo número em que chegou; conversa nova sai pelo número principal.
+                    </div>
+                    <div id="wa-numeros-lista"><div class="wa-numeros__vazio">Carregando…</div></div>
+                    <div id="wa-numeros-conectar"></div>
+                </div>
+
                 <!-- Painel 3: Unidades (multi-clínica) -->
                 <div id="settings-panel-unidades"
                     style="display: none; flex-direction: column; gap: 1rem;">
@@ -5525,13 +5675,14 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <!-- Scripts da Aplicação -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
     <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.min.js"></script>
-    <script src="wa_chat_logic.js?v=34"></script>
+    <script src="wa_chat_logic.js?v=50"></script>
     <script src="disparo-lista.js?v=1"></script>
-    <script src="app.js?v=41"></script>
+    <script src="app.js?v=46"></script>
     <script src="hoje.js?v=1"></script>
     <script src="procedimentos.js?v=2"></script>
     <script src="personalizacao.js?v=4"></script>
     <script src="flows.js?v=25"></script>
+    <script src="agente.js?v=2"></script>
 
     <!-- Menu Flutuante Global de Ações da Mensagem -->
     <!-- Menu de Contexto (botão direito) das conversas: não lido, favorito, fixar, arquivar -->
@@ -5898,6 +6049,12 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
 
     <div class="lpp-body">
         <div class="lpp-grid">
+            <!-- Pela conversa (perfil lido pela IA) -->
+            <div class="lpp-card lpp-section">
+                <div class="lpp-section-title"><i class="fa-solid fa-wand-magic-sparkles"></i> Pela conversa</div>
+                <div id="lpp-perfil-ia" class="lpp-section-content"></div>
+            </div>
+
             <!-- Origem -->
             <div class="lpp-card lpp-section">
                 <div class="lpp-section-title"><i class="fa-solid fa-location-dot"></i> Origem</div>

@@ -322,7 +322,7 @@ function initApp() {
         initKanbanSSE();
         if (!window.kanbanSyncInterval) {
             window.kanbanSyncInterval = setInterval(() => {
-                if (loggedUser) fetchLeadsFromServer(true);
+                if (loggedUser && !(window.crmUsuarioOcioso && window.crmUsuarioOcioso())) fetchLeadsFromServer(true);
             }, 90000);
         }
         // Só re-renderiza a lista de conversas em memória (sem bater no servidor)
@@ -1015,7 +1015,7 @@ function rowMatchesSegment(row, f) {
     if (!f) return true;
     const lead = row.lead;
     if (f.status === 'sem_lead') return !lead;
-    if (!lead && (f.etapa || f.origem || f.owner || f.tag || f.campaign || f.status || f.agendado)) return false;
+    if (!lead && (f.etapa || f.origem || f.owner || f.tag || f.campaign || f.status || f.agendado || f.ultimo || f.texto || f.interesse || f.situacao || f.sem_situacao || f.duvida)) return false;
     if (f.etapa && (lead.column || lead.column_id) !== f.etapa) return false;
     if (f.origem && (lead.origem || '') !== f.origem) return false;
     if (f.owner === '__none' && lead.owner_id) return false;
@@ -1038,6 +1038,32 @@ function rowMatchesSegment(row, f) {
         if (f.last === '30' && dias > 30) return false;
         if (f.last === 'gt30' && dias <= 30) return false;
         if (f.last === 'gt90' && dias <= 90) return false;
+    }
+    // Filtros dos grupos criados pelo Agente de IA (agente-gestor.js usa o mesmo critério).
+    if (f.sem_contato_min !== undefined || f.sem_contato_max !== undefined) {
+        const t = row.last ? Date.parse(String(row.last).replace(' ', 'T') + (/[Z+]/.test(String(row.last)) ? '' : 'Z')) : NaN;
+        if (!t) return false;
+        const dias = Math.floor((Date.now() - t) / 86400000);
+        if (f.sem_contato_min !== undefined && dias < Number(f.sem_contato_min)) return false;
+        if (f.sem_contato_max !== undefined && dias > Number(f.sem_contato_max)) return false;
+    }
+    if (f.ultimo === 'clinica' && lead.last_msg_direction !== 'out') return false;
+    if (f.ultimo === 'paciente' && lead.last_msg_direction !== 'in') return false;
+    if (f.texto) {
+        const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        if (!norm([lead.nome, lead.notas, lead.orcamento].join(' ')).includes(norm(f.texto))) return false;
+    }
+    // Perfil lido da conversa pela IA (perfil-lead.js), mesmo critério do agente.
+    if (f.interesse) {
+        const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        if (!norm(lead.ia_interesse).includes(norm(f.interesse))) return false;
+    }
+    if (f.situacao && !String(f.situacao).split(',').includes(lead.ia_situacao || '')) return false;
+    if (f.sem_situacao && String(f.sem_situacao).split(',').includes(lead.ia_situacao || '')) return false;
+    if (f.duvida) {
+        let d = [];
+        try { d = JSON.parse(lead.ia_duvidas || '[]'); } catch (e) { d = []; }
+        if (!Array.isArray(d) || !d.includes(f.duvida)) return false;
     }
     return true;
 }
@@ -2674,6 +2700,11 @@ async function toggleChatAiEnabled(checked) {
         });
     } catch (e) {
         console.error('Erro ao ligar/desligar a IA para o lead:', e);
+    }
+    // Atualiza o seletor "Humano / IA" do topo da conversa na hora.
+    if (window.currentActiveChat && typeof renderChatActiveHeaderAiStatus === 'function') {
+        renderChatActiveHeaderAiStatus(window.currentActiveChat.phone);
+        if (typeof reapplyChatFilters === 'function') reapplyChatFilters();
     }
 }
 
@@ -4382,6 +4413,7 @@ function switchTab(tabId) {
         midias: 'Mídias',
         procedimentos: 'Procedimentos',
         cerebro: 'Segundo Cérebro',
+        agente: 'Agente de IA',
         historico: 'Financeiro',
     };
     if (tabTitles[tabId]) document.title = 'Natuclinic CRM · ' + tabTitles[tabId];
@@ -4441,6 +4473,9 @@ function switchTab(tabId) {
     if(midiasView) midiasView.style.display = 'none';
     const cerebroView = document.getElementById('view-cerebro');
     if(cerebroView) cerebroView.style.display = 'none';
+    const agenteView = document.getElementById('view-agente');
+    if (agenteView) agenteView.style.display = 'none';
+    document.getElementById('ai-agent-toggle-btn')?.classList.toggle('active', tabId === 'agente');
     const procedimentosView = document.getElementById('view-procedimentos');
     if(procedimentosView) procedimentosView.style.display = 'none';
 
@@ -4461,7 +4496,10 @@ function switchTab(tabId) {
         if(el) el.style.display = 'none';
     });
     
-    if (tabId === 'hoje') {
+    if (tabId === 'agente') {
+        if (agenteView) agenteView.style.display = 'flex';
+        if (typeof abrirAgente === 'function') abrirAgente();
+    } else if (tabId === 'hoje') {
         if (hojeView) hojeView.style.display = 'flex';
         if (typeof carregarHoje === 'function') carregarHoje();
     } else if(tabId === 'kanban') {
@@ -6568,6 +6606,8 @@ function startHeartbeat() {
     if (window.heartbeatInterval) return;
     fetch('/api/heartbeat', { method: 'POST' }).catch(() => {});
     window.heartbeatInterval = setInterval(() => {
+        // Ocioso (ninguém mexendo há 3 min): para de marcar "online" e poupa a chamada.
+        if (window.crmUsuarioOcioso && window.crmUsuarioOcioso()) return;
         if (loggedUser) fetch('/api/heartbeat', { method: 'POST' }).catch(() => {});
     }, 30000);
 }
@@ -8089,6 +8129,16 @@ function initializeDashboardCustomizer() {
 }
 
 // === DASHBOARD LOGIC ===
+// Família da origem pro dashboard: "Meta Ads: Anúncio X" → "Meta Ads"; anúncio
+// antigo salvo como "Anúncio ..." também é Meta Ads; vazio → "Não informado".
+function dashOrigemFamilia(origem) {
+    const o = String(origem || '').trim();
+    if (!o) return 'Não informado';
+    if (/^meta ads\b/i.test(o) || /an[uú]ncio/i.test(o)) return 'Meta Ads';
+    const idx = o.indexOf(':');
+    return idx > -1 ? o.slice(0, idx).trim() : o;
+}
+
 function renderDashboard() {
     if (!Array.isArray(leads)) return;
     const now = new Date();
@@ -8096,7 +8146,9 @@ function renderDashboard() {
 
     function isInPeriod(dateStr) {
         if (!dateStr) return false;
-        const d = new Date(dateStr);
+        // Datas do D1 vêm em UTC sem fuso ("2026-12-01 01:30:00"); new Date() lia
+        // como hora local e jogava lead da virada do mês pro mês errado.
+        const d = parseSqlDate(String(dateStr)) || new Date(dateStr);
         if (period === 'custom' && dashCustomRange) {
             const start = new Date(dashCustomRange.start); start.setHours(0,0,0,0);
             const end = new Date(dashCustomRange.end); end.setHours(23,59,59,999);
@@ -8147,8 +8199,15 @@ function renderDashboard() {
         // agora precisa contar no período atual, não sumir por ter entrado no CRM há meses.
         const revenueInPeriod = isInPeriod(lead.data_valor || lead.created_at);
 
-        const orig = lead.origem || 'Não informado';
-        origemMap[orig] = (origemMap[orig] || 0) + 1;
+        // Origem: só leads do período (antes contava a base inteira, então o
+        // gráfico não mudava com o filtro) e agrupada pela família — "Meta Ads:
+        // <anúncio>" vira "Meta Ads", igual ao filtro de origem do Kanban.
+        if (inPeriod) {
+            const orig = dashOrigemFamilia(lead.origem);
+            const chave = orig.toLowerCase();
+            if (!origemMap[chave]) origemMap[chave] = { label: orig, n: 0 };
+            origemMap[chave].n++;
+        }
 
         // Conta leads que entraram no período selecionado
         if (inPeriod) leadsContatados++;
@@ -8185,14 +8244,18 @@ function renderDashboard() {
             if (inPeriod) leadsAtivos++;
         }
 
-        if (inPeriod) {
+        const agendouOuGanhou = lead.column === 'col-agendado' || lead.column === 'col-ganho';
+        if (inPeriod || (agendouOuGanhou && revenueInPeriod)) {
             const owner = lead.owner_id || 'Sem Dono';
             if (!rankingMap[owner]) rankingMap[owner] = { name: owner, leads: 0, agendamentos: 0, receita: 0 };
-            rankingMap[owner].leads++;
-            if (lead.column === 'col-agendado' || lead.column === 'col-ganho') {
-                rankingMap[owner].agendamentos++;
-                if (revenueInPeriod) rankingMap[owner].receita += val;
+            if (inPeriod) {
+                rankingMap[owner].leads++;
+                if (agendouOuGanhou) rankingMap[owner].agendamentos++;
             }
+            // Receita pela data do valor, igual aos cards de receita: lead antigo
+            // fechado agora conta no período (antes só contava se também tivesse
+            // entrado no período, e o ranking não fechava com a Receita Prevista/Realizada).
+            if (agendouOuGanhou && revenueInPeriod) rankingMap[owner].receita += val;
         }
     });
 
@@ -8667,16 +8730,17 @@ function renderCharts(origemMap = {}, isInPeriod = () => true) {
     }
 
     // Funnel Bar Chart — filtra pelo período selecionado e usa lead.column (normalizado)
-    let colEnt = 0, colCont = 0, colOrc = 0, colAgen = 0, colGanho = 0, colPerd = 0;
+    // Funil acumulado: cada etapa conta quem chegou NELA OU ALÉM (antes contava só
+    // quem estava parado na coluna, e "Entrada" saía menor que "Agendado").
+    // Perdido conta só na Entrada — não dá pra saber até onde ele tinha chegado.
+    const FUNIL_ORDEM = { 'col-entrada': 0, 'col-contatado': 1, 'col-orcado': 2, 'col-agendado': 3, 'col-ganho': 4 };
+    const funil = [0, 0, 0, 0, 0];
     leads.forEach(l => {
         if (!isInPeriod(l.created_at)) return;
-        if (l.column === 'col-entrada') colEnt++;
-        else if (l.column === 'col-contatado') colCont++;
-        else if (l.column === 'col-orcado') colOrc++;
-        else if (l.column === 'col-agendado') colAgen++;
-        else if (l.column === 'col-ganho') colGanho++;
-        else if (l.column === 'col-perdido') colPerd++;
+        const etapa = FUNIL_ORDEM[l.column] ?? 0;
+        for (let i = 0; i <= etapa; i++) funil[i]++;
     });
+    const [colEnt, colCont, colOrc, colAgen, colGanho] = funil;
 
     const funnelContainer = document.getElementById('funnelChart');
     if (funnelContainer) {
@@ -8818,8 +8882,14 @@ function renderCharts(origemMap = {}, isInPeriod = () => true) {
     }
 
     // Origem Doughnut Chart
-    const origemLabels = Object.keys(origemMap);
-    const origemValues = Object.values(origemMap);
+    // Maior primeiro; passou de 7 fatias, o resto vira "Outros" (só há 7 cores).
+    let origemLista = Object.values(origemMap).sort((a, b) => b.n - a.n);
+    if (origemLista.length > 7) {
+        const resto = origemLista.slice(6).reduce((s, o) => s + o.n, 0);
+        origemLista = [...origemLista.slice(0, 6), { label: 'Outros', n: resto }];
+    }
+    const origemLabels = origemLista.map(o => o.label);
+    const origemValues = origemLista.map(o => o.n);
     const origemColors = ['#a3655d', '#e3a857', '#5fb88a', '#8fb0c8', '#6b3b32', '#d9a07a', '#b49fd6'];
 
     const ctxOrigem = document.getElementById('origemChart');
@@ -8869,7 +8939,7 @@ function renderCharts(origemMap = {}, isInPeriod = () => true) {
             return `<div style="display:flex;align-items:center;justify-content:space-between;font-size:0.78rem;">
                 <div style="display:flex;align-items:center;gap:0.4rem;">
                     <div style="width:10px;height:10px;border-radius:3px;background:${origemColors[i] || '#888'};flex-shrink:0;"></div>
-                    <span style="color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px;">${l}</span>
+                    <span style="color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px;" title="${escapeHtml(l)}">${escapeHtml(l)}</span>
                 </div>
                 <span style="font-weight:600;color:var(--text-main);">${pct}%</span>
             </div>`;
@@ -9294,6 +9364,100 @@ async function renderRetomadaTemplateSelect(selected, selectId = 'retomada-templ
     } catch (e) {
         console.error('Erro ao carregar templates da retomada:', e);
     }
+}
+
+// ============================================================================
+// RELATÓRIO DA IA — conversas reais em que a IA respondeu, separadas pelo
+// desfecho (rota /api/ai-agent/relatorio, lógica em ia-relatorio.js).
+// ============================================================================
+const IAREL_TIPOS = {
+    sem_resposta: { label: 'Sem resposta', resumo: 'Paciente ficou sem resposta' },
+    assumiu: { label: 'Equipe assumiu', resumo: 'Equipe entrou no meio' },
+    sumiu: { label: 'Paciente sumiu', resumo: 'Paciente parou de responder' },
+    passou: { label: 'IA passou', resumo: 'IA passou para a equipe' },
+};
+let iarelDados = null;
+let iarelFiltro = null;
+
+function openIaRelatorio() {
+    closeModals();
+    document.getElementById('modalIaRelatorio').classList.add('active');
+    loadIaRelatorio(7);
+}
+
+async function loadIaRelatorio(dias) {
+    document.querySelectorAll('#iarel-dias-chips .aix-chip')
+        .forEach(c => c.classList.toggle('active', Number(c.dataset.dias) === Number(dias)));
+    const resumoEl = document.getElementById('iarel-resumo');
+    const casosEl = document.getElementById('iarel-casos');
+    resumoEl.innerHTML = '';
+    casosEl.innerHTML = '<div class="iarel-vazio"><span class="amicro-loader"></span> Montando o relatório...</div>';
+    iarelFiltro = null;
+    try {
+        const res = await fetch('/api/ai-agent/relatorio?dias=' + encodeURIComponent(dias));
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'Erro');
+        iarelDados = json;
+        renderIaRelatorio();
+    } catch (e) {
+        casosEl.innerHTML = `<div class="iarel-vazio">Não foi possível montar o relatório. ${escapeHtml(e.message || '')}</div>`;
+    }
+}
+
+function iarelFiltrar(tipo) {
+    iarelFiltro = iarelFiltro === tipo ? null : tipo;
+    renderIaRelatorio();
+}
+
+function iarelQuando(ts) {
+    const d = parseSqlDate(ts);
+    if (!d) return '';
+    return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+function renderIaRelatorio() {
+    const { resumo, casos } = iarelDados || { resumo: {}, casos: [] };
+    const resumoEl = document.getElementById('iarel-resumo');
+    resumoEl.innerHTML = Object.entries(IAREL_TIPOS).map(([tipo, t]) => `
+        <button type="button" class="iarel-stat${iarelFiltro === tipo ? ' active' : ''}" data-tipo="${tipo}" onclick="iarelFiltrar('${tipo}')">
+            <span class="iarel-stat-num">${Number(resumo[tipo] || 0)}</span>
+            <span class="iarel-stat-label">${t.resumo}</span>
+        </button>`).join('');
+    const meta = `<div class="iarel-meta">${Number(resumo.conversas || 0)} conversas com a IA nos últimos ${Number(resumo.dias || 0)} dias · ${Number(resumo.respostas_ia || 0)} respostas da IA${resumo.andamento ? ` · ${Number(resumo.andamento)} em andamento` : ''}</div>`;
+
+    const lista = (casos || []).filter(c => !iarelFiltro || c.tipo === iarelFiltro);
+    const casosEl = document.getElementById('iarel-casos');
+    if (!lista.length) {
+        casosEl.innerHTML = meta + '<div class="iarel-vazio">Nenhum caso neste período.</div>';
+        return;
+    }
+    const linha = (rotulo, itens) => itens && itens.length
+        ? `<div class="iarel-linha"><b>${rotulo}</b><span>${itens.map(i => escapeHtml(i.texto)).join('<br>')}</span></div>` : '';
+    casosEl.innerHTML = meta + lista.map((c, idx) => {
+        const t = IAREL_TIPOS[c.tipo] || { label: c.tipo };
+        const nome = c.nome || c.phone;
+        const extra = c.tipo === 'sem_resposta' && c.ia_passou ? ' · IA já tinha passado' : '';
+        return `
+        <div class="iarel-caso">
+            <div class="iarel-caso-top">
+                <span class="iarel-caso-nome">${escapeHtml(nome)}</span>
+                <span class="iarel-tag" data-tipo="${c.tipo}">${t.label}${extra}</span>
+                <span class="iarel-caso-quando">${iarelQuando(c.quando)}</span>
+            </div>
+            ${linha('Paciente', c.paciente)}
+            ${linha('IA', c.ia ? [c.ia] : [])}
+            ${linha(c.atendente ? 'Equipe (' + escapeHtml(c.atendente) + ')' : 'Equipe', c.humano)}
+            <div class="iarel-caso-acoes"><button type="button" onclick="iarelAbrir(${idx})"><i class="fa-brands fa-whatsapp"></i> Abrir conversa</button></div>
+        </div>`;
+    }).join('');
+    casosEl._lista = lista;
+}
+
+function iarelAbrir(idx) {
+    const c = (document.getElementById('iarel-casos')._lista || [])[idx];
+    if (!c) return;
+    closeModals();
+    notifOpenChat(c.phone);
 }
 
 async function openWhatsappAiSettingsModal() {
@@ -10141,7 +10305,7 @@ document.addEventListener('visibilitychange', () => {
     } else {
         if (loggedUser && !window.kanbanSyncInterval) {
             window.kanbanSyncInterval = setInterval(() => {
-                if (loggedUser) fetchLeadsFromServer(true);
+                if (loggedUser && !(window.crmUsuarioOcioso && window.crmUsuarioOcioso())) fetchLeadsFromServer(true);
             }, 90000);
         }
         // Voltou pra aba: busca a lista na hora (pode ter chegado mensagem com ela
@@ -10348,6 +10512,38 @@ function lppNovoOrcamento() {
     openOrcamentoModal(_lppCurrentLeadId);
 }
 
+// Card "Pela conversa": o que a IA entendeu lendo a conversa do lead.
+const LPP_DUVIDAS = { preco: 'Preço', pagamento: 'Pagamento', local: 'Endereço', horarios: 'Horários', como_funciona: 'Como funciona', resultado: 'Resultado', dor: 'Dor', recuperacao: 'Recuperação', sessoes: 'Sessões', seguranca: 'Segurança', profissional: 'Quem faz', consulta: 'Avaliação', outra: 'Outra' };
+const LPP_SITUACAO_COR = { quer_agendar: 'var(--accent-success)', agendado: 'var(--accent-success)', ja_paciente: 'var(--accent-success)', negociando: 'var(--accent-primary)', vai_pensar: 'var(--accent-warning, #d39b2a)', achou_caro: 'var(--accent-warning, #d39b2a)', sumiu: 'var(--text-muted)', nunca_respondeu: 'var(--text-muted)', sem_interesse: 'var(--accent-danger)', pediu_parar: 'var(--accent-danger)', fora_perfil: 'var(--accent-danger)' };
+async function lppCarregarPerfilConversa(leadId, reler = false) {
+    const box = document.getElementById('lpp-perfil-ia');
+    if (!box) return;
+    box.innerHTML = `<div class="lpp-ia-vazio">${reler ? 'Lendo a conversa…' : 'Carregando…'}</div>`;
+    try {
+        if (reler) {
+            const rr = await fetch(`/api/perfil-leads/lead/${encodeURIComponent(leadId)}/reler`, { method: 'POST' });
+            if (!rr.ok) throw new Error((await rr.json().catch(() => ({}))).error || 'Falhou');
+        }
+        const r = await fetch(`/api/perfil-leads/lead/${encodeURIComponent(leadId)}`);
+        const { perfil: p } = await r.json();
+        if (_lppCurrentLeadId !== leadId) return;
+        const botao = `<button class="lpp-ia-reler" onclick="lppCarregarPerfilConversa('${String(leadId).replace(/'/g, "\\'")}', true)"><i class="fa-solid fa-rotate"></i> Ler a conversa de novo</button>`;
+        if (!p) { box.innerHTML = `<div class="lpp-ia-vazio">A IA ainda não leu a conversa desse lead.</div>${botao}`; return; }
+        const cor = LPP_SITUACAO_COR[p.situacao] || 'var(--text-muted)';
+        box.innerHTML = `
+            <div class="lpp-ia-linha">
+                <span class="lpp-ia-situacao" style="color:${cor};border-color:color-mix(in srgb, ${cor} 35%, transparent);background:color-mix(in srgb, ${cor} 10%, transparent)">${escapeHtml(p.situacao_nome)}</span>
+                ${p.interesse ? `<span class="lpp-ia-interesse"><i class="fa-solid fa-heart"></i> ${escapeHtml(p.interesse)}</span>` : ''}
+            </div>
+            ${(p.outros_interesses || []).length ? `<div class="lpp-ia-outros">Também perguntou: ${p.outros_interesses.map(escapeHtml).join(', ')}</div>` : ''}
+            ${p.resumo ? `<p class="lpp-ia-resumo">${escapeHtml(p.resumo)}</p>` : ''}
+            ${(p.perguntas || []).length ? `<div class="lpp-ia-rotulo">Dúvidas que ele teve</div><ul class="lpp-ia-perguntas">${p.perguntas.map(q => `<li>${escapeHtml(q.texto || q)}${q.duvida ? ` <span>${escapeHtml(LPP_DUVIDAS[q.duvida] || '')}</span>` : ''}</li>`).join('')}</ul>` : ''}
+            ${botao}`;
+    } catch (e) {
+        box.innerHTML = `<div class="lpp-ia-vazio">Não deu para carregar agora.</div>`;
+    }
+}
+
 async function openLeadProfile(leadId) {
     const lead = leads.find(l => l.id === leadId);
     if (!lead) return;
@@ -10398,6 +10594,8 @@ async function openLeadProfile(leadId) {
     badge.style.background = `color-mix(in srgb, ${colInfo.color} 10%, transparent)`;
     badge.style.border = `1px solid color-mix(in srgb, ${colInfo.color} 25%, transparent)`;
     badge.style.color = colInfo.color;
+
+    lppCarregarPerfilConversa(leadId);
 
     // Origem
     const origemEl = document.getElementById('lpp-origem');

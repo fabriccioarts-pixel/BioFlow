@@ -61,3 +61,24 @@ test('regra fixa cobre pergunta pendente e pedido de localização', () => {
     assert.match(WHATSAPP_AI_NAO_REPETIR_RULE, /NÃO refaça a pergunta/);
     assert.match(WHATSAPP_AI_NAO_REPETIR_RULE, /mande SÓ o link/);
 });
+
+test('convite pra agendar: depois que o desvio foi atendido e o paciente só reagiu, a IA retoma', async () => {
+    const { ehConviteAgendamento, FRASE_CONVITE_AGENDAMENTO } = await import('../ia-anti-repeticao.js');
+    // Caso real (08/12/2026): convite feito, paciente pediu antes e depois, IA mandou a foto, paciente: "Legal".
+    const rows = [
+        { direction: 'out', timestamp: '2026-11-12 11:09:16', message: 'E pra gente já ver a disponibilidade pra sua avaliação, você prefere atendimento de manhã ou à tarde?' },
+        { direction: 'in',  timestamp: '2026-11-12 11:11:43', message: 'Pode me mandar foto de antes e depois' },
+        { direction: 'out', timestamp: '2026-11-12 11:12:08', message: 'Claro! Vou te mandar um exemplo ✨' },
+        { direction: 'out', timestamp: '2026-11-12 11:12:10', message: '[FILE:Terço superior]/api/whatsapp/media/1.jpeg' },
+        { direction: 'in',  timestamp: '2026-11-12 11:12:50', message: 'Legal' },
+    ];
+    assert.ok(ehConviteAgendamento(rows[0].message));
+    const regra = perguntaPendenteRule(rows, AGORA);
+    assert.match(regra, /EXCEÇÃO/);
+    assert.match(regra, /pitch de agendamento/);
+    assert.match(regra, /NÃO vale aqui/);
+    // Logo depois do desvio (a IA ainda não respondeu nada), continua sem repetir.
+    const semResposta = perguntaPendenteRule(rows.slice(0, 2), AGORA);
+    assert.doesNotMatch(semResposta, /EXCEÇÃO/);
+    assert.match(WHATSAPP_AI_NAO_REPETIR_RULE, /PROIBIDO: "quando quiser", "é só me avisar"/);
+});

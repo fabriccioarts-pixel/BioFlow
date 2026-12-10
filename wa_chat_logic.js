@@ -4,6 +4,19 @@ let editingQuickReplyShortcut = null;
 let activeQuickReplyIndex = 0;
 
 // ============================================
+// OCIOSIDADE — a tela do CRM fica aberta o dia todo no computador da recepção,
+// e cada consulta automática gasta CPU na Vercel (o plano Hobby bloqueia por
+// CPU). Sem mexer no mouse/teclado há 3 min, os polls mais frequentes
+// desaceleram; qualquer interação volta ao ritmo normal na hora.
+// ============================================
+const CRM_OCIOSO_APOS_MS = 3 * 60 * 1000;
+let _crmUltimaInteracao = Date.now();
+['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart', 'focus'].forEach(ev => {
+    window.addEventListener(ev, () => { _crmUltimaInteracao = Date.now(); }, { passive: true, capture: true });
+});
+window.crmUsuarioOcioso = () => (Date.now() - _crmUltimaInteracao) > CRM_OCIOSO_APOS_MS;
+
+// ============================================
 // TRAVA DE ATENDIMENTO (evita atropelo entre atendentes na mesma conversa)
 // ============================================
 const LEAD_LOCK_RENEW_INTERVAL_MS = 60 * 1000; // renova a posse a cada 60s enquanto a conversa está aberta
@@ -134,6 +147,8 @@ function enterChatPresence(leadId) {
     fetch(`/api/leads/${leadId}/viewing`, { method: 'POST' }).catch(() => {});
     clearInterval(_chatPresencePingTimer);
     _chatPresencePingTimer = setInterval(() => {
+        // Aba escondida não está "vendo" a conversa: não renova a presença.
+        if (document.hidden) return;
         if (_chatPresenceLeadId) {
             fetch(`/api/leads/${_chatPresenceLeadId}/viewing`, { method: 'POST' }).catch(() => {});
         }
@@ -330,6 +345,37 @@ function isSamePhone(p1, p2) {
     if (!p1 || !p2) return false;
     return canonicalPhoneBR(p1) === canonicalPhoneBR(p2);
 }
+
+// ===== Fotos de perfil dos leads =====
+// Buscadas pela extensão "fotos de perfil" no WhatsApp Web do comercial e
+// guardadas no servidor. Aqui só o mapa telefone -> versão; a imagem vem por URL
+// (cache do navegador). Sem foto, continua a bolinha com as iniciais.
+let waFotosMapa = {};
+async function waFotosCarregar() {
+    try {
+        const r = await fetch('/api/profile-photos/map');
+        if (!r.ok) return;
+        const j = await r.json();
+        const novo = (j && j.map) || {};
+        const mudou = JSON.stringify(novo) !== JSON.stringify(waFotosMapa);
+        waFotosMapa = novo;
+        if (mudou && typeof reapplyChatFilters === 'function' && typeof allChatsList !== 'undefined' && Array.isArray(allChatsList)) reapplyChatFilters();
+    } catch (e) { /* sem fotos, segue com iniciais */ }
+}
+function fotoPerfilUrl(phone) {
+    const p = String(phone || '').replace(/\D/g, '');
+    if (!p) return null;
+    let v = waFotosMapa[p];
+    let chave = p;
+    if (!v) {
+        // Mesmo número com/sem o 9 extra.
+        chave = Object.keys(waFotosMapa).find(k => typeof isSamePhone === 'function' && isSamePhone(k, p));
+        v = chave && waFotosMapa[chave];
+    }
+    return v ? `/api/profile-photos/img/${chave}?v=${v}` : null;
+}
+setTimeout(waFotosCarregar, 1500);
+setInterval(waFotosCarregar, 5 * 60 * 1000);
 
 function renderAvatarHTML(name, imgUrl = null, status = 'online', size = 40) {
     const cleanName = (name || 'Contato').replace(/^Contato\s*/i, '').trim() || name || '?';
@@ -946,8 +992,113 @@ function renderQuotedMessage(quotedMsg, quotedDirection, quotedId) {
     `;
 }
 
+// === BALÃO DE TEMPLATE DA META ===
+// O histórico guarda o template como texto ("📋 _Template: nome_" + cabeçalho,
+// corpo e rodapé). Aqui o balão é remontado como no WhatsApp oficial: cabeçalho
+// em negrito, corpo, rodapé discreto e os botões embaixo, separados por linha.
+// Os botões não ficam no histórico: vêm da lista de templates da Meta, buscada
+// uma vez por sessão; quando ela chega, os balões já na tela são redesenhados.
+let waTplCache = null;
+let waTplLoading = false;
+
+function waTplLoad() {
+    if (waTplCache || waTplLoading) return;
+    waTplLoading = true;
+    fetch('/api/whatsapp/templates')
+        .then(r => r.json())
+        .then(j => {
+            const map = new Map();
+            (j.data || []).forEach(t => {
+                if (!map.has(t.name) || t.status === 'APPROVED') map.set(t.name, t);
+            });
+            waTplCache = map;
+        })
+        .catch(() => { waTplCache = new Map(); })
+        .finally(() => {
+            waTplLoading = false;
+            document.querySelectorAll('.wa-tpl[data-tpl-raw]').forEach(el => {
+                el.outerHTML = renderTemplateBubble(el.getAttribute('data-tpl-raw'));
+            });
+        });
+}
+
+function waTplRegexDe(texto) {
+    const partes = String(texto).split(/\{\{\s*[\w\d_]+\s*\}\}/);
+    return new RegExp('^' + partes.map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s\\S]+?') + '$');
+}
+
+function renderTemplateBubble(raw) {
+    const m = String(raw).match(/^📋 _Template: (.+?)_\n([\s\S]*)$/) || String(raw).match(/^📋 Template enviado: \*(.+?)\*\s*$/);
+    if (!m) return formatWhatsAppFormatting(raw);
+    const nome = m[1];
+    let resto = (m[2] || '').trim();
+    if (!waTplCache) waTplLoad();
+    const tpl = waTplCache && waTplCache.get(nome);
+    const comps = (tpl && tpl.components) || [];
+    const header = comps.find(c => c.type === 'HEADER');
+    const footer = comps.find(c => c.type === 'FOOTER');
+    const botoes = ((comps.find(c => c.type === 'BUTTONS') || {}).buttons) || [];
+
+    // Rodapé: é o último bloco, sem variáveis.
+    let rodape = '';
+    if (footer && footer.text && resto.endsWith(footer.text)) {
+        rodape = footer.text;
+        resto = resto.slice(0, -footer.text.length).trim();
+    }
+
+    // Cabeçalho: primeiro bloco. Mídia fica salva como "[image]", "[video]"...
+    let cabecalho = '';
+    let midia = '';
+    const blocos = resto.split('\n\n');
+    if (blocos.length > 1) {
+        const primeiro = blocos[0];
+        const fmt = header ? String(header.format || 'TEXT').toUpperCase() : null;
+        const midiaSalva = primeiro.match(/^\[(image|video|document|location)\]$/i);
+        if (midiaSalva) {
+            midia = midiaSalva[1].toLowerCase();
+            resto = blocos.slice(1).join('\n\n');
+        } else if (fmt === 'TEXT' && header.text && waTplRegexDe(header.text).test(primeiro)) {
+            cabecalho = primeiro;
+            resto = blocos.slice(1).join('\n\n');
+        }
+    }
+
+    const ICONE_MIDIA = { image: 'fa-image', video: 'fa-video', document: 'fa-file-lines', location: 'fa-location-dot' };
+    const ICONE_BOTAO = { QUICK_REPLY: 'fa-reply', URL: 'fa-arrow-up-right-from-square', PHONE_NUMBER: 'fa-phone', COPY_CODE: 'fa-copy', OTP: 'fa-copy', FLOW: 'fa-list-check', CATALOG: 'fa-store', MPM: 'fa-store' };
+    // Como no WhatsApp: até 3 botões aparecem; com mais, 2 e "Ver todas as opções".
+    const visiveis = botoes.length > 3
+        ? [...botoes.slice(0, 2), { type: 'ALL', text: 'Ver todas as opções' }]
+        : botoes;
+    const botao = (b) => {
+        const icone = b.type === 'ALL' ? 'fa-list-ul' : (ICONE_BOTAO[b.type] || 'fa-reply');
+        const dica = b.type === 'URL' && b.url ? b.url
+            : b.type === 'PHONE_NUMBER' && b.phone_number ? b.phone_number
+            : b.type === 'ALL' ? botoes.map(x => x.text).join(' • ')
+            : 'Resposta rápida';
+        return `<div class="wa-tpl-btn" title="${escapeHtml(dica)}"><i class="fa-solid ${icone}"></i><span>${escapeHtml(b.text || '')}</span></div>`;
+    };
+
+    return `
+        <div class="wa-tpl" data-tpl-raw="${escapeHtml(raw)}">
+            <div class="wa-tpl-tag"><i class="fa-brands fa-meta"></i> Template · ${escapeHtml(nome.replace(/_/g, ' '))}</div>
+            ${midia ? `<div class="wa-tpl-media"><i class="fa-solid ${ICONE_MIDIA[midia]}"></i></div>` : ''}
+            ${cabecalho ? `<div class="wa-tpl-header">${formatWhatsAppFormatting(cabecalho)}</div>` : ''}
+            ${resto ? `<div class="wa-tpl-body">${formatWhatsAppFormatting(resto)}</div>` : ''}
+            ${rodape ? `<div class="wa-tpl-footer">${escapeHtml(rodape)}</div>` : ''}
+            ${visiveis.length ? `<div class="wa-tpl-btns">${visiveis.map(botao).join('')}</div>` : ''}
+        </div>
+    `;
+}
+
 function renderChatMessageContent(msgText) {
     if (!msgText) return '';
+    if (/^📋 (_Template: |Template enviado: \*)/.test(msgText)) return renderTemplateBubble(msgText);
+    if (msgText.startsWith('💠 _Cobrança Pix_')) return renderPixBubble(msgText);
+    // A API oficial do WhatsApp não entrega alguns tipos (figurinha com som, enquete,
+    // visualização única, evento...): só avisa que chegou algo.
+    if (msgText.startsWith('[Mensagem do tipo: unsupported]')) {
+        return `<div class="wa-nao-suportada"><i class="fa-regular fa-eye-slash"></i><div><strong>Mensagem para ver no celular</strong><span>O paciente mandou algo que o WhatsApp não libera para sistemas como o CRM (figurinha com som, enquete, foto de visualização única etc.). Abra a conversa no app do WhatsApp para ver.</span></div></div>`;
+    }
     
     let customFileName = '';
     let cleanMsgText = msgText;
@@ -967,6 +1118,12 @@ function renderChatMessageContent(msgText) {
             captionText = match[1];
             cleanMsgText = cleanMsgText.replace(/\[CAPTION:.*?\]\n?/, '');
         }
+    }
+
+    if (/^figurinha\.webp$/i.test(customFileName) && (cleanMsgText.includes('.webp') || cleanMsgText.includes('data:image/'))) {
+        const i = cleanMsgText.indexOf('data:image/');
+        const src = (i !== -1 ? cleanMsgText.substring(i) : cleanMsgText).trim();
+        return `<img class="wa-figurinha" src="${src.replace(/"/g, '&quot;')}" alt="Figurinha" loading="lazy">`;
     }
 
     if (cleanMsgText.includes('data:image/') || cleanMsgText.startsWith('data:image/') || cleanMsgText.includes('.jpg') || cleanMsgText.includes('.jpeg') || cleanMsgText.includes('.png') || cleanMsgText.includes('.gif') || cleanMsgText.includes('.webp')) {
@@ -1058,7 +1215,50 @@ function renderChatMessageContent(msgText) {
         `;
     }
 
-    return formatWhatsAppFormatting(cleanMsgText);
+    return formatWhatsAppFormatting(cleanMsgText) + waPreviaDoLink(cleanMsgText);
+}
+
+// === LINKS: viram hyperlink e o primeiro ganha um cartão com a prévia do site ===
+const WA_URL_RE = /\b((?:https?:\/\/|www\.)[^\s<>"']+|(?:[a-z0-9-]+\.)+(?:com|com\.br|net|org|br|io|app|me|info|site|online|link|ly|gl|co)(?![a-z0-9-])(?:\/[^\s<>"']*)?)/gi;
+function waNormalizarLink(bruto) {
+    let u = String(bruto || '').replace(/[.,;:!?)\]}*_~]+$/, '');
+    const href = /^https?:\/\//i.test(u) ? u : 'https://' + u;
+    try { const x = new URL(href); if (!/^https?:$/.test(x.protocol) || !x.hostname.includes('.')) return null; return { texto: u, href: x.href }; } catch (e) { return null; }
+}
+const waPrevias = new Map(); // href -> {preview} | 'carregando'
+function waCartaoPrevia(href, p) {
+    const e = (s) => escapeHtml(String(s || ''));
+    return `<a class="wa-link-previa" href="${e(href)}" target="_blank" rel="noopener noreferrer">
+        ${p.imagem ? `<img class="wa-link-previa__img" src="${e(p.imagem)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}
+        <span class="wa-link-previa__txt">
+            <span class="wa-link-previa__titulo">${e(p.titulo || p.site)}</span>
+            ${p.descricao ? `<span class="wa-link-previa__desc">${e(p.descricao)}</span>` : ''}
+            <span class="wa-link-previa__site">${e(p.site)}</span>
+        </span>
+    </a>`;
+}
+function waPreviaDoLink(texto) {
+    if (!texto) return '';
+    WA_URL_RE.lastIndex = 0;
+    let m, link = null;
+    while ((m = WA_URL_RE.exec(String(texto)))) { if (m.index > 0 && String(texto)[m.index - 1] === '@') continue; link = waNormalizarLink(m[1]); if (link) break; }
+    if (!link) return '';
+    const cache = waPrevias.get(link.href);
+    if (cache && cache !== 'carregando') return cache.preview ? waCartaoPrevia(link.href, cache.preview) : '';
+    if (!cache) {
+        waPrevias.set(link.href, 'carregando');
+        fetch('/api/link-preview?url=' + encodeURIComponent(link.href))
+            .then(r => r.ok ? r.json() : { preview: null })
+            .catch(() => ({ preview: null }))
+            .then(j => {
+                waPrevias.set(link.href, { preview: j.preview || null });
+                if (!j.preview) return;
+                document.querySelectorAll('.wa-link-previa-espera').forEach(el => {
+                    if (el.dataset.href === link.href) el.outerHTML = waCartaoPrevia(link.href, j.preview);
+                });
+            });
+    }
+    return `<span class="wa-link-previa-espera" data-href="${escapeHtml(link.href)}"></span>`;
 }
 
 // === HELPER DE FORMATAÇÃO DE TEXTO DO WHATSAPP (B, I, S) ===
@@ -1105,8 +1305,19 @@ function escapeHtml(str) {
 function formatWhatsAppFormatting(text) {
     if (!text) return '';
 
+    // Links saem do texto antes da formatação (o _ e o * de uma URL não podem
+    // virar itálico/negrito) e voltam no fim como hyperlink.
+    const links = [];
+    let bruto = String(text).replace(WA_URL_RE, (achado, g, pos, tudo) => {
+        if (pos > 0 && tudo[pos - 1] === '@') return achado; // e-mail
+        const l = waNormalizarLink(achado);
+        if (!l) return achado;
+        links.push(l);
+        return '\u0000L' + (links.length - 1) + '\u0000' + achado.slice(l.texto.length);
+    });
+
     // Escapar tags HTML para segurança
-    let html = String(text)
+    let html = bruto
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;");
@@ -1125,6 +1336,11 @@ function formatWhatsAppFormatting(text) {
 
     // Quebras de linha
     html = html.replace(/\n/g, '<br>');
+
+    html = html.replace(/\u0000L(\d+)\u0000/g, (m, i) => {
+        const l = links[Number(i)];
+        return `<a class="wa-link" href="${escapeHtml(l.href)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">${escapeHtml(l.texto)}</a>`;
+    });
 
     return html;
 }
@@ -1153,13 +1369,46 @@ function getMessagePreviewText(msgText) {
         if (match && match[1]) customFileName = match[1];
     }
 
-    if (msgText.includes('data:image/')) return customFileName ? `📷 ${customFileName}` : '📷 [Imagem]';
-    if (msgText.includes('data:audio/')) return customFileName ? `🎤 ${customFileName}` : '🎤 [Áudio]';
-    if (msgText.includes('data:video/')) return customFileName ? `🎥 ${customFileName}` : '🎥 [Vídeo]';
-    if (msgText.includes('data:application/') || msgText.includes('data:text/') || msgText.includes('.pdf') || msgText.includes('.doc') || msgText.includes('.xlsx')) {
-        return customFileName ? `📄 ${customFileName}` : '📄 [Documento / PDF]';
+    // Template da Meta: só o texto da mensagem, com um ícone discreto no lugar de
+    // "📋 _Template: nome_" (o sublinhado era a marcação de itálico aparecendo crua).
+    const tpl = String(msgText).match(/^📋 _Template: (.+?)_\n([\s\S]*)$/) || String(msgText).match(/^📋 Template enviado: \*(.+?)\*\s*$/);
+    if (tpl) {
+        const corpo = (tpl[2] || '').replace(/^\[(image|video|document|location)\]\s*/i, '').replace(/[*_~]/g, '').replace(/\s+/g, ' ').trim();
+        const texto = corpo || ('Template ' + tpl[1].replace(/_/g, ' '));
+        return `<i class="fa-regular fa-file-lines chat-preview-ico" title="Template ${escapeHtml(tpl[1].replace(/_/g, ' '))}"></i> ${escapeHtml(texto)}`;
     }
-    return msgText.replace(/\[FILE:.*?\]\n?/, '');
+    if (String(msgText).startsWith('[Mensagem do tipo: unsupported]')) {
+        return `<i class="fa-regular fa-eye-slash chat-preview-ico"></i> Mensagem para ver no celular`;
+    }
+    const pix = String(msgText).match(/^💠 _Cobrança Pix_\nValor: (R\$ [\d.,]+)(?:\nItem: (.*))?/);
+    if (pix) {
+        return `<i class="fa-brands fa-pix chat-preview-ico chat-preview-ico--pix"></i> Pix de ${escapeHtml(pix[1])}${pix[2] ? ' · ' + escapeHtml(pix[2]) : ''}`;
+    }
+
+    const ico = (cls, texto) => `<i class="${cls} chat-preview-ico"></i> ${escapeHtml(texto)}`;
+    const legenda = (String(msgText).match(/\[CAPTION:([\s\S]*?)\]/) || [])[1];
+    if (msgText.includes('data:image/')) return ico('fa-regular fa-image', (legenda && legenda.trim()) || 'Foto');
+    if (msgText.includes('data:audio/')) return ico('fa-solid fa-microphone', 'Áudio');
+    if (msgText.includes('data:video/')) return ico('fa-solid fa-video', (legenda && legenda.trim()) || 'Vídeo');
+    // Mídia já guardada no servidor (/api/whatsapp/media/ID.ext): o tipo vem da extensão.
+    const caminho = String(msgText).match(/\/api\/whatsapp\/media\/[^\s.?#]+\.([a-z0-9]+)/i);
+    if (caminho || customFileName) {
+        const ext = ((caminho && caminho[1]) || (customFileName.split('.').pop() || '')).toLowerCase();
+        if (/^figurinha\.webp$/i.test(customFileName)) return ico('fa-regular fa-face-smile', 'Figurinha');
+        if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic'].includes(ext)) return ico('fa-regular fa-image', (legenda && legenda.trim()) || 'Foto');
+        if (['ogg', 'opus', 'mp3', 'm4a', 'aac', 'wav', 'amr', 'webm'].includes(ext) && !/^v[ií]deo/i.test(customFileName)) return ico('fa-solid fa-microphone', 'Áudio');
+        if (['mp4', 'mov', '3gp', '3gpp', 'avi'].includes(ext)) return ico('fa-solid fa-video', (legenda && legenda.trim()) || 'Vídeo');
+        if (caminho) return ico('fa-regular fa-file-lines', customFileName || 'Documento');
+    }
+    if (msgText.includes('data:application/') || msgText.includes('data:text/') || msgText.includes('.pdf') || msgText.includes('.doc') || msgText.includes('.xlsx')) {
+        return ico('fa-regular fa-file-lines', customFileName || 'Documento');
+    }
+    const limpo = String(msgText)
+        .replace(/\[FILE:.*?\]\n?/, '')
+        .replace(/([*_~])(\S(?:[^\n]*?\S)?)\1/g, '$2')
+        .replace(/\s+/g, ' ')
+        .trim();
+    return escapeHtml(limpo);
 }
 
 let allChatsList = [];
@@ -1272,7 +1521,9 @@ function showChatContextMenu(event, phone, displayName) {
         '<div style="height: 1px; background: var(--border-color); margin: 0.3rem 0;"></div>',
         item(archived ? 'fa-solid fa-box-open' : 'fa-solid fa-box-archive', archived ? 'Desarquivar conversa' : 'Arquivar conversa', `hideChatContextMenu(); toggleArchivedChat('${phone}')`),
         item('fa-solid fa-ban', blocked ? 'Desbloquear contato' : 'Bloquear contato', `hideChatContextMenu(); toggleBlockedChat('${phone}')`, true),
-        item('fa-solid fa-trash-can', 'Apagar conversa', `hideChatContextMenu(); deleteConversation('${phone}', ${JSON.stringify(displayName)})`, true)
+        // O nome vai entre aspas duplas dentro de onclick="...": sem escapar, as
+        // aspas fechavam o atributo e o clique em "Apagar conversa" não fazia nada.
+        item('fa-solid fa-trash-can', 'Apagar conversa', `hideChatContextMenu(); deleteConversation('${phone}', ${JSON.stringify(String(displayName ?? '')).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')})`, true)
     ].join('');
 
     const margin = 8;
@@ -1578,6 +1829,14 @@ async function handOverChatToAi(phone) {
     let lead = null;
     if (typeof leads !== 'undefined' && Array.isArray(leads)) {
         lead = leads.find(l => isSamePhone(l.telefone, phone));
+    }
+    // "Ligar IA" no topo faz a mesma devolução completa do menu "Transferir para
+    // a IA" (tira responsável, volta a coluna pro funil da IA, limpa a
+    // qualificação). Só ligar ai_enabled não bastava: com responsável ou fora de
+    // Entrada/Contatado a IA continuava sem responder e o botão voltava pra "Humano".
+    if (lead && typeof transferLeadToAi === 'function') {
+        await transferLeadToAi(lead.id);
+        return;
     }
     if (lead) {
         lead.ai_enabled = 1;
@@ -1959,6 +2218,12 @@ function closeActiveChat() {
     }
 }
 
+function limparQualificadoLocal(phones) {
+    if (typeof leads === 'undefined' || !Array.isArray(leads)) return;
+    leads.forEach(l => { if (l.telefone && phones.some(p => isSamePhone(p, l.telefone))) l.qualificado_em = null; });
+    if (typeof renderHotLeadsBadge === 'function') renderHotLeadsBadge();
+}
+
 async function deleteConversation(phone, displayName) {
     if (!await customConfirm(`Apagar toda a conversa com ${displayName}? Essa ação não pode ser desfeita.`, 'Apagar Conversa')) return;
     try {
@@ -1966,6 +2231,7 @@ async function deleteConversation(phone, displayName) {
         if (!res.ok) throw new Error((await res.json()).error || 'Erro ao apagar conversa');
 
         if (window.currentActiveChat && window.currentActiveChat.phone === phone) closeActiveChat();
+        limparQualificadoLocal([phone]);
         if (typeof showToast === 'function') showToast('Conversa apagada.', 'success');
         await loadChats();
     } catch (e) {
@@ -1988,6 +2254,7 @@ async function deleteSelectedConversations() {
         if (!res.ok) throw new Error((await res.json()).error || 'Erro ao apagar conversas');
 
         if (window.currentActiveChat && phones.includes(window.currentActiveChat.phone)) closeActiveChat();
+        limparQualificadoLocal(phones);
         if (typeof showToast === 'function') showToast(`${phones.length} conversa(s) apagada(s).`, 'success');
 
         chatSelectMode = false;
@@ -2045,9 +2312,31 @@ async function markSelectedConversationsRead() {
     }
 }
 
+// A lista desenha as conversas aos poucos: CHAT_LISTA_LOTE primeiro e mais um
+// lote quando a rolagem chega perto do fim. Assim a barra de rolagem começa
+// grande e vai diminuindo conforme a lista cresce (e a tela abre mais leve).
+const CHAT_LISTA_LOTE = 40;
+let chatListaLimite = CHAT_LISTA_LOTE;
+let chatListaUltima = null;
+let chatListaChaveFiltro = '';
+function chatListaVigiarRolagem(container) {
+    if (container.dataset.rolagemAosPoucos) return;
+    container.dataset.rolagemAosPoucos = '1';
+    container.addEventListener('scroll', () => {
+        if (!chatListaUltima || chatListaLimite >= chatListaUltima.length) return;
+        if (container.scrollTop + container.clientHeight < container.scrollHeight - 600) return;
+        chatListaLimite += CHAT_LISTA_LOTE;
+        renderContactsList(chatListaUltima);
+    }, { passive: true });
+}
+
 function renderContactsList(chats) {
     const container = document.getElementById('chat-contacts-list');
     if (!container) return;
+    chatListaVigiarRolagem(container);
+    // Trocou de filtro, caixa ou busca: volta pro primeiro lote.
+    const chaveFiltro = [typeof activeChatInbox !== 'undefined' ? activeChatInbox : '', typeof activeChatFilter !== 'undefined' ? activeChatFilter : '', (document.getElementById('chat-search-input') || {}).value || ''].join('|');
+    if (chaveFiltro !== chatListaChaveFiltro) { chatListaChaveFiltro = chaveFiltro; chatListaLimite = CHAT_LISTA_LOTE; }
 
     if (!chats || chats.length === 0) {
         let msg = 'Nenhuma conversa encontrada.';
@@ -2101,6 +2390,11 @@ function renderContactsList(chats) {
         }
     });
     chats = Array.from(seen.values());
+    chatListaUltima = chats;
+    // A conversa aberta sempre entra no que é desenhado (o destaque não some).
+    const idxAtiva = window.currentActiveChat ? chats.findIndex(c => c.phone === window.currentActiveChat.phone) : -1;
+    if (idxAtiva >= chatListaLimite) chatListaLimite = Math.ceil((idxAtiva + 1) / CHAT_LISTA_LOTE) * CHAT_LISTA_LOTE;
+    chats = chats.slice(0, chatListaLimite);
 
     let html = '';
     let lastDayKey = null;
@@ -2108,11 +2402,6 @@ function renderContactsList(chats) {
         // Divisor grosso quando a conversa muda de dia (a lista vem ordenada por
         // data em quase todos os filtros) — mesmo texto Hoje/Ontem/data do
         // divisor de dia dentro da conversa aberta.
-        const dayKey = waDayKey(chat.last_interaction);
-        if (dayKey && dayKey !== lastDayKey) {
-            html += `<div class="chat-day-divider">${formatFullChatDate(chat.last_interaction)}</div>`;
-            lastDayKey = dayKey;
-        }
 
         const isActive = !!(window.currentActiveChat && window.currentActiveChat.phone === chat.phone);
 
@@ -2184,8 +2473,10 @@ function renderContactsList(chats) {
             }
 
             const windowBadgeHTML = whatsappWindowBadgeHTML(chat.last_inbound_at);
-            if (stateBadgeHTML || displayTagIds.length > 0 || isBlockedTag || ownerBadgeHTML || windowBadgeHTML) {
+            const numeroBadgeHTML = waNumeroBadgeHTML(chat.phone);
+            if (stateBadgeHTML || displayTagIds.length > 0 || isBlockedTag || ownerBadgeHTML || windowBadgeHTML || numeroBadgeHTML) {
                 leadTagsHTML = `<div class="chat-row__tags">` +
+                    numeroBadgeHTML +
                     stateBadgeHTML +
                     ownerBadgeHTML +
                     blockedTagBadge +
@@ -2207,7 +2498,7 @@ function renderContactsList(chats) {
             leadTagsHTML = `<div class="chat-row__tags">${stateBadgeHTML}</div>`;
         }
 
-        const avatarHTML = renderAvatarHTML(displayName, null, null, 49);
+        const avatarHTML = renderAvatarHTML(displayName, fotoPerfilUrl(chat.phone), null, 49);
 
         const unreadCount = Number(chat.unread_count || 0);
         const markedUnread = isMarkedUnreadChat(chat.phone);
@@ -2260,7 +2551,6 @@ function renderContactsList(chats) {
                 <div class="chat-row__body">
                     <div class="chat-row__top">
                         <span class="chat-row__name">
-                            ${pinnedHTML}
                             ${favStarHTML}
                             <strong>${displayName}</strong>
                             ${aiBadgeHTML}
@@ -2276,7 +2566,7 @@ function renderContactsList(chats) {
                         <div class="chat-row__preview">
                             ${previewLineHTML}
                         </div>
-                        ${unreadBadgeHTML}
+                        <span class="chat-row__side">${pinnedHTML}${unreadBadgeHTML}</span>
                     </div>
                     ${leadTagsHTML}
                 </div>
@@ -2432,7 +2722,8 @@ function syncSidebarWithOpenChat(phone, lastMsg) {
 let lastChatsRev = null;
 
 async function loadChats(silent = false) {
-    if (!silent) document.getElementById('chat-contacts-list').innerHTML = '<div style="padding: 2rem; text-align: center; color: var(--text-muted);"><span class="amicro-loader"><span></span><span></span><span></span></span> Carregando conversas...</div>';
+    waCarregarNumerosConversas();
+    if (!silent)document.getElementById('chat-contacts-list').innerHTML = '<div style="padding: 2rem; text-align: center; color: var(--text-muted);"><span class="amicro-loader"><span></span><span></span><span></span></span> Carregando conversas...</div>';
 
     try {
         const url = (silent && hasLoadedChatsOnce && lastChatsRev) ? `/api/whatsapp/chats?rev=${encodeURIComponent(lastChatsRev)}` : '/api/whatsapp/chats';
@@ -2811,7 +3102,7 @@ function renderLeadInfoPanel(lead, phone, lastInteraction) {
     if (identityContainer) {
         const leadName = (lead && lead.nome) || (window.currentActiveChat && window.currentActiveChat.name) || 'Contato';
         const identityAvatarHTML = typeof renderAvatarHTML === 'function'
-            ? renderAvatarHTML(leadName, null, null, 44)
+            ? renderAvatarHTML(leadName, fotoPerfilUrl((lead && lead.telefone) || phone), null, 44)
             : '';
         const identityHTML = `
             ${identityAvatarHTML}
@@ -3179,15 +3470,22 @@ async function transferLeadToAi(leadId) {
         if (typeof leads !== 'undefined') {
             const lead = leads.find(l => l.id === leadId);
             if (lead) {
+                // Espelha na memória o que o servidor gravou (owner, IA, coluna e
+                // qualificação). A tela lê lead.column (normalizado) e qualificado_em
+                // pra decidir "IA Ativa" x "Humano" — sem isso o botão do topo
+                // continuava em "Humano" depois de transferir.
                 lead.owner_id = null;
                 lead.ai_enabled = 1;
-                if (json.column_id) lead.column_id = json.column_id;
+                lead.qualificado_em = null;
+                if (json.column_id) { lead.column_id = json.column_id; lead.column = json.column_id; }
                 if (typeof lead.tags === 'string') lead.tags = lead.tags.split(',').map(s => s.trim()).filter(t => t && t !== 'ia-qualificado').join(',');
                 if (typeof renderBoard === 'function') renderBoard();
             }
         }
         if (window.currentActiveChat) {
             renderLeadInfoPanel(leads.find(l => l.id === leadId), window.currentActiveChat.phone);
+            renderChatActiveHeaderAiStatus(window.currentActiveChat.phone);
+            if (typeof reapplyChatFilters === 'function') reapplyChatFilters();
         }
         if (typeof showToast === 'function') {
             const okMsg = json.responded_now
@@ -4143,7 +4441,8 @@ function switchSettingsTab(tab) {
     const tabs = {
         crm: { tabEl: document.getElementById('settings-tab-crm'), panelEl: document.getElementById('settings-panel-crm') },
         whatsapp: { tabEl: document.getElementById('settings-tab-whatsapp'), panelEl: document.getElementById('settings-panel-whatsapp') },
-        unidades: { tabEl: document.getElementById('settings-tab-unidades'), panelEl: document.getElementById('settings-panel-unidades') }
+        unidades: { tabEl: document.getElementById('settings-tab-unidades'), panelEl: document.getElementById('settings-panel-unidades') },
+        numeros: { tabEl: document.getElementById('settings-tab-numeros'), panelEl: document.getElementById('settings-panel-numeros') }
     };
 
     Object.entries(tabs).forEach(([key, { tabEl, panelEl }]) => {
@@ -4160,7 +4459,43 @@ function switchSettingsTab(tab) {
         fetchWhatsAppBusinessProfile();
     } else if (tab === 'unidades') {
         loadUnidades();
+    } else if (tab === 'numeros') {
+        waCarregarNumeros();
     }
+}
+
+// Cartão do topo da aba "Perfil do WhatsApp": como o paciente vê a clínica.
+const WA_QUALIDADE = {
+    GREEN: { txt: 'Alta', cls: 'is-verde', dica: 'Número saudável: poucos bloqueios e denúncias.' },
+    YELLOW: { txt: 'Média', cls: 'is-amarelo', dica: 'Atenção: aumentaram bloqueios ou denúncias. Reveja mensagens em massa e templates.' },
+    RED: { txt: 'Baixa', cls: 'is-vermelho', dica: 'Risco de restrição: muitos bloqueios ou denúncias. Pare envios em massa até melhorar.' },
+};
+function waPerfilCartao(perfil, numero) {
+    const el = document.getElementById('wa-perfil-cartao');
+    if (!el) return;
+    const nome = (numero && numero.verified_name) || 'Perfil comercial';
+    const tel = (numero && numero.display_phone_number) || '';
+    const q = numero && WA_QUALIDADE[numero.quality_rating];
+    const foto = perfil && perfil.profile_picture_url;
+    const fotoHTML = foto
+        ? `<img class="wa-perfil__foto" src="${escapeHtml(foto)}" alt="Foto de perfil" referrerpolicy="no-referrer" onerror="this.outerHTML = '&lt;div class=&quot;wa-perfil__foto wa-perfil__foto--vazia&quot;&gt;&lt;i class=&quot;fa-solid fa-store&quot;&gt;&lt;/i&gt;&lt;/div&gt;'">`
+        : '<div class="wa-perfil__foto wa-perfil__foto--vazia"><i class="fa-solid fa-store"></i></div>';
+    const recado = perfil && perfil.about ? escapeHtml(perfil.about) : '<span class="wa-perfil__vazio">Sem recado</span>';
+    el.innerHTML = `
+        ${fotoHTML}
+        <div class="wa-perfil__info">
+            <div class="wa-perfil__nome">${escapeHtml(nome)}${numero && numero.name_status === 'APPROVED' ? ' <i class="fa-solid fa-circle-check wa-perfil__ok" title="Nome aprovado pela Meta"></i>' : ''}</div>
+            ${tel ? `<div class="wa-perfil__tel"><i class="fa-solid fa-phone"></i> ${escapeHtml(tel)} <button type="button" class="wa-perfil__copiar" title="Copiar número" onclick="navigator.clipboard.writeText('${escapeHtml(tel)}'); if (typeof showToast === 'function') showToast('Número copiado.', 'success');"><i class="fa-regular fa-copy"></i></button></div>` : ''}
+            <div class="wa-perfil__recado">${recado}</div>
+        </div>
+        ${q ? `<div class="wa-perfil__qualidade ${q.cls}" title="${escapeHtml(q.dica)}"><span class="wa-perfil__ponto"></span>Qualidade ${q.txt}</div>` : ''}
+    `;
+    el.style.display = 'flex';
+}
+function waPerfilContarRecado() {
+    const i = document.getElementById('setting-wa-about');
+    const c = document.getElementById('setting-wa-about-conta');
+    if (i && c) c.textContent = `${i.value.length}/139`;
 }
 
 async function fetchWhatsAppBusinessProfile() {
@@ -4193,6 +4528,9 @@ async function fetchWhatsAppBusinessProfile() {
             const web2Input = document.getElementById('setting-wa-website-2');
             const verticalSelect = document.getElementById('setting-wa-vertical');
             
+            waPerfilCartao(data, json.numero);
+            const aboutInput = document.getElementById('setting-wa-about');
+            if (aboutInput) { aboutInput.value = data.about || ''; waPerfilContarRecado(); }
             if (addrInput) addrInput.value = data.address || '';
             if (descInput) descInput.value = data.description || '';
             if (emailInput) emailInput.value = data.email || '';
@@ -4315,6 +4653,7 @@ async function saveCRMSettings() {
             const web1 = document.getElementById('setting-wa-website-1')?.value.trim() || '';
             const web2 = document.getElementById('setting-wa-website-2')?.value.trim() || '';
             const vertical = document.getElementById('setting-wa-vertical')?.value || 'OTHER';
+            const about = document.getElementById('setting-wa-about')?.value.trim() || '';
             
             const websites = [];
             if (web1) websites.push(web1);
@@ -4328,7 +4667,8 @@ async function saveCRMSettings() {
                     description: desc,
                     email: email,
                     vertical: vertical,
-                    websites: websites
+                    websites: websites,
+                    about: about
                 })
             });
             const json = await res.json();
@@ -5201,6 +5541,8 @@ function buildChatMessagesHTML() {
             ? '1px solid transparent'
             : '1px solid var(--border-color)';
         const boxShadow = 'none';
+        // Figurinha: sem balão, como no WhatsApp.
+        const ehFigurinha = /^\[FILE:Figurinha\.webp\]/i.test(String(msg.message || '').trim());
 
         const timeString = formatChatTime(msg.timestamp);
         const statusIcon = isOut ? renderStatusIcon(msg.status) : '';
@@ -5260,7 +5602,7 @@ function buildChatMessagesHTML() {
 
         html += `
             <div class="msg-bubble-container" style="display: flex; flex-direction: column; align-items: ${align}; margin-bottom: 0.85rem; position: relative;">
-                <div id="msg-bubble-${msg.id}" style="position: relative; background: ${bg}; color: ${color}; padding: 0.65rem 1rem; border-radius: ${borderRadius}; max-width: 75%; border: ${border}; box-shadow: none; font-size: 0.9rem; line-height: 1.5; transition: background 0.3s ease, box-shadow 0.3s ease, transform 0.3s ease;">
+                <div id="msg-bubble-${msg.id}" class="${ehFigurinha ? 'msg-figurinha' : ''}" style="position: relative; background: ${ehFigurinha ? 'transparent' : bg}; color: ${color}; padding: ${ehFigurinha ? '0' : '0.65rem 1rem'}; border-radius: ${borderRadius}; max-width: 75%; border: ${ehFigurinha ? 'none' : border}; box-shadow: none; font-size: 0.9rem; line-height: 1.5; transition: background 0.3s ease, box-shadow 0.3s ease, transform 0.3s ease;">
                     <!-- Botão Dropdown de Ações -->
                     ${isDeleted ? '' : `
                     <button class="msg-dropdown-trigger" onclick="toggleMsgDropdown(event, '${msg.id}')" style="
@@ -5293,6 +5635,7 @@ function buildChatMessagesHTML() {
                     ${reactionBadge}
                 </div>
                 <div style="display: flex; align-items: center; gap: 0.4rem; margin-top: 0.25rem; padding: 0 0.2rem;">
+                    ${msg.sent_by === 'celular' ? `<span class="wa-pelo-celular" title="Enviada pelo app do WhatsApp no celular"><i class="fa-solid fa-mobile-screen"></i> pelo celular</span>` : ''}
                     <span style="font-size: 0.73rem; color: var(--text-muted);">${timeString}</span>
                     ${statusIcon}
                 </div>
@@ -5430,6 +5773,7 @@ async function openChat(phone, name, silent = false) {
     const phoneNumEl = document.getElementById('chat-active-phone-number');
     if (phoneNumEl) phoneNumEl.textContent = "+" + phone;
     else document.getElementById('chat-active-phone').textContent = "+" + phone;
+    waAtualizarNumeroDoChat(phone);
     renderChatActiveHeaderAiStatus(phone);
 
     const targetChat = (typeof allChatsList !== 'undefined' && Array.isArray(allChatsList))
@@ -5438,7 +5782,7 @@ async function openChat(phone, name, silent = false) {
 
     const avatarSlot = document.getElementById('chat-header-avatar-slot');
     if (avatarSlot) {
-        avatarSlot.innerHTML = renderAvatarHTML(name, null, null, 44);
+        avatarSlot.innerHTML = renderAvatarHTML(name, fotoPerfilUrl(phone), null, 44);
     }
 
     // Marcar mensagens do chat como lidas
@@ -6434,17 +6778,17 @@ async function copilotDraftReply() {
     }
     let instruction = '';
     if (typeof customPrompt === 'function') {
-        instruction = await customPrompt('O que você quer dizer ao paciente?', '', 'Escrever resposta com IA');
-    } else {
-        instruction = window.prompt('O que você quer dizer ao paciente?') || '';
+        instruction = await customPrompt('O que você quer dizer ao paciente? Deixe em branco para a IA sugerir o próximo passo da venda.', '', 'Escrever resposta com IA');
     }
-    if (instruction == null || !String(instruction).trim()) return;
+    if (instruction == null) return;
 
     const input = document.getElementById('chat-input-text');
     const btn = document.getElementById('btn-copilot-draft');
     const prevPlaceholder = input ? input.placeholder : '';
-    if (input) { input.disabled = true; input.placeholder = 'Gerando resposta...'; }
+    if (input) { input.disabled = true; input.placeholder = ''; }
     if (btn) { btn.disabled = true; btn.classList.add('is-loading'); }
+    const fimAnimacao = iaGerandoMostrar(input);
+    let textoGerado = '';
     try {
         const res = await fetch('/api/copilot/draft-reply', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -6453,19 +6797,59 @@ async function copilotDraftReply() {
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || 'Falha ao gerar.');
         if (input && data.text) {
-            input.value = data.text;
-            if (typeof autoExpandChatInput === 'function') autoExpandChatInput(input);
-            if (typeof saveChatDraftFromInput === 'function') saveChatDraftFromInput();
-            input.focus();
+            textoGerado = String(data.text);
         } else if (typeof showToast === 'function') {
             showToast('A IA não retornou texto.', 'danger');
         }
     } catch (e) {
         if (typeof showToast === 'function') showToast('Erro: ' + e.message, 'danger');
     } finally {
+        fimAnimacao();
         if (input) { input.disabled = false; input.placeholder = prevPlaceholder; }
         if (btn) { btn.disabled = false; btn.classList.remove('is-loading'); }
     }
+    if (input && textoGerado) {
+        await iaDigitarNoInput(input, textoGerado);
+        if (typeof saveChatDraftFromInput === 'function') saveChatDraftFromInput();
+        input.focus();
+    }
+}
+
+// Animação enquanto a IA escreve: brilho correndo na caixa de mensagem e o
+// texto "Escrevendo resposta" com reticências. Devolve a função que desliga.
+function iaGerandoMostrar(input) {
+    if (!input || !input.parentElement) return () => {};
+    const caixa = input.parentElement;
+    const aviso = document.createElement('div');
+    aviso.className = 'ia-gerando';
+    aviso.setAttribute('aria-live', 'polite');
+    aviso.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles ia-gerando__ico"></i>'
+        + '<span class="ia-gerando__txt">Escrevendo resposta</span>'
+        + '<span class="ia-gerando__pontos"><i></i><i></i><i></i></span>';
+    caixa.appendChild(aviso);
+    input.classList.add('ia-gerando-ativo');
+    return () => { aviso.remove(); input.classList.remove('ia-gerando-ativo'); };
+}
+
+// Coloca a resposta na caixa como se estivesse sendo digitada (rápido: no
+// máximo ~1,2 s, qualquer tamanho).
+function iaDigitarNoInput(input, texto) {
+    const fim = () => { input.value = texto; if (typeof autoExpandChatInput === 'function') autoExpandChatInput(input); };
+    const letras = Array.from(texto);
+    const passos = Math.min(60, letras.length);
+    const porPasso = Math.ceil(letras.length / passos);
+    input.classList.add('ia-digitando');
+    return new Promise((resolve) => {
+        let i = 0;
+        const tick = () => {
+            i = Math.min(letras.length, i + porPasso);
+            input.value = letras.slice(0, i).join('');
+            if (typeof autoExpandChatInput === 'function') autoExpandChatInput(input);
+            if (i < letras.length) setTimeout(tick, 20);
+            else { fim(); input.classList.remove('ia-digitando'); resolve(); }
+        };
+        tick();
+    });
 }
 
 // ==========================================================================
@@ -6623,6 +7007,12 @@ function startGlobalChatCheck() {
     let globalChatTick = 0;
     window.globalChatCheckInterval = setInterval(() => {
         globalChatTick++;
+        // Ninguém mexendo na tela: só a lista, a cada 60s (traz mensagem nova e o
+        // ponto de notificação); conversa aberta e presença esperam a volta.
+        if (window.crmUsuarioOcioso && window.crmUsuarioOcioso()) {
+            if (globalChatTick % 6 === 1 && typeof loadChats === 'function') loadChats(true);
+            return;
+        }
         const chatView = document.getElementById('view-chat');
         const chatVisivel = !!chatView && chatView.style.display !== 'none';
         if (chatVisivel) {
@@ -6831,4 +7221,473 @@ async function cancelScheduledMsg(id) {
         showToast('Mensagem programada cancelada.');
         if (window.currentActiveChat) loadScheduledMsgs(window.currentActiveChat.phone);
     } catch (e) { showToast(e.message || 'Erro ao cancelar.', 'danger'); }
+}
+
+// === COBRANÇA PIX NO CHAT ===
+// Chave da clínica fica em /api/settings/pix (só o admin altera); o servidor
+// gera o código copia e cola com o valor e manda como cartão de pagamento.
+let pixmConfig = null;
+
+function pixmIsAdmin() {
+    return typeof loggedUser !== 'undefined' && loggedUser && (loggedUser.role === 'admin' || loggedUser.username === 'admin');
+}
+
+function pixmValor() {
+    const bruto = String(document.getElementById('pixm-valor').value || '').trim().replace(/\s|R\$/g, '');
+    // "1.234,56" -> 1234.56 ; "179,9" -> 179.9 ; "179.90" -> 179.9
+    const norm = bruto.includes(',') ? bruto.replace(/\./g, '').replace(',', '.') : bruto;
+    const v = Number(norm);
+    return Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : null;
+}
+
+function pixmBRL(v) {
+    return 'R$ ' + Number(v).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
+function pixmMsg(texto, erro) {
+    const el = document.getElementById('pixm-msg');
+    el.textContent = texto || '';
+    el.classList.toggle('is-error', !!erro);
+}
+
+function pixmToggleConfig(abrir) {
+    const box = document.getElementById('pixm-config');
+    box.hidden = !abrir;
+    document.getElementById('pixm-edit-btn').hidden = abrir || !pixmIsAdmin();
+    document.getElementById('pixm-config-cancel').hidden = !pixmConfig;
+    if (abrir) {
+        document.getElementById('pixm-chave').value = (pixmConfig && pixmConfig.chave) || '';
+        document.getElementById('pixm-nome').value = (pixmConfig && pixmConfig.nome) || '';
+        document.getElementById('pixm-cidade').value = (pixmConfig && pixmConfig.cidade) || '';
+        document.getElementById('pixm-chave').focus();
+    }
+    pixmPreview();
+}
+
+function pixmRenderRecebedor() {
+    const txt = document.getElementById('pixm-recebedor-txt');
+    const ROT = { CPF: 'CPF', CNPJ: 'CNPJ', EMAIL: 'E-mail', PHONE: 'Telefone', EVP: 'Chave aleatória' };
+    if (pixmConfig) {
+        txt.innerHTML = `<i class="fa-solid fa-building-columns"></i> <strong>${escapeHtml(pixmConfig.nome)}</strong> · ${escapeHtml(ROT[pixmConfig.tipo] || 'Chave')}: ${escapeHtml(pixmConfig.chave)}`;
+    } else {
+        txt.innerHTML = pixmIsAdmin()
+            ? '<i class="fa-solid fa-circle-info"></i> Cadastre a chave Pix da clínica para começar.'
+            : '<i class="fa-solid fa-circle-info"></i> A chave Pix da clínica ainda não foi cadastrada. Peça ao administrador.';
+    }
+    document.getElementById('pixm-edit-btn').hidden = !pixmConfig || !pixmIsAdmin();
+}
+
+async function openPixModal() {
+    if (!window.currentActiveChat || !window.currentActiveChat.phone) return;
+    const modal = document.getElementById('modalSendPix');
+    document.getElementById('pixm-valor').value = '';
+    document.getElementById('pixm-item').value = '';
+    document.getElementById('pixm-config').hidden = true;
+    pixmMsg('');
+    modal.classList.add('active');
+    try {
+        const r = await fetch('/api/settings/pix').then(x => x.json());
+        pixmConfig = r.config || null;
+    } catch (e) { pixmConfig = null; }
+    pixmRenderRecebedor();
+    if (!pixmConfig && pixmIsAdmin()) pixmToggleConfig(true);
+    else document.getElementById('pixm-valor').focus();
+    pixmPreview();
+}
+
+function closePixModal() {
+    document.getElementById('modalSendPix').classList.remove('active');
+}
+
+async function pixmSaveConfig() {
+    const body = {
+        chave: document.getElementById('pixm-chave').value.trim(),
+        nome: document.getElementById('pixm-nome').value.trim(),
+        cidade: document.getElementById('pixm-cidade').value.trim()
+    };
+    pixmMsg('Salvando…');
+    try {
+        const res = await fetch('/api/settings/pix', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const j = await res.json();
+        if (!res.ok) throw new Error(j.error || 'Não consegui salvar.');
+        pixmConfig = j.config;
+        pixmRenderRecebedor();
+        pixmToggleConfig(false);
+        pixmMsg('Chave Pix salva.');
+        document.getElementById('pixm-valor').focus();
+    } catch (e) {
+        pixmMsg(e.message, true);
+    }
+}
+
+function pixmPreview() {
+    const v = pixmValor();
+    const item = document.getElementById('pixm-item').value.trim() || 'Atendimento Natuclinic';
+    const pronto = !!(v && pixmConfig && document.getElementById('pixm-config').hidden);
+    document.getElementById('pixm-send-btn').disabled = !pronto;
+    document.getElementById('pixm-preview').innerHTML = renderPixCard({
+        valor: v ? pixmBRL(v) : 'R$ 0,00',
+        item,
+        recebedor: pixmConfig ? pixmConfig.nome : 'Natuclinic',
+        texto: `Segue o Pix de ${v ? pixmBRL(v) : 'R$ 0,00'} referente a ${item} 💚\nToque em "Copiar código Pix" e cole no app do seu banco, na opção Pix Copia e Cola.`
+    });
+}
+
+async function sendPixCharge() {
+    const v = pixmValor();
+    if (!v || !window.currentActiveChat) return;
+    const btn = document.getElementById('pixm-send-btn');
+    btn.disabled = true;
+    pixmMsg('Enviando…');
+    try {
+        const res = await fetch('/api/whatsapp/send-pix', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ to: window.currentActiveChat.phone, valor: v, item: document.getElementById('pixm-item').value.trim() })
+        });
+        const j = await res.json();
+        if (!res.ok || !j.success) throw new Error(j.error || 'Não consegui enviar o Pix.');
+        closePixModal();
+        openChat(window.currentActiveChat.phone, window.currentActiveChat.name, true);
+    } catch (e) {
+        const janela = /24|window|re-engagement|131047/i.test(e.message);
+        pixmMsg(janela
+            ? 'A conversa está fora da janela de 24h. Envie um template para o paciente responder e depois mande o Pix.'
+            : 'Não foi enviado: ' + e.message, true);
+        btn.disabled = false;
+    }
+}
+
+// Cartão de pagamento Pix (usado na prévia e no balão do histórico).
+function renderPixCard({ valor, item, recebedor, texto, codigo }) {
+    const copiar = codigo
+        ? `onclick="pixCopiarCodigo(this)" data-codigo="${escapeHtml(codigo)}" title="Copiar o código Pix enviado"`
+        : 'title="Botão que o paciente usa para copiar o código"';
+    return `
+        <div class="pix-card">
+            <div class="pix-card-top">
+                <span class="pix-card-icon"><i class="fa-brands fa-pix"></i></span>
+                <div class="pix-card-info">
+                    <span class="pix-card-nome">${escapeHtml(recebedor)}</span>
+                    <span class="pix-card-item">${escapeHtml(item)}</span>
+                </div>
+                <span class="pix-card-valor">${escapeHtml(valor)}</span>
+            </div>
+            ${texto ? `<div class="pix-card-texto">${formatWhatsAppFormatting(texto)}</div>` : ''}
+            <div class="pix-card-btn" ${copiar}><i class="fa-regular fa-copy"></i><span>Copiar código Pix</span></div>
+        </div>`;
+}
+
+function pixCopiarCodigo(el) {
+    const codigo = el.getAttribute('data-codigo');
+    if (!codigo) return;
+    navigator.clipboard.writeText(codigo).then(() => {
+        const span = el.querySelector('span');
+        const antes = span.textContent;
+        span.textContent = 'Código copiado!';
+        setTimeout(() => { span.textContent = antes; }, 1600);
+    }).catch(() => {});
+}
+
+// Balão do histórico: "💠 _Cobrança Pix_" + linhas Valor/Item/Recebedor/Chave/Código.
+function renderPixBubble(raw) {
+    const campo = (rot) => {
+        const m = String(raw).match(new RegExp('^' + rot + '[^:]*: (.*)$', 'm'));
+        return m ? m[1].trim() : '';
+    };
+    const valor = campo('Valor');
+    const item = campo('Item');
+    return renderPixCard({
+        valor,
+        item,
+        recebedor: campo('Recebedor'),
+        texto: `Segue o Pix de ${valor} referente a ${item} 💚`,
+        codigo: campo('Código')
+    });
+}
+
+
+// ============================================================================
+// FIGURINHAS: painel com as recentes (recebidas e enviadas) + criar a partir de
+// uma imagem (vira WebP 512x512 com fundo transparente, como o WhatsApp exige).
+// ============================================================================
+function fecharFigurinhas() { document.getElementById('wa-figurinhas-painel')?.remove(); document.removeEventListener('mousedown', figurinhasCliqueFora, true); }
+function figurinhasCliqueFora(e) {
+    const p = document.getElementById('wa-figurinhas-painel');
+    if (p && !p.contains(e.target) && !e.target.closest('#btn-chat-sticker')) fecharFigurinhas();
+}
+async function abrirFigurinhas() {
+    if (document.getElementById('wa-figurinhas-painel')) return fecharFigurinhas();
+    if (!window.currentActiveChat) { if (typeof showToast === 'function') showToast('Abra uma conversa primeiro.', 'danger'); return; }
+    const btn = document.getElementById('btn-chat-sticker');
+    const painel = document.createElement('div');
+    painel.id = 'wa-figurinhas-painel';
+    painel.className = 'wa-figurinhas';
+    painel.innerHTML = `
+        <div class="wa-figurinhas__topo">
+            <span>Figurinhas</span>
+            <label class="wa-figurinhas__criar" title="Transforma uma imagem em figurinha">
+                <i class="fa-solid fa-plus"></i> Criar de uma imagem
+                <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onchange="figurinhaDeArquivo(this)">
+            </label>
+        </div>
+        <div class="wa-figurinhas__grade" id="wa-figurinhas-grade"><div class="wa-figurinhas__vazio">Carregando…</div></div>`;
+    document.body.appendChild(painel);
+    const r = btn.getBoundingClientRect();
+    painel.style.left = Math.max(8, Math.min(window.innerWidth - painel.offsetWidth - 8, r.right - painel.offsetWidth)) + 'px';
+    painel.style.top = Math.max(8, r.top - painel.offsetHeight - 10) + 'px';
+    setTimeout(() => document.addEventListener('mousedown', figurinhasCliqueFora, true), 0);
+    try {
+        const j = await (await fetch('/api/whatsapp/stickers')).json();
+        const grade = document.getElementById('wa-figurinhas-grade');
+        if (!grade) return;
+        const lista = j.figurinhas || [];
+        grade.innerHTML = lista.length
+            ? lista.map(src => `<button class="wa-figurinhas__item" title="Enviar" onclick="enviarFigurinha('${src}')"><img src="${src}" alt="" loading="lazy" onerror="this.parentElement.remove()"></button>`).join('')
+            : '<div class="wa-figurinhas__vazio">As figurinhas que chegarem nas conversas aparecem aqui. Você também pode criar uma a partir de uma imagem.</div>';
+        painel.style.top = Math.max(8, r.top - painel.offsetHeight - 10) + 'px';
+    } catch (e) {
+        const grade = document.getElementById('wa-figurinhas-grade');
+        if (grade) grade.innerHTML = '<div class="wa-figurinhas__vazio">Não deu para carregar as figurinhas.</div>';
+    }
+}
+function enviarFigurinha(src) {
+    fecharFigurinhas();
+    sendCustomChatMessage('[FILE:Figurinha.webp]\n' + src, 'Figurinha.webp');
+}
+function figurinhaLerArquivo(file) {
+    return new Promise((ok, erro) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = erro; r.readAsDataURL(file); });
+}
+function figurinhaCarregarImagem(src) {
+    return new Promise((ok, erro) => { const img = new Image(); img.onload = () => ok(img); img.onerror = erro; img.src = src; });
+}
+// WhatsApp exige WebP 512x512; estática até 100 KB, animada até 500 KB.
+async function figurinhaDeArquivo(input) {
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    try {
+        const dataUrl = await figurinhaLerArquivo(file);
+        const img = await figurinhaCarregarImagem(dataUrl);
+        if (file.type === 'image/webp' && img.naturalWidth === 512 && img.naturalHeight === 512 && file.size <= 500 * 1024) {
+            return enviarFigurinha(dataUrl); // já está no formato (pode ser animada)
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = 512; canvas.height = 512;
+        const ctx = canvas.getContext('2d');
+        const esc = Math.min(512 / img.naturalWidth, 512 / img.naturalHeight);
+        const w = Math.round(img.naturalWidth * esc), h = Math.round(img.naturalHeight * esc);
+        ctx.drawImage(img, Math.round((512 - w) / 2), Math.round((512 - h) / 2), w, h);
+        let saida = '';
+        for (const q of [0.92, 0.8, 0.65, 0.5, 0.35, 0.2, 0.1]) {
+            saida = canvas.toDataURL('image/webp', q);
+            if (!saida.startsWith('data:image/webp')) throw new Error('webp');
+            if ((saida.length - saida.indexOf(',') - 1) * 0.75 <= 100 * 1024) break;
+        }
+        if ((saida.length - saida.indexOf(',') - 1) * 0.75 > 100 * 1024) {
+            if (typeof showToast === 'function') showToast('Essa imagem ficou grande demais para virar figurinha. Tente uma mais simples.', 'danger');
+            return;
+        }
+        enviarFigurinha(saida);
+    } catch (e) {
+        if (typeof showToast === 'function') showToast(e && e.message === 'webp' ? 'Este navegador não consegue criar figurinhas. Use o Chrome ou o Edge.' : 'Não deu para usar essa imagem.', 'danger');
+    }
+}
+
+// ============================================================================
+// VÁRIOS NÚMEROS DO WHATSAPP (coexistência)
+// Etiqueta do número na lista e no cabeçalho (só aparece com 2+ números) e a
+// aba "Números" das configurações, com o botão que abre o cadastro da Meta.
+// ============================================================================
+let waNumerosConv = { mapa: {}, numeros: {}, carregadoEm: 0, carregando: false };
+async function waCarregarNumerosConversas(forcar = false) {
+    if (waNumerosConv.carregando || (!forcar && Date.now() - waNumerosConv.carregadoEm < 5 * 60 * 1000)) return;
+    waNumerosConv.carregando = true;
+    try {
+        const r = await fetch('/api/whatsapp/numeros/conversas');
+        if (!r.ok) return;
+        const j = await r.json();
+        const antes = Object.keys(waNumerosConv.mapa).length;
+        waNumerosConv.mapa = {};
+        for (const [p, id] of Object.entries(j.mapa || {})) waNumerosConv.mapa[String(p).replace(/\D/g, '')] = id;
+        waNumerosConv.numeros = j.numeros || {};
+        waNumerosConv.carregadoEm = Date.now();
+        if (Object.keys(waNumerosConv.mapa).length !== antes && typeof reapplyChatFilters === 'function') reapplyChatFilters();
+        if (window.currentActiveChat && window.currentActiveChat.phone) waAtualizarNumeroDoChat(window.currentActiveChat.phone);
+    } catch (e) { /* etiqueta é só informativa */ }
+    finally { waNumerosConv.carregando = false; }
+}
+function waNumeroDaConversa(phone) {
+    const d = String(phone || '').replace(/\D/g, '');
+    if (!d) return null;
+    let id = waNumerosConv.mapa[d];
+    if (!id && d.startsWith('55')) {
+        // com/sem o 9º dígito
+        const sem9 = d.length === 13 ? d.slice(0, 4) + d.slice(5) : null;
+        const com9 = d.length === 12 ? d.slice(0, 4) + '9' + d.slice(4) : null;
+        id = (sem9 && waNumerosConv.mapa[sem9]) || (com9 && waNumerosConv.mapa[com9]) || null;
+    }
+    return id ? waNumerosConv.numeros[id] || null : null;
+}
+function waNumeroBadgeHTML(phone) {
+    const n = waNumeroDaConversa(phone);
+    if (!n) return '';
+    return `<span class="chat-chip wa-numero-chip" title="Conversa no número ${escapeHtml(n.display_phone || '')}"><i class="fa-solid fa-mobile-screen"></i> ${escapeHtml(n.rotulo)}</span>`;
+}
+function waAtualizarNumeroDoChat(phone) {
+    const el = document.getElementById('chat-active-numero');
+    if (!el) return;
+    const n = waNumeroDaConversa(phone);
+    if (!n) { el.style.display = 'none'; el.textContent = ''; return; }
+    el.style.display = '';
+    el.innerHTML = `<i class="fa-solid fa-mobile-screen"></i> pelo número ${escapeHtml(n.rotulo)}`;
+    el.title = n.display_phone || '';
+}
+
+// ----- Aba "Números" -----
+let waNumerosCfg = null;
+const WA_SYNC_TEXTO = {
+    historico_pedido: 'Histórico do celular pedido — chegando aos poucos',
+    historico_recebendo: 'Importando o histórico do celular',
+    historico_completo: 'Histórico do celular importado',
+    historico_recusado: 'O histórico não foi compartilhado no celular',
+    erro_sync: 'Não deu para pedir o histórico do celular',
+};
+async function waCarregarNumeros() {
+    const lista = document.getElementById('wa-numeros-lista');
+    const area = document.getElementById('wa-numeros-conectar');
+    if (!lista) return;
+    try {
+        const r = await fetch('/api/whatsapp/numeros?vivo=1');
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || 'erro');
+        waNumerosCfg = j;
+        lista.innerHTML = (j.numeros || []).map(waNumeroCartaoHTML).join('') || '<div class="wa-numeros__vazio">Nenhum número cadastrado.</div>';
+        if (area) area.innerHTML = j.podeConectar
+            ? `<button type="button" class="wa-numeros__conectar" onclick="waConectarNumero()"><i class="fa-brands fa-whatsapp"></i> Conectar número do WhatsApp</button>
+               <div class="wa-numeros__ajuda">Tenha em mãos o celular com o número no app <strong>WhatsApp Business</strong> (versão 2.24.17 ou mais nova). Na janela da Meta, escolha a conta <strong>Natuclinic</strong> e aceite compartilhar o histórico.</div>`
+            : `<div class="wa-numeros__ajuda">Só administradores podem conectar números.</div>`;
+        waCarregarNumerosConversas(true);
+    } catch (e) {
+        lista.innerHTML = '<div class="wa-numeros__vazio">Não deu para carregar os números.</div>';
+    }
+}
+function waNumeroCartaoHTML(n) {
+    const m = n.meta || {};
+    const desconectado = n.status === 'desconectado' || (m.status && m.status !== 'CONNECTED');
+    const tags = [];
+    if (n.padrao) tags.push('<span class="wa-numeros__tag">Principal</span>');
+    if (Number(n.coexistencia) === 1 || m.is_on_biz_app) tags.push('<span class="wa-numeros__tag wa-numeros__tag--cel">Também no celular</span>');
+    tags.push(desconectado ? '<span class="wa-numeros__tag wa-numeros__tag--erro">Desconectado</span>' : '<span class="wa-numeros__tag wa-numeros__tag--ok">Conectado</span>');
+    const sync = n.sync_estado && WA_SYNC_TEXTO[n.sync_estado]
+        ? `<div class="wa-numeros__sync">${WA_SYNC_TEXTO[n.sync_estado]}${n.sync_estado === 'historico_recebendo' && n.historico_progresso != null ? ` (${n.historico_progresso}%)` : ''}${n.sync_erro ? `<br><small>${escapeHtml(n.sync_erro)}</small>` : ''}${n.sync_estado === 'erro_sync' && waNumerosCfg && waNumerosCfg.podeConectar ? ` <button type="button" class="wa-numeros__link" onclick="waPedirHistorico('${n.phone_number_id}')">Tentar de novo</button>` : ''}</div>`
+        : '';
+    const id = escapeHtml(n.phone_number_id);
+    return `<div class="wa-numeros__card">
+        <div class="wa-numeros__topo">
+            <div>
+                <div class="wa-numeros__fone">${escapeHtml(m.display_phone_number || n.display_phone || n.phone_number_id)}</div>
+                <div class="wa-numeros__nome-verif">${escapeHtml(m.verified_name || n.verified_name || '')}</div>
+            </div>
+            <div class="wa-numeros__tags">${tags.join('')}</div>
+        </div>
+        ${waNumerosCfg && waNumerosCfg.podeConectar ? `<div class="wa-numeros__apelido">
+            <input type="text" id="wa-num-nome-${id}" maxlength="40" placeholder="Apelido no CRM (ex.: Recepção)" value="${escapeHtml(n.nome || '')}">
+            <button type="button" onclick="waSalvarApelido('${id}')">Salvar</button>
+        </div>` : (n.nome ? `<div class="wa-numeros__nome-verif">Apelido: ${escapeHtml(n.nome)}</div>` : '')}
+        ${sync}
+    </div>`;
+}
+async function waSalvarApelido(id) {
+    const inp = document.getElementById('wa-num-nome-' + id);
+    try {
+        const r = await fetch('/api/whatsapp/numeros/' + encodeURIComponent(id), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nome: inp ? inp.value : '' }) });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'erro');
+        if (typeof showToast === 'function') showToast('Apelido salvo.', 'success');
+        waCarregarNumerosConversas(true);
+    } catch (e) { if (typeof showToast === 'function') showToast(e.message || 'Não deu para salvar.', 'danger'); }
+}
+async function waPedirHistorico(id) {
+    try {
+        const r = await fetch('/api/whatsapp/numeros/' + encodeURIComponent(id) + '/sincronizar', { method: 'POST' });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || 'erro');
+        if (typeof showToast === 'function') showToast(j.estado === 'erro_sync' ? 'A Meta recusou de novo: ' + (j.erros || []).join(' | ') : 'Histórico pedido. Ele chega aos poucos.', j.estado === 'erro_sync' ? 'danger' : 'success');
+        waCarregarNumeros();
+    } catch (e) { if (typeof showToast === 'function') showToast(e.message, 'danger'); }
+}
+
+function waCarregarSdkFacebook(appId) {
+    return new Promise((ok, erro) => {
+        if (window.FB && window.FB.login) return ok(window.FB);
+        window.fbAsyncInit = function () {
+            window.FB.init({ appId, autoLogAppEvents: true, xfbml: false, version: 'v23.0' });
+            ok(window.FB);
+        };
+        const s = document.createElement('script');
+        s.async = true; s.defer = true; s.crossOrigin = 'anonymous';
+        s.src = 'https://connect.facebook.net/pt_BR/sdk.js';
+        s.onerror = () => erro(new Error('Não deu para abrir a janela da Meta. Verifique a internet ou bloqueadores de anúncio.'));
+        document.body.appendChild(s);
+        setTimeout(() => { if (!(window.FB && window.FB.login)) erro(new Error('A janela da Meta demorou demais para abrir.')); }, 20000);
+    });
+}
+
+// Abre o Cadastro Incorporado da Meta no modo coexistência (número que fica
+// no app WhatsApp Business do celular e também no CRM).
+async function waConectarNumero() {
+    const area = document.getElementById('wa-numeros-conectar');
+    const cfg = waNumerosCfg && waNumerosCfg.cadastro;
+    if (!cfg) return;
+    let FBsdk;
+    try { FBsdk = await waCarregarSdkFacebook(cfg.app_id); }
+    catch (e) { if (typeof showToast === 'function') showToast(e.message, 'danger'); return; }
+
+    let sessao = null;
+    const ouvir = (ev) => {
+        let host = '';
+        try { host = new URL(ev.origin).hostname; } catch (e) { return; }
+        if (!/(^|\.)facebook\.com$/.test(host)) return;
+        try {
+            const d = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
+            if (d && d.type === 'WA_EMBEDDED_SIGNUP') sessao = d;
+        } catch (e) { /* outras mensagens da janela */ }
+    };
+    window.addEventListener('message', ouvir);
+
+    const terminar = async (code) => {
+        // O aviso da janela (com a conta escolhida) pode chegar logo depois.
+        for (let i = 0; i < 30 && !(sessao && sessao.data && sessao.data.waba_id) && !(sessao && /CANCEL|ERROR/.test(sessao.event || '')); i++) {
+            await new Promise(r => setTimeout(r, 100));
+        }
+        window.removeEventListener('message', ouvir);
+        if (sessao && sessao.event === 'CANCEL') { if (typeof showToast === 'function') showToast('Conexão cancelada na janela da Meta.', 'danger'); return; }
+        if (sessao && sessao.event === 'ERROR') { if (typeof showToast === 'function') showToast('A Meta deu erro: ' + ((sessao.data && sessao.data.error_message) || 'tente de novo'), 'danger'); return; }
+        if (!code) { if (typeof showToast === 'function') showToast('A janela foi fechada antes de terminar.', 'danger'); return; }
+        const d = (sessao && sessao.data) || {};
+        if (area) area.innerHTML = '<div class="wa-numeros__ajuda"><span class="amicro-loader"><span></span><span></span><span></span></span> Conectando o número e pedindo o histórico do celular…</div>';
+        try {
+            const r = await fetch('/api/whatsapp/numeros/conectar', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ code, waba_id: d.waba_id, phone_number_id: d.phone_number_id })
+            });
+            const j = await r.json();
+            if (!r.ok) throw new Error(j.error || 'Falha ao conectar.');
+            const avisos = (j.avisos || []).concat((j.sync && j.sync.erros) || []);
+            if (typeof showToast === 'function') showToast(`Número ${j.numero.display_phone || ''} conectado!${avisos.length ? ' Atenção: ' + avisos.join(' | ') : ''}`, avisos.length ? 'warning' : 'success', avisos.length ? 15000 : 6000);
+        } catch (e) {
+            if (typeof showToast === 'function') showToast(e.message, 'danger');
+        }
+        waCarregarNumeros();
+    };
+
+    FBsdk.login(function (resp) {
+        const code = resp && resp.authResponse && resp.authResponse.code;
+        terminar(code);
+    }, {
+        config_id: cfg.config_id,
+        response_type: 'code',
+        override_default_response_type: true,
+        extras: { setup: {}, featureType: 'whatsapp_business_app_onboarding', sessionInfoVersion: '3' }
+    });
 }

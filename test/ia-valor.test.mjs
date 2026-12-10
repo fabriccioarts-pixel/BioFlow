@@ -46,7 +46,7 @@ test('regra do prompt: benefício antes do valor, só período, handoff com avis
     assert.match(r, /R\$ 150,00/);
     assert.match(r, /consultar_preco/);
     assert.match(r, /buscar_imagem_resultado/);
-    assert.match(r, /prefere de manhã ou à tarde/);
+    assert.match(r, /pra gente já ver a disponibilidade da agenda para realizar seu procedimento, você prefere o atendimento de manhã ou à tarde?/);
     assert.match(r, /Nunca sugira nem confirme dia ou horário/);
     const sem = valorAntesDeAgendarRule();
     assert.doesNotMatch(sem, /consultar_preco|buscar_imagem_resultado/);

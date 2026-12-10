@@ -15,7 +15,21 @@ import path from 'path';
 import { Readable } from 'stream';
 import webpush from 'web-push';
 import { WHATSAPP_AI_NAO_REPETIR_RULE, perguntaPendenteRule } from './ia-anti-repeticao.js';
-import { respostaPrecoParaIa, valorAntesDeAgendarRule, separarHandoff } from './ia-valor.js';
+import { montarPrompt as perfilMontarPrompt, validarPerfil, perfilSemResposta, resumirPerfis, ESQUEMA_RESPOSTA as PERFIL_ESQUEMA, SITUACOES as PERFIL_SITUACOES } from './perfil-lead.js';
+import { AGENTES, ETAPAS, ETAPAS_QUE_O_AGENTE_MOVE, TELAS, FERRAMENTAS as AGENTE_FERRAMENTAS, limparFiltros, leadPassaFiltro, descreverFiltros, validarTemplate, componentesDoTemplate, parseTags as agenteParseTags, promptDoAgente } from './agente-gestor.js';
+import { respostaPrecoParaIa, valorAntesDeAgendarRule, separarHandoff, formatarReais, podeInformarValor, CONSULTA_AVALIACAO } from './ia-valor.js';
+import { ehPedidoDeSoro, ehPedidoDeInjetavel, respostaSoroterapiaParaIa, foraDeLinha } from './ia-soroterapia.js';
+import { iaRelClassificar, iaRelTs, IA_REL_ORDEM } from './ia-relatorio.js';
+import { pediuParaParar } from './followup-optout.js';
+import { pediuExclusaoDeDados, RESPOSTA_PEDIDO_EXCLUSAO } from './pedido-exclusao.js';
+import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
+import { separarEsperando } from './conversas-esperando.js';
+import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade } from './media-match.js';
+import { regraDddParaIa } from './ddd-regiao.js';
+import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
+import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
+import { gerarPixCopiaECola, normalizarChavePix, montarPedidoPixWhatsapp } from './pix.js';
+import { PIX_TOOL_DECLARATION, whatsappAiPixRule, validarPixDaIa, valoresPermitidos, valorDoPixNoHistorico } from './ia-pix.js';
 
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 
@@ -238,7 +252,10 @@ const PUBLIC_API_PATHS = new Set(['/login', '/ping', '/whatsapp/webhook', '/flow
 function requireAuth(req, res, next) {
     if (PUBLIC_API_PATHS.has(req.path)) return next();
 
-    const token = req.cookies && req.cookies.crm_token;
+    // A extensão "fotos de perfil" manda a mesma sessão do login no cabeçalho
+    // (o navegador nem sempre anexa o cookie em pedidos de extensão).
+    const bearer = String(req.headers.authorization || '').match(/^Bearer\s+(.+)$/);
+    const token = (req.cookies && req.cookies.crm_token) || (bearer && bearer[1]);
     if (!token) {
         return res.status(401).json({ error: 'Não autenticado.' });
     }
@@ -310,6 +327,15 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
     console.log('Webhook do WhatsApp recebido:', body.object || 'objeto desconhecido');
 
     if (body.object) {
+        // Coexistência: eco do celular, histórico, contatos e status da conexão.
+        for (const entry of (body.entry || [])) {
+            for (const ch of (entry.changes || [])) {
+                if (!CAMPOS_COEXISTENCIA.includes(ch.field)) continue;
+                try { await waProcessarCoexistencia(ch); }
+                catch (e) { console.error(`Webhook (${ch.field}) falhou:`, e.message); }
+            }
+        }
+
         if (
             body.entry &&
             body.entry[0].changes &&
@@ -443,15 +469,28 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                 }) : null;
 
                 const quoted_id = message_obj.context ? message_obj.context.id : null;
+                // Por qual número da clínica a mensagem chegou (vários números / coexistência).
+                const bizPhoneIdIn = body.entry[0].changes[0].value.metadata?.phone_number_id || null;
+                await waNumerosTabelas().catch(e => console.error('wa_numeros:', e.message));
 
                 // 1. Salva a mensagem no histórico do chat (incluindo o campo referral e quoted_id)
                 try {
                     await queryD1(
-                        'INSERT INTO wa_messages (id, phone, direction, message, status, referral, quoted_id, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                        [msg_id, from, 'in', msg_body, 'received', referral, quoted_id, msgTimestamp]
+                        'INSERT INTO wa_messages (id, phone, direction, message, status, referral, quoted_id, timestamp, biz_phone_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                        [msg_id, from, 'in', msg_body, 'received', referral, quoted_id, msgTimestamp, bizPhoneIdIn]
                     );
-                } catch (e) {
-                    if (/UNIQUE constraint failed/i.test(e.message || '')) {
+                } catch (e0) {
+                    // Coluna nova ainda não criada (falha passageira do D1): grava sem ela.
+                    let e = e0;
+                    if (/biz_phone_id/i.test(e0.message || '')) {
+                        try {
+                            await queryD1('INSERT INTO wa_messages (id, phone, direction, message, status, referral, quoted_id, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                                [msg_id, from, 'in', msg_body, 'received', referral, quoted_id, msgTimestamp]);
+                            e = null;
+                        } catch (e1) { e = e1; }
+                    }
+                    if (!e) { /* gravada */ }
+                    else if (/UNIQUE constraint failed/i.test(e.message || '')) {
                         // A Meta reentregou uma mensagem que já processamos — normalmente
                         // porque a 1ª tentativa demorou a responder (ex.: a IA levando vários
                         // segundos simulando "digitando..."). Não é erro de verdade: não
@@ -460,9 +499,10 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                         console.log(`Webhook: mensagem ${msg_id} já processada (reentrega da Meta) — ignorando.`);
                         return res.sendStatus(200);
                     }
-                    throw e;
+                    if (e) throw e;
                 }
                 await waChatsCacheTouch(from, msg_body, 'in', msgTimestamp);
+                await waMarcarConversa(from, bizPhoneIdIn, msgTimestamp);
 
                 // 2. Verifica se o lead já existe no Kanban — casa qualquer forma equivalente
                 //    do número (com/sem 55, com/sem o 9º dígito), não só substring.
@@ -566,12 +606,30 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                     } catch (e) {}
                 }
 
+                // Paciente pediu pra parar (botão "Parar de receber mensagens" do
+                // template de follow-up, ou escreveu o equivalente): sai do follow-up e
+                // dos disparos, e nem fluxo, nem IA, nem a resposta pronta do botão
+                // respondem essa mensagem. Ver followup-optout.js.
+                let pediuParar = false;
+                if (resolvedLeadId && (msg_type === 'text' || msg_type === 'button' || msg_type === 'interactive') && pediuParaParar(msg_body)) {
+                    pediuParar = true;
+                    await aplicarOptOutFollowup(resolvedLeadId, from, msg_body).catch(e => console.error('opt-out do follow-up falhou:', e.message));
+                }
+
+                // Pedido de exclusão de dados (LGPD), como a política de privacidade
+                // orienta: a IA e os fluxos não respondem, o CRM confirma o recebimento
+                // e a equipe é avisada pra fazer a exclusão. Ver pedido-exclusao.js.
+                if (!pediuParar && resolvedLeadId && msg_type === 'text' && pediuExclusaoDeDados(msg_body)) {
+                    pediuParar = true;
+                    await aplicarPedidoExclusao(resolvedLeadId, from, msg_body).catch(e => console.error('pedido de exclusão falhou:', e.message));
+                }
+
                 // Agente de IA de pré-qualificação — precisa de "await" aqui: na Vercel
                 // (serverless), a função é congelada assim que a resposta HTTP é
                 // enviada, então um "fire-and-forget" sem await nunca chegava a
                 // terminar (a chamada ao Gemini era interrompida no meio). A Meta
                 // tolera alguns segundos de resposta antes de reentregar a mensagem.
-                if ((msg_type === 'text' || msg_type === 'audio' || msg_type === 'voice' || msg_type === 'image') && msg_body && resolvedLeadId) {
+                if (!pediuParar && (msg_type === 'text' || msg_type === 'audio' || msg_type === 'voice' || msg_type === 'image') && msg_body && resolvedLeadId) {
                     // Motor de fluxo roda ANTES da IA. Se um fluxo assumir a conversa,
                     // a IA não responde esse turno.
                     let handledByFlow = false;
@@ -588,7 +646,7 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                 // Clique no botão de um template: manda a mensagem que o atendente
                 // deixou pronta no envio, ou — no template de retomada — a IA responde
                 // na hora o que tinha ficado pendente na conversa.
-                if (msg_type === 'button' && quoted_id && resolvedLeadId) {
+                if (!pediuParar && msg_type === 'button' && quoted_id && resolvedLeadId) {
                     await handleTemplateButtonClick(resolvedLeadId, from, msg_id, msgTimestamp, quoted_id).catch(e => console.error('Erro na resposta ao clique do template:', e));
                 }
             } catch(e) {
@@ -746,8 +804,8 @@ async function convertToOggOpus(buffer, inputExt = 'webm') {
     }
 }
 
-async function uploadMediaToMeta(buffer, mimeType, fileName) {
-    const phone_id = process.env.META_WA_PHONE_ID;
+async function uploadMediaToMeta(buffer, mimeType, fileName, phoneId = null) {
+    const phone_id = phoneId || process.env.META_WA_PHONE_ID;
     const token = process.env.META_WA_ACCESS_TOKEN;
     
     const formData = new FormData();
@@ -773,7 +831,374 @@ async function uploadMediaToMeta(buffer, mimeType, fileName) {
     return result.id;
 }
 
+// ============================================================================
+// VÁRIOS NÚMEROS DA CLÍNICA (coexistência) — ver wa-numeros.js
+// Cada mensagem recebida guarda por qual número da clínica chegou
+// (wa_messages.biz_phone_id) e cada conversa lembra o último número usado
+// (wa_conversa_numero). Toda resposta — atendente, Nati, fluxo, template —
+// sai pelo número da conversa; conversa nova sai pelo número padrão
+// (META_WA_PHONE_ID).
+// ============================================================================
+const WA_APP_ID_PADRAO = '1370496087908608';
+const WA_ES_CONFIG_PADRAO = '1859181428614670';
+const WA_GRAPH_COEX = 'v23.0';
+const waNumeroPadrao = () => String(process.env.META_WA_PHONE_ID || '').trim();
+const waSoDigitos = (x) => String(x || '').replace(/\D/g, '');
+
+let waNumTabelasP = null;
+function waNumerosTabelas() {
+    if (!waNumTabelasP) {
+        waNumTabelasP = (async () => {
+            await queryD1("ALTER TABLE wa_messages ADD COLUMN biz_phone_id TEXT").catch(() => {});
+            await queryD1(`CREATE TABLE IF NOT EXISTS wa_numeros (
+                phone_number_id TEXT PRIMARY KEY, display_phone TEXT, verified_name TEXT, nome TEXT, waba_id TEXT,
+                coexistencia INTEGER DEFAULT 0, status TEXT DEFAULT 'conectado', sync_estado TEXT, sync_erro TEXT,
+                historico_progresso INTEGER, conectado_em DATETIME, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)`);
+            await queryD1(`CREATE TABLE IF NOT EXISTS wa_conversa_numero (
+                phone TEXT PRIMARY KEY, biz_phone_id TEXT NOT NULL, ultima_msg DATETIME, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)`);
+            await queryD1(`CREATE TABLE IF NOT EXISTS wa_contatos_celular (
+                phone TEXT PRIMARY KEY, nome TEXT, removido INTEGER DEFAULT 0, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)`);
+        })().catch(e => { waNumTabelasP = null; throw e; });
+    }
+    return waNumTabelasP;
+}
+
+async function waGraph(caminho, { method = 'GET', token = null, body = null, versao = WA_GRAPH_COEX } = {}) {
+    const headers = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (body) headers['Content-Type'] = 'application/json';
+    const r = await fetch(`https://graph.facebook.com/${versao}/${caminho}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.error) throw new Error((j.error && (j.error.error_user_msg || j.error.message)) || `Meta respondeu ${r.status}`);
+    return j;
+}
+
+// Número por onde responder essa conversa. Cache curto (60 s) pra não consultar
+// o banco a cada balão da Nati.
+const waNumeroCache = new Map();
+async function waNumeroPara(to) {
+    const padrao = waNumeroPadrao();
+    const chave = waSoDigitos(to);
+    if (!chave) return padrao;
+    const c = waNumeroCache.get(chave);
+    if (c && Date.now() - c.t < 60000) return c.id;
+    let id = padrao;
+    try {
+        await waNumerosTabelas();
+        const v = phoneVariants(chave).map(waSoDigitos);
+        const r = await queryD1(`SELECT c.biz_phone_id, n.status FROM wa_conversa_numero c
+            LEFT JOIN wa_numeros n ON n.phone_number_id = c.biz_phone_id
+            WHERE c.phone IN (${v.map(() => '?').join(',')}) ORDER BY c.ultima_msg DESC LIMIT 1`, v);
+        const row = r && r[0];
+        // Só usa número que o CRM conhece e que está conectado; senão, o padrão.
+        if (row && row.biz_phone_id && (row.biz_phone_id === padrao || (row.status && row.status !== 'desconectado'))) id = row.biz_phone_id;
+    } catch (e) { console.error('waNumeroPara:', e.message); }
+    waNumeroCache.set(chave, { id, t: Date.now() });
+    return id;
+}
+
+// Guarda o número da clínica dessa conversa — só se a mensagem for a mais
+// recente (o histórico antigo do celular não rouba a conversa do outro número).
+async function waMarcarConversa(phone, bizPhoneId, ts = null) {
+    const p = waSoDigitos(phone);
+    if (!p || !bizPhoneId) return;
+    try {
+        await waNumerosTabelas();
+        const quando = ts || new Date().toISOString().slice(0, 19).replace('T', ' ');
+        await queryD1(`INSERT INTO wa_conversa_numero (phone, biz_phone_id, ultima_msg, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(phone) DO UPDATE SET biz_phone_id = excluded.biz_phone_id, ultima_msg = excluded.ultima_msg, updated_at = CURRENT_TIMESTAMP
+            WHERE excluded.ultima_msg >= COALESCE(wa_conversa_numero.ultima_msg, '')`, [p, String(bizPhoneId), quando]);
+        waNumeroCache.delete(p);
+    } catch (e) { console.error('waMarcarConversa:', e.message); }
+}
+
+// Número que já estava no CRM (META_WA_PHONE_ID) entra na tabela na 1ª vez.
+async function waGarantirPadrao() {
+    const id = waNumeroPadrao();
+    if (!id) return;
+    await waNumerosTabelas();
+    const r = await queryD1('SELECT phone_number_id FROM wa_numeros WHERE phone_number_id = ?', [id]);
+    if (r && r[0]) return;
+    let info = {};
+    try { info = await waGraph(`${id}?fields=display_phone_number,verified_name,is_on_biz_app`, { token: process.env.META_WA_ACCESS_TOKEN }); } catch (e) {}
+    await queryD1(`INSERT OR IGNORE INTO wa_numeros (phone_number_id, display_phone, verified_name, waba_id, coexistencia, status, conectado_em)
+        VALUES (?, ?, ?, ?, ?, 'conectado', CURRENT_TIMESTAMP)`,
+        [id, info.display_phone_number || null, info.verified_name || null, process.env.META_WABA_ID || null, info.is_on_biz_app ? 1 : 0]);
+}
+
+// Grava várias mensagens de uma vez (eco e histórico podem trazer milhares).
+// sobrescreverPlaceholder: a mídia antiga do histórico chega depois, com o mesmo id.
+async function waGravarLinhas(linhas, { sobrescreverPlaceholder = false } = {}) {
+    if (!linhas || !linhas.length) return 0;
+    await waNumerosTabelas();
+    const cols = ['id', 'phone', 'direction', 'message', 'status', 'sent_by', 'timestamp', 'biz_phone_id'];
+    const conflito = sobrescreverPlaceholder
+        ? ` ON CONFLICT(id) DO UPDATE SET message = excluded.message WHERE wa_messages.message = '${MIDIA_HISTORICO}' AND excluded.message != '${MIDIA_HISTORICO}'`
+        : ' ON CONFLICT(id) DO NOTHING';
+    const lotes = emLotes(linhas, cols.length, 96);
+    let n = 0;
+    for (let i = 0; i < lotes.length; i += 6) {
+        await Promise.all(lotes.slice(i, i + 6).map(async (lote) => {
+            const sql = `INSERT INTO wa_messages (${cols.join(', ')}) VALUES ${lote.map(() => `(${cols.map(() => '?').join(', ')})`).join(', ')}${conflito}`;
+            await queryD1(sql, lote.flatMap(l => cols.map(c => (l[c] === undefined ? null : l[c]))));
+            n += lote.length;
+        }));
+    }
+    return n;
+}
+
+// Pede à Meta o histórico (6 meses) e os contatos do celular. A Meta só aceita
+// UMA vez por conexão e em até 24 h — por isso é chamado logo ao conectar.
+async function waSincronizarCelular(phoneId) {
+    const token = process.env.META_WA_ACCESS_TOKEN;
+    const erros = [];
+    for (const tipo of ['smb_app_state_sync', 'history']) {
+        try {
+            await waGraph(`${phoneId}/smb_app_data`, { method: 'POST', token, body: { messaging_product: 'whatsapp', sync_type: tipo } });
+        } catch (e) { erros.push(`${tipo === 'history' ? 'histórico' : 'contatos'}: ${e.message}`); }
+    }
+    const estado = erros.length === 2 ? 'erro_sync' : 'historico_pedido';
+    await queryD1('UPDATE wa_numeros SET sync_estado = ?, sync_erro = ?, updated_at = CURRENT_TIMESTAMP WHERE phone_number_id = ?',
+        [estado, erros.join(' | ') || null, phoneId]);
+    return { estado, erros };
+}
+
+let waUltimaReconstrucaoLista = 0;
+async function waProcessarCoexistencia(change) {
+    const value = change.value || {};
+    const biz = (value.metadata && value.metadata.phone_number_id) || null;
+    await waNumerosTabelas();
+
+    if (change.field === 'smb_message_echoes') {
+        // Alguém respondeu pelo celular: aparece no chat como enviada, conta como
+        // atendente humano (a Nati não atropela) e mantém a conversa nesse número.
+        const linhas = linhasDoEco(value);
+        await waGravarLinhas(linhas);
+        for (const l of linhas) {
+            await waChatsCacheTouch(l.phone, l.message, 'out', l.timestamp);
+            await waMarcarConversa(l.phone, l.biz_phone_id, l.timestamp);
+            try {
+                const v = phoneVariants(l.phone);
+                const ph = v.map(() => '?').join(', ');
+                await queryD1(`UPDATE leads SET last_msg_at = ?, last_msg_direction = 'out' WHERE telefone IN (${ph})`, [l.timestamp, ...v]);
+                const lr = await queryD1(`SELECT id FROM leads WHERE telefone IN (${ph}) LIMIT 1`, v);
+                if (lr && lr[0]) broadcastLeadsUpdate('wa_message', lr[0].id, { phone: l.phone, preview: l.message, msg_ts: l.timestamp });
+            } catch (e) {}
+        }
+        return;
+    }
+
+    if (change.field === 'history') {
+        const r = linhasDoHistorico(value);
+        if (biz) {
+            const estado = r.recusado ? 'historico_recusado' : (r.progresso >= 100 ? 'historico_completo' : 'historico_recebendo');
+            await queryD1('UPDATE wa_numeros SET sync_estado = ?, historico_progresso = COALESCE(?, historico_progresso), updated_at = CURRENT_TIMESTAMP WHERE phone_number_id = ?',
+                [estado, r.progresso, biz]);
+        }
+        await waGravarLinhas(r.linhas, { sobrescreverPlaceholder: true });
+        // Por conversa, a última mensagem do histórico: só leva a conversa pra esse
+        // número se não houver nada mais novo pelo outro.
+        const ultima = new Map();
+        for (const l of r.linhas) { const u = ultima.get(l.phone); if (!u || l.timestamp > u.timestamp) ultima.set(l.phone, l); }
+        const lista = [...ultima.values()];
+        for (let i = 0; i < lista.length; i += 8) {
+            await Promise.all(lista.slice(i, i + 8).map(async (l) => {
+                try {
+                    const v = phoneVariants(l.phone);
+                    const outro = await queryD1(`SELECT MAX(timestamp) AS t FROM wa_messages WHERE phone IN (${v.map(() => '?').join(',')}) AND (biz_phone_id IS NULL OR biz_phone_id != ?)`, [...v, l.biz_phone_id]);
+                    const tOutro = outro && outro[0] && outro[0].t;
+                    if (!tOutro || String(tOutro) <= l.timestamp) await waMarcarConversa(l.phone, l.biz_phone_id, l.timestamp);
+                } catch (e) {}
+            }));
+        }
+        // A lista de conversas é reconstruída (não por evento: senão cada conversa
+        // antiga subiria como nova). No máximo a cada 2 min, e sempre no fim.
+        if (lista.length && (r.progresso >= 100 || Date.now() - waUltimaReconstrucaoLista > 120000)) {
+            waUltimaReconstrucaoLista = Date.now();
+            await refreshWaChatsCache().catch(e => console.error('histórico: reconstrução da lista falhou:', e.message));
+        }
+        return;
+    }
+
+    if (change.field === 'smb_app_state_sync') {
+        const contatos = contatosDoSync(value);
+        for (let i = 0; i < contatos.length; i += 8) {
+            await Promise.all(contatos.slice(i, i + 8).map(async (c) => {
+                try {
+                    await queryD1(`INSERT INTO wa_contatos_celular (phone, nome, removido, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+                        ON CONFLICT(phone) DO UPDATE SET nome = excluded.nome, removido = excluded.removido, updated_at = CURRENT_TIMESTAMP`,
+                        [c.phone, c.nome, c.removido ? 1 : 0]);
+                    if (!c.removido && c.nome) {
+                        const v = phoneVariants(c.phone);
+                        await queryD1(`UPDATE leads SET nome = ? WHERE telefone IN (${v.map(() => '?').join(',')}) AND (nome IS NULL OR nome = '' OR nome = 'Lead WhatsApp')`, [c.nome, ...v]);
+                    }
+                } catch (e) {}
+            }));
+        }
+        return;
+    }
+
+    if (change.field === 'account_update') {
+        const estado = estadoDaConta(value);
+        if (!estado) return;
+        const dig = waSoDigitos(value.phone_number);
+        const rows = await queryD1('SELECT phone_number_id, display_phone, nome FROM wa_numeros WHERE coexistencia = 1') || [];
+        const alvos = rows.filter(n => !dig || waSoDigitos(n.display_phone) === dig);
+        for (const n of alvos) {
+            await queryD1('UPDATE wa_numeros SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE phone_number_id = ?', [estado, n.phone_number_id]);
+            waNumeroCache.clear();
+            try {
+                const msg = estado === 'desconectado'
+                    ? `⚠️ O número ${rotuloDoNumero(n)} (${n.display_phone || ''}) foi desconectado do CRM. As conversas dele voltam a sair pelo número principal até reconectar.`
+                    : `✅ O número ${rotuloDoNumero(n)} (${n.display_phone || ''}) foi reconectado ao CRM.`;
+                await queryD1('INSERT INTO crm_notifications (id, message, created_at) VALUES (?, ?, CURRENT_TIMESTAMP)', [`num-${n.phone_number_id}-${Date.now()}`, msg]);
+            } catch (e) {}
+        }
+    }
+}
+
 // 3. Send Message to WhatsApp (Suporta texto e mídias via Base64 do frontend)
+// ===== Números da clínica (coexistência) =====
+const waEhAdmin = (req) => !!(req.user && (req.user.role === 'admin' || req.user.username === 'admin'));
+
+app.get('/api/whatsapp/numeros', async (req, res) => {
+    try {
+        await waGarantirPadrao();
+        const rows = await queryD1('SELECT * FROM wa_numeros ORDER BY conectado_em ASC') || [];
+        const padrao = waNumeroPadrao();
+        const token = process.env.META_WA_ACCESS_TOKEN;
+        const numeros = await Promise.all(rows.map(async (n) => {
+            let meta = null;
+            if (req.query.vivo) {
+                try { meta = await waGraph(`${n.phone_number_id}?fields=display_phone_number,verified_name,is_on_biz_app,platform_type,status,quality_rating`, { token }); }
+                catch (e) { meta = { erro: e.message }; }
+            }
+            return { ...n, padrao: n.phone_number_id === padrao, rotulo: rotuloDoNumero(n), meta };
+        }));
+        res.json({
+            numeros,
+            podeConectar: waEhAdmin(req),
+            cadastro: { app_id: (process.env.META_APP_ID || WA_APP_ID_PADRAO).trim(), config_id: (process.env.META_WA_ES_CONFIG_ID || WA_ES_CONFIG_PADRAO).trim() }
+        });
+    } catch (e) { console.error(e); res.status(500).json({ error: 'Erro ao listar os números.' }); }
+});
+
+// Conversas que estão num número diferente do padrão (pra etiqueta na lista).
+app.get('/api/whatsapp/numeros/conversas', async (req, res) => {
+    try {
+        await waNumerosTabelas();
+        const padrao = waNumeroPadrao();
+        const nums = await queryD1('SELECT phone_number_id, display_phone, nome FROM wa_numeros') || [];
+        if (nums.length < 2) return res.json({ mapa: {}, numeros: {} });
+        const rows = await queryD1('SELECT phone, biz_phone_id FROM wa_conversa_numero WHERE biz_phone_id != ?', [padrao]) || [];
+        const mapa = {};
+        for (const r of rows) mapa[r.phone] = r.biz_phone_id;
+        const numeros = {};
+        for (const n of nums) numeros[n.phone_number_id] = { rotulo: rotuloDoNumero(n), display_phone: n.display_phone, padrao: n.phone_number_id === padrao };
+        res.json({ mapa, numeros });
+    } catch (e) { console.error(e); res.status(500).json({ error: 'Erro ao ler os números das conversas.' }); }
+});
+
+app.patch('/api/whatsapp/numeros/:id', async (req, res) => {
+    if (!waEhAdmin(req)) return res.status(403).json({ error: 'Só administradores podem mudar os números.' });
+    const nome = String((req.body && req.body.nome) || '').trim().slice(0, 40);
+    try {
+        await waNumerosTabelas();
+        await queryD1('UPDATE wa_numeros SET nome = ?, updated_at = CURRENT_TIMESTAMP WHERE phone_number_id = ?', [nome || null, req.params.id]);
+        res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: 'Erro ao salvar o nome.' }); }
+});
+
+app.post('/api/whatsapp/numeros/:id/sincronizar', async (req, res) => {
+    if (!waEhAdmin(req)) return res.status(403).json({ error: 'Só administradores podem fazer isso.' });
+    try {
+        await waNumerosTabelas();
+        const r = await waSincronizarCelular(req.params.id);
+        res.json(r);
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Fim do cadastro da Meta (janela "Conectar número"): recebe o código e a conta
+// escolhida, dá acesso ao CRM, liga os webhooks, guarda o número e pede o
+// histórico e os contatos do celular.
+app.post('/api/whatsapp/numeros/conectar', async (req, res) => {
+    if (!waEhAdmin(req)) return res.status(403).json({ error: 'Só administradores podem conectar números.' });
+    const { code, waba_id, phone_number_id } = req.body || {};
+    if (!code || !waba_id || !/^\d+$/.test(String(waba_id)) || (phone_number_id && !/^\d+$/.test(String(phone_number_id)))) {
+        return res.status(400).json({ error: 'A Meta não devolveu os dados da conexão. Tente de novo.' });
+    }
+    const sysToken = process.env.META_WA_ACCESS_TOKEN;
+    const appId = (process.env.META_APP_ID || WA_APP_ID_PADRAO).trim();
+    const avisos = [];
+    try {
+        await waNumerosTabelas();
+        await waGarantirPadrao();
+
+        // 1. Código da janela -> token da empresa (só usado aqui, não é guardado).
+        let bizToken = null;
+        try {
+            const j = await waGraph(`oauth/access_token?client_id=${encodeURIComponent(appId)}&client_secret=${encodeURIComponent(process.env.META_APP_SECRET || '')}&code=${encodeURIComponent(code)}`);
+            bizToken = j.access_token || null;
+        } catch (e) { avisos.push('Troca do código: ' + e.message); }
+
+        // 2. O usuário do sistema do CRM precisa enxergar a conta do WhatsApp.
+        let acesso = false;
+        try { await waGraph(`${waba_id}?fields=id`, { token: sysToken }); acesso = true; } catch (e) {}
+        if (!acesso && bizToken) {
+            try {
+                const me = await waGraph('me?fields=id', { token: sysToken });
+                await waGraph(`${waba_id}/assigned_users?user=${me.id}&tasks=${encodeURIComponent(JSON.stringify(['MANAGE']))}`, { method: 'POST', token: bizToken });
+                acesso = true;
+            } catch (e) { avisos.push('Acesso à conta: ' + e.message); }
+        }
+        if (!acesso) {
+            return res.status(400).json({ error: 'O CRM não conseguiu acesso à conta do WhatsApp escolhida. Na janela da Meta, escolha a conta "Natuclinic".', avisos });
+        }
+
+        // 3. Webhooks dessa conta vêm pro CRM.
+        try { await waGraph(`${waba_id}/subscribed_apps`, { method: 'POST', token: sysToken }); }
+        catch (e) { avisos.push('Webhooks: ' + e.message); }
+
+        // 4. Acha o número conectado.
+        const nums = await waGraph(`${waba_id}/phone_numbers?fields=id,display_phone_number,verified_name,is_on_biz_app,platform_type,status`, { token: sysToken });
+        const lista = nums.data || [];
+        const alvo = (phone_number_id && lista.find(n => n.id === String(phone_number_id)))
+            || lista.find(n => n.is_on_biz_app && n.id !== waNumeroPadrao());
+        if (!alvo) return res.status(400).json({ error: 'A conexão terminou, mas não achei o número novo nessa conta.', avisos });
+
+        await queryD1(`INSERT INTO wa_numeros (phone_number_id, display_phone, verified_name, waba_id, coexistencia, status, conectado_em, updated_at)
+            VALUES (?, ?, ?, ?, ?, 'conectado', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            ON CONFLICT(phone_number_id) DO UPDATE SET display_phone = excluded.display_phone, verified_name = excluded.verified_name,
+                waba_id = excluded.waba_id, coexistencia = excluded.coexistencia, status = 'conectado', conectado_em = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP`,
+            [alvo.id, alvo.display_phone_number || null, alvo.verified_name || null, String(waba_id), alvo.is_on_biz_app ? 1 : 0]);
+        waNumeroCache.clear();
+
+        // 5. Histórico e contatos do celular (só dá uma vez, em até 24 h).
+        const sync = alvo.is_on_biz_app ? await waSincronizarCelular(alvo.id) : null;
+        if (!alvo.is_on_biz_app) avisos.push('Esse número não está no app WhatsApp Business (não é coexistência): não há histórico do celular para importar.');
+
+        res.json({ ok: true, numero: { phone_number_id: alvo.id, display_phone: alvo.display_phone_number, verified_name: alvo.verified_name, coexistencia: !!alvo.is_on_biz_app }, sync, avisos });
+    } catch (e) {
+        console.error('Conectar número:', e);
+        res.status(500).json({ error: 'Falha ao conectar o número: ' + e.message, avisos });
+    }
+});
+
+// Figurinhas recentes (recebidas e enviadas) pra reenviar com um clique.
+app.get('/api/whatsapp/stickers', async (req, res) => {
+    try {
+        const rows = await queryD1("SELECT message FROM wa_messages WHERE message LIKE '[FILE:Figurinha.webp]%' ORDER BY timestamp DESC LIMIT 300");
+        const vistos = new Set(), lista = [];
+        for (const r of rows || []) {
+            const m = /\/api\/whatsapp\/media\/[A-Za-z0-9_-]+\.webp/.exec(String(r.message || ''));
+            if (!m || vistos.has(m[0])) continue;
+            vistos.add(m[0]); lista.push(m[0]);
+            if (lista.length >= 60) break;
+        }
+        res.json({ figurinhas: lista });
+    } catch (e) { console.error(e); res.status(500).json({ error: 'Erro ao listar figurinhas.' }); }
+});
+
 app.post('/api/whatsapp/send', async (req, res) => {
     const { to, isTemplate, templateName, languageCode, templateParams, quoted_id, isReaction, reactionEmoji } = req.body;
     // mutável: resolvida abaixo se vier uma referência [MEDIALIB:id] da Biblioteca de Mídia
@@ -785,7 +1210,7 @@ app.post('/api/whatsapp/send', async (req, res) => {
         return res.status(400).json({ error: "Número de destino (to) é obrigatório." });
     }
 
-    const phone_id = process.env.META_WA_PHONE_ID;
+    const phone_id = await waNumeroPara(to);
     const token = process.env.META_WA_ACCESS_TOKEN;
 
     if (!phone_id || !token) {
@@ -906,12 +1331,19 @@ app.post('/api/whatsapp/send', async (req, res) => {
 
                     // Faz o upload para a Meta
                     console.log(`Fazendo upload de mídia (${mediaType}, ${uploadMime}) para a Meta...`);
-                    mediaId = await uploadMediaToMeta(buffer, uploadMime, fileName || `file.${uploadMime.split('/')[1]}`);
+                    mediaId = await uploadMediaToMeta(buffer, uploadMime, fileName || `file.${uploadMime.split('/')[1]}`, phone_id);
                     console.log(`Upload concluído! Media ID: ${mediaId}`);
                 } else {
                     throw new Error("Formato de arquivo base64 ou mídia inválido.");
                 }
             }
+        }
+
+        // Figurinha: arquivo "Figurinha.webp" vai como tipo sticker (sem legenda),
+        // do mesmo jeito que chega do WhatsApp — assim aparece como figurinha no celular.
+        if (isMedia && mediaType === 'image' && /^figurinha\.webp$/i.test(fileName || '')) {
+            mediaType = 'sticker';
+            captionText = '';
         }
 
         // Configura o payload para a API do WhatsApp da Meta
@@ -1111,7 +1543,7 @@ app.post('/api/whatsapp/send', async (req, res) => {
 // a lógica de mídia/template/reação de /api/whatsapp/send (que continua sendo
 // o único caminho pra esses casos, usados só pelo atendente humano no CRM).
 async function sendWhatsappTextInternal(to, text, sentBy = 'ia') {
-    const phone_id = process.env.META_WA_PHONE_ID;
+    const phone_id = await waNumeroPara(to);
     const token = process.env.META_WA_ACCESS_TOKEN;
     if (!phone_id || !token) throw new Error('Credenciais do WhatsApp não configuradas no servidor.');
 
@@ -1135,11 +1567,78 @@ async function sendWhatsappTextInternal(to, text, sentBy = 'ia') {
     return resultJson;
 }
 
+// ===== Cobrança Pix (chave da clínica, código copia e cola com o valor) =====
+async function getPixConfig() {
+    try {
+        const rows = await queryD1("SELECT value FROM crm_settings WHERE key = 'pix_config'");
+        const c = rows && rows[0] && rows[0].value ? JSON.parse(rows[0].value) : null;
+        return c && c.chave ? c : null;
+    } catch (e) { return null; }
+}
+
+const formatarBRL = (v) => 'R$ ' + Number(v).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+const ROTULO_CHAVE = { CPF: 'CPF', CNPJ: 'CNPJ', EMAIL: 'E-mail', PHONE: 'Telefone', EVP: 'Chave aleatória' };
+
+// Texto que fica no histórico (e que a IA lê): o balão do CRM desenha a partir dele.
+function textoPixParaHistorico({ valor, item, nome, tipo, chave, codigo }) {
+    return `💠 _Cobrança Pix_\nValor: ${formatarBRL(valor)}\nItem: ${item}\nRecebedor: ${nome}\nChave (${ROTULO_CHAVE[tipo] || tipo}): ${chave}\nCódigo: ${codigo}`;
+}
+
+// Manda a cobrança Pix: primeiro como cartão de pagamento do WhatsApp (botão
+// "Copiar código Pix"); se a Meta recusar esse formato, cai pra texto, com o
+// código sozinho numa mensagem pra o paciente segurar e copiar.
+async function sendWhatsappPixInternal(to, { valor, item }, sentBy) {
+    const phone_id = await waNumeroPara(to);
+    const token = process.env.META_WA_ACCESS_TOKEN;
+    if (!phone_id || !token) throw new Error('Credenciais do WhatsApp não configuradas no servidor.');
+    const cfg = await getPixConfig();
+    if (!cfg) throw new Error('Cadastre a chave Pix da clínica antes de cobrar.');
+    const nomeItem = String(item || '').trim() || 'Atendimento Natuclinic';
+    const pix = gerarPixCopiaECola({ chave: cfg.chave, nome: cfg.nome, cidade: cfg.cidade, valor, descricao: nomeItem });
+    const texto = `Segue o Pix de ${formatarBRL(valor)} referente a ${nomeItem} 💚\nToque em "Copiar código Pix" e cole no app do seu banco, na opção Pix Copia e Cola.`;
+
+    let sendRes = await postMetaMessage(phone_id, token, montarPedidoPixWhatsapp({
+        to, codigo: pix.codigo, chave: pix.chave, tipo: pix.tipo, nomeRecebedor: cfg.nome,
+        valor, itemNome: nomeItem, texto, txid: pix.txid
+    }));
+    let formato = 'cartao';
+    if (!sendRes.ok) {
+        const erroCartao = sendRes.resultJson && sendRes.resultJson.error && sendRes.resultJson.error.message;
+        console.warn('Pix: cartão de pagamento recusado pela Meta, enviando como texto.', erroCartao);
+        formato = 'texto';
+        const intro = `Segue o Pix de ${formatarBRL(valor)} referente a ${nomeItem} 💚\nRecebedor: ${cfg.nome}\n\nCopie o código da próxima mensagem e cole no app do seu banco, na opção Pix Copia e Cola.`;
+        sendRes = await postMetaMessage(phone_id, token, { messaging_product: 'whatsapp', to, type: 'text', text: { body: intro } });
+        if (sendRes.ok) {
+            const to2 = sendRes.usedTo || to;
+            const r2 = await postMetaMessage(phone_id, token, { messaging_product: 'whatsapp', to: to2, type: 'text', text: { body: pix.codigo } });
+            if (!r2.ok) sendRes = r2;
+        }
+    }
+    const resultJson = sendRes.resultJson;
+    if (!sendRes.ok) throw new Error(resultJson.error ? resultJson.error.message : 'Erro desconhecido na Meta API');
+    const finalTo = (resultJson.contacts && resultJson.contacts[0] && resultJson.contacts[0].wa_id) || sendRes.usedTo || to;
+    if (finalTo !== to) await migrateChatPhone(to, finalTo);
+
+    const historico = textoPixParaHistorico({ valor, item: nomeItem, nome: cfg.nome, tipo: pix.tipo, chave: pix.chave, codigo: pix.codigo });
+    const msg_id = resultJson.messages ? resultJson.messages[0].id : Date.now().toString();
+    await queryD1(
+        'INSERT INTO wa_messages (id, phone, direction, message, status, sent_by) VALUES (?, ?, ?, ?, ?, ?)',
+        [msg_id, finalTo, 'out', historico, 'sent', sentBy]
+    );
+    await waApplyPendingStatus(msg_id);
+    await waChatsCacheTouch(finalTo, historico, 'out');
+    try {
+        const v = phoneVariants(finalTo);
+        await queryD1(`UPDATE leads SET last_msg_at = CURRENT_TIMESTAMP, last_msg_direction = 'out' WHERE telefone IN (${v.map(() => '?').join(', ')})`, v);
+    } catch (e) {}
+    return { formato, codigo: pix.codigo };
+}
+
 // Manda um arquivo já salvo na Biblioteca de Mídia (crm_media) por um caminho
 // interno (agente de IA) — mesmo pipeline de upload+envio do /api/whatsapp/send
 // pra mídia, só que sem passar pela rota HTTP (chamada direto do servidor).
 async function sendWhatsappMediaLibraryInternal(to, mediaLibId, caption, sentBy = 'ia') {
-    const phone_id = process.env.META_WA_PHONE_ID;
+    const phone_id = await waNumeroPara(to);
     const token = process.env.META_WA_ACCESS_TOKEN;
     if (!phone_id || !token) throw new Error('Credenciais do WhatsApp não configuradas no servidor.');
 
@@ -1150,7 +1649,7 @@ async function sendWhatsappMediaLibraryInternal(to, mediaLibId, caption, sentBy 
     const mediaType = mediaTipoFromMime(media.mime);
     const uploadMime = String(media.mime || '').split(';')[0].trim();
     const buffer = Buffer.from(media.data_base64, 'base64');
-    const metaMediaId = await uploadMediaToMeta(buffer, uploadMime, media.nome || `file.${uploadMime.split('/')[1] || 'bin'}`);
+    const metaMediaId = await uploadMediaToMeta(buffer, uploadMime, media.nome || `file.${uploadMime.split('/')[1] || 'bin'}`, phone_id);
 
     const captionFinal = caption || media.legenda_padrao || undefined;
     const data = { messaging_product: 'whatsapp', to, type: mediaType, [mediaType]: { id: metaMediaId } };
@@ -1259,7 +1758,7 @@ function renderTemplateForHistory(templateName, meta, templateParams) {
 // máximo UMA variável de corpo, com opts.nome (mesma convenção do disparo em
 // massa). Template com 2+ variáveis não é suportado por aqui.
 async function sendWhatsappTemplateInternal(to, templateName, opts = {}) {
-    const phone_id = process.env.META_WA_PHONE_ID;
+    const phone_id = await waNumeroPara(to);
     const token = process.env.META_WA_ACCESS_TOKEN;
     if (!phone_id || !token) throw new Error('Credenciais do WhatsApp não configuradas no servidor.');
 
@@ -1321,11 +1820,11 @@ async function sendWhatsappTemplateInternal(to, templateName, opts = {}) {
 // Envia um áudio (buffer OGG/Opus) como mensagem de voz nativa. O media_id da
 // Meta expira, então quem chama passa o buffer pronto (ex.: crm_voice_library).
 async function sendWhatsappAudioInternal(to, buffer, fileName = 'audio.ogg', sentBy = 'fluxo') {
-    const phone_id = process.env.META_WA_PHONE_ID;
+    const phone_id = await waNumeroPara(to);
     const token = process.env.META_WA_ACCESS_TOKEN;
     if (!phone_id || !token) throw new Error('Credenciais do WhatsApp não configuradas no servidor.');
 
-    const mediaId = await uploadMediaToMeta(buffer, 'audio/ogg', fileName);
+    const mediaId = await uploadMediaToMeta(buffer, 'audio/ogg', fileName, phone_id);
     const sendRes = await postMetaMessage(phone_id, token, { messaging_product: 'whatsapp', to, type: 'audio', audio: { id: mediaId, voice: true } });
     const resultJson = sendRes.resultJson;
     if (!sendRes.ok) throw new Error(resultJson.error ? resultJson.error.message : 'Erro desconhecido na Meta API');
@@ -1434,7 +1933,7 @@ Como conduzir:
 
 RITMO — NÃO SEJA PRECIPITADO:
 - NUNCA convide pra agendar nas suas 2 primeiras respostas da conversa. Esse tempo é só descoberta de verdade — pergunta, escuta, próxima pergunta. Empurrar agendamento cedo demais é o principal motivo de bloqueio/descadastro.
-- Só a partir da 3ª resposta sua (e só se já entendeu a necessidade, apresentou o procedimento e informou o valor) é que pode terminar a RESPOSTA (UMA vez só, no fim) convidando pra agendar a avaliação, perguntando só o período: "você prefere de manhã ou à tarde?". Não sugira dias nem horários.
+- Só a partir da 3ª resposta sua (e só se já entendeu a necessidade, apresentou o procedimento e informou o valor) é que pode terminar a RESPOSTA (UMA vez só, no fim) convidando pra agendar a avaliação, perguntando só o período com esta frase: "E, pra gente já ver a disponibilidade da agenda para realizar seu procedimento, você prefere o atendimento de manhã ou à tarde?". Não sugira dias nem horários.
 - Se o paciente demonstrar pressa ou perguntar direto "como agendo?"/"quero marcar", pode adiantar — mas o valor vem antes da pergunta do período do mesmo jeito.
 
 NÃO FAÇA HANDOFF (não escreva o token) quando o paciente só:
@@ -1470,6 +1969,7 @@ REGRA DE IMAGEM DE EXEMPLO:
 Você tem a ferramenta buscar_imagem_resultado, que busca uma foto de exemplo/resultado de um procedimento na biblioteca da clínica.
 - Só use depois que o paciente já demonstrou interesse CONCRETO num procedimento específico (não na primeira ou segunda mensagem, não só por ele ter perguntado "o que vocês fazem"). O melhor momento é logo antes de informar o valor: a foto mostra o resultado e o valor vem em seguida.
 - Ao usar, em "procedimento" vai SÓ o nome do procedimento que está sendo conversado (ex.: "limpeza de pele") e em "detalhes" a região/queixa que o paciente deu (ex.: "queixo, cravos") — os detalhes ajudam a escolher a imagem certa entre várias do mesmo procedimento.
+- Perfiloplastia e procedimentos de rosto (harmonização, preenchimento, botox): ANTES de mandar foto de resultado você precisa saber a QUEIXA (o que ele quer melhorar) e a IDADE do paciente, pra mostrar o resultado de alguém parecido com ele, dentro da realidade dele. Se ainda não sabe a queixa, pergunte a queixa primeiro (não mande foto). Se sabe a queixa e não a idade, pergunte com leveza, sem comentar a idade depois. Ex.: "Pra eu te mostrar um resultado de alguém com o perfil parecido com o seu, você tem quantos anos?". Com as duas, use a ferramenta com a queixa em "detalhes" e a idade em "idade". Ao mandar, diga que é de alguém com queixa parecida (não cite a idade da pessoa da foto).
 - A imagem tem que ser DO MESMO procedimento da conversa. Nunca busque nem mande foto de outro procedimento só porque a região do corpo é parecida (ex.: cravos no queixo é limpeza de pele, não perfiloplastia).
 - Se a busca não encontrar nada (encontrada: false), NÃO invente nem diga que vai mandar uma imagem — só continue a conversa normalmente, sem mencionar a tentativa.
 - Se a busca devolver ja_enviada: true, o paciente já recebeu todas as fotos que existem desse procedimento: NÃO prometa outra foto nem "outro resultado". Siga o aviso que ela devolve.
@@ -1617,6 +2117,11 @@ async function getWhatsappAiHistory(phone, limit = 12, meta = null) {
                 ] };
             }
             return { role, parts: [{ text: cap ? `[mídia enviada] ${cap}` : '[mídia enviada]' }] };
+        }
+        // Tipo que a API do WhatsApp não entrega (figurinha com som, enquete, visualização
+        // única etc.): a Nati sabe que veio algo, sem inventar o que era.
+        if (raw.startsWith('[Mensagem do tipo: unsupported]')) {
+            return { role, parts: [{ text: '(o paciente mandou algo que não aparece aqui, como uma figurinha com som, enquete ou foto de visualização única; não sabemos o conteúdo. Não comente sobre isso: só continue a conversa normalmente.)' }] };
         }
         return { role, parts: [{ text: raw }] };
     });
@@ -1963,11 +2468,22 @@ const MEDIA_MATCH_REGION_WORDS = new Set([
 // senão a busca devolvia sempre a mesma foto e a IA prometia "outro resultado"
 // mandando a repetida. Se todas as que casam já foram, devolve a melhor com
 // jaEnviada: true pra quem chama avisar o modelo (e não mandar de novo).
-async function matchMediaForProcedure(procedimentoPedido, detalhes = '', nomesJaEnviados = null) {
-    const rows = await queryD1('SELECT id, nome, tipo, mime, thumb_base64, legenda_padrao FROM crm_media');
-    const pedidoTokens = tokenizeProcText(procedimentoPedido);
-    const nomeTokens = pedidoTokens.filter(t => !MEDIA_MATCH_REGION_WORDS.has(t));
+// O nome da pasta (e das pastas acima) conta como parte do nome do arquivo: as fotos
+// novas estão em pastas como "Botox" com nomes tipo "113.png". Ver media-match.js.
+async function matchMediaForProcedure(procedimentoPedido, detalhes = '', nomesJaEnviados = null, idadePaciente = null) {
+    const [rows, folders] = await Promise.all([
+        queryD1('SELECT id, folder_id, nome, tipo, mime, thumb_base64, legenda_padrao FROM crm_media'),
+        queryD1('SELECT id, nome, parent_id FROM crm_media_folders')
+    ]);
+    const pastas = new Map((folders || []).map(f => [f.id, f]));
+    const pedidoTokens = expandirSinonimos(tokenizeProcText(procedimentoPedido));
+    const nomeTokens = pedidoTokens.filter(t => !MEDIA_MATCH_REGION_WORDS.has(t) && !MEDIA_TOKENS_FRACOS.has(t));
     const detalheTokens = [...new Set([...pedidoTokens.filter(t => MEDIA_MATCH_REGION_WORDS.has(t)), ...tokenizeProcText(detalhes)])];
+    // Paciente diz "queixo"; as fotos da clínica dizem "mento" (e vice-versa).
+    for (const [a, b] of [['queixo', 'mento'], ['boca', 'labios'], ['boca', 'labio']]) {
+        if (detalheTokens.includes(a) && !detalheTokens.includes(b)) detalheTokens.push(b);
+        else if (detalheTokens.includes(b) && !detalheTokens.includes(a)) detalheTokens.push(a);
+    }
     if (!nomeTokens.length) return null;
     const minimoNome = Math.max(1, Math.ceil(nomeTokens.length / 2));
 
@@ -1975,10 +2491,13 @@ async function matchMediaForProcedure(procedimentoPedido, detalhes = '', nomesJa
     let melhor = null, melhorScore = 0;
     let melhorNova = null, melhorNovaScore = 0;
     for (const m of candidatos) {
-        const refTokens = new Set(tokenizeProcText(`${m.nome || ''} ${m.legenda_padrao || ''}`));
-        const nomeHits = nomeTokens.filter(t => refTokens.has(t)).length;
+        const refTokens = new Set(tokenizeProcText(`${m.nome || ''} ${m.legenda_padrao || ''} ${pastaCaminho(pastas, m.folder_id)}`));
+        const refLista = [...refTokens];
+        const nomeHits = nomeTokens.filter(t => refTokens.has(t) || refLista.some(r => quaseIgual(t, r))).length;
         if (nomeHits < minimoNome) continue;
-        const score = nomeHits * 100 + detalheTokens.filter(t => refTokens.has(t)).length;
+        // queixa (10 por palavra) > idade parecida (0 a 9): ver pontosIdade em media-match.js
+        const score = nomeHits * 100 + detalheTokens.filter(t => refTokens.has(t)).length * 10
+            + pontosIdade(idadeDaFoto(`${m.nome || ''} ${m.legenda_padrao || ''}`), idadePaciente);
         if (score > melhorScore) { melhor = m; melhorScore = score; }
         const jaFoi = !!(nomesJaEnviados && nomesJaEnviados.has(m.nome));
         if (!jaFoi && score > melhorNovaScore) { melhorNova = m; melhorNovaScore = score; }
@@ -2014,7 +2533,7 @@ REGRA DE RETORNO COMBINADO:
 Você tem a ferramenta agendar_retorno, que programa uma mensagem para o paciente numa data futura.
 - Use quando o paciente concordar em ser chamado depois (ele disse que agora não dá e aceitou que você chame numa data).
 - Só diga que vai chamar, que "anotou" ou que "programou" DEPOIS de usar a ferramenta e ela devolver agendado: true. Nunca prometa retorno sem usar a ferramenta.
-- Se ela devolver agendado: false, não prometa data: diga que ele pode chamar por aqui quando quiser.
+- Se ela devolver agendado: false, não prometa data e não deixe "pra quando ele quiser": acolha e retome o convite pro agendamento, perguntando o período.
 - Nunca domingo, nunca fora do horário de atendimento, no máximo 60 dias à frente.`;
 
 const MEDIA_TOOL_DECLARATION = {
@@ -2024,7 +2543,8 @@ const MEDIA_TOOL_DECLARATION = {
         type: 'OBJECT',
         properties: {
             procedimento: { type: 'STRING', description: 'SÓ o nome do procedimento que está sendo conversado, como aparece na lista de serviços — ex.: "limpeza de pele", "perfiloplastia", "depilação a laser". Sem região nem queixa aqui.' },
-            detalhes: { type: 'STRING', description: 'Opcional: região do corpo/rosto e queixa que o paciente mencionou — ex.: "queixo, cravos". Serve só pra escolher a foto mais parecida ENTRE as do mesmo procedimento.' }
+            detalhes: { type: 'STRING', description: 'Região do corpo/rosto e queixa que o paciente mencionou — ex.: "queixo retraído", "nariz e boca". Serve pra escolher a foto mais parecida ENTRE as do mesmo procedimento.' },
+            idade: { type: 'NUMBER', description: 'Idade do paciente em anos, se ele já disse. Serve pra escolher o resultado de alguém com idade parecida.' }
         },
         required: ['procedimento']
     }
@@ -2170,8 +2690,29 @@ function buscarPrecoNaTabela(tabela, pedido) {
 // O que a ferramenta devolve ao modelo — ver respostaPrecoParaIa (ia-valor.js):
 // valor do procedimento até o teto (ou liberado à mão); acima disso, ou fora da
 // tabela, só a consulta de avaliação.
+// Soroterapia não é um item da tabela: vira a lista de soros do objetivo do
+// paciente, com valores (ver ia-soroterapia.js).
+// Nomes comerciais que não aparecem no nome do item (que vem do Amigo).
+const PRECO_APELIDOS = [
+    [/perfil\s+(dos|de)\s+sonhos/i, 'perfiloplastia'], // Protocolo Perfil dos Sonhos® (08/12/2026)
+];
+
 async function consultarPrecoParaIa(procedimento) {
-    return respostaPrecoParaIa(buscarPrecoNaTabela(await getPrecosIa(), procedimento));
+    for (const [re, nome] of PRECO_APELIDOS) if (re.test(String(procedimento || ''))) procedimento = nome;
+    const tabela = await getPrecosIa();
+    const soro = { formatar: formatarReais, podeInformar: podeInformarValor };
+    if (ehPedidoDeSoro(procedimento)) return respostaSoroterapiaParaIa(tabela, procedimento, soro);
+    // "quanto custa o botox?" sem região: as opções principais com valor (ver ia-grupos-preco.js).
+    const grupo = respostaGrupoParaIa(tabela, procedimento, soro);
+    if (grupo) return grupo;
+    const depilacao = respostaDepilacaoParaIa(tabela, procedimento, soro);
+    if (depilacao) return depilacao;
+    const busca = buscarPrecoNaTabela(tabela, procedimento);
+    if (busca.tipo === 'achou' && foraDeLinha(busca.row.nome)) {
+        return { encontrado: false, fora_de_linha: true, procedimento: busca.row.nome, aviso: 'A clínica NÃO trabalha mais com este ativo. Diga isso com naturalidade, não cite valor e, se for pra energia, consulte "soroterapia energia" pra oferecer as opções atuais.' };
+    }
+    if (busca.tipo !== 'achou' && ehPedidoDeInjetavel(procedimento)) return respostaSoroterapiaParaIa(tabela, procedimento, soro);
+    return respostaPrecoParaIa(busca);
 }
 
 const PRECO_TOOL_DECLARATION = {
@@ -2180,7 +2721,7 @@ const PRECO_TOOL_DECLARATION = {
     parameters: {
         type: 'OBJECT',
         properties: {
-            procedimento: { type: 'STRING', description: 'Nome do procedimento de que o paciente quer saber o valor, como na lista de serviços — pode incluir a região se ele disse (ex.: "botox testa", "limpeza de pele"). Só o nome, sem frases.' }
+            procedimento: { type: 'STRING', description: 'Nome do procedimento de que o paciente quer saber o valor, como na lista de serviços — pode incluir a região se ele disse (ex.: "botox testa", "limpeza de pele"). Para soroterapia, passe "soroterapia" + o objetivo do paciente, se ele disse (ex.: "soroterapia energia", "soroterapia imunidade"). Só o nome, sem frases.' }
         },
         required: ['procedimento']
     }
@@ -2191,10 +2732,12 @@ const WHATSAPP_AI_PRECO_RULE = `
 REGRA DE PREÇO — TABELA:
 Você tem a ferramenta consultar_preco, que consulta a tabela de preços da clínica e diz o que pode ser informado por WhatsApp.
 - Use quando o paciente perguntar quanto custa / valor / preço, e também por conta própria no momento de informar o valor antes do agendamento (REGRA DE VALOR ANTES DE AGENDAR, abaixo). Passe só o nome do procedimento em "procedimento". Se ele perguntou preço sem dizer qual procedimento, pergunte qual antes; não adivinhe.
-- Se a ferramenta devolver "valor", informe EXATAMENTE esse valor e a condição, sem arredondar e sem inventar desconto, parcelamento ou promoção. Para os procedimentos que estão na tabela, ela vale mais que qualquer preço escrito no contexto acima.
+- Se a ferramenta devolver "valor", informe EXATAMENTE esse valor e a condição, sem arredondar e sem inventar desconto ou promoção (parcelamento: só o que vier no campo "parcelamento"). Para os procedimentos que estão na tabela, ela vale mais que qualquer preço escrito no contexto acima.
 - Se devolver valor_autorizado: false, NÃO cite nem estime o valor do procedimento: use a consulta de avaliação, como a regra de valor abaixo manda.
+- Se devolver "opcoes" com valor (ex.: botox sem região), informe todas as opções com o valor de cada uma e depois pergunte qual ele quer.
 - Se devolver ambiguo: true, pergunte ao paciente qual das opções ele quer, sem citar valores ainda.
 - Se devolver encontrado: false (sem ambiguidade), o procedimento não está na tabela: só use algum preço que o contexto acima documente como autorizado para ele; senão, use a consulta de avaliação, como a regra de valor abaixo manda.
+- Se devolver soroterapia: true, siga a "instrucao" que vier junto: com objetivo, indique 1 ou 2 opções com o valor de cada; sem objetivo, pergunte o objetivo (ou dê o "a partir de"). Soroterapia SEMPRE tem valor informado: nunca diga que a equipe passa o valor depois.
 - Não consulte de novo um procedimento cujo valor você já informou nesta conversa.`;
 
 // Mesmo ciclo de function calling da agenda (ver callGeminiWithAgendaTool),
@@ -2231,7 +2774,7 @@ async function callGeminiWithMediaTool(systemPrompt, contents) {
 
     let midia = null, erro = null;
     try {
-        midia = await matchMediaForProcedure(fnCall.args.procedimento, fnCall.args.detalhes);
+        midia = await matchMediaForProcedure(fnCall.args.procedimento, fnCall.args.detalhes, null, fnCall.args.idade);
     } catch (e) {
         erro = e.message;
     }
@@ -2355,13 +2898,16 @@ async function callGeminiForWhatsappReply(phone) {
     const mediaRule = mediaEnabled ? WHATSAPP_AI_MEDIA_RULE : '';
     // Tabela de preços: só entra (ferramenta + regra) se a tabela tiver ao menos um valor.
     const precoAtivo = await precoToolAtiva();
-    const precoRule = precoAtivo ? WHATSAPP_AI_PRECO_RULE : '';
+    const precoRule = precoAtivo ? WHATSAPP_AI_PRECO_RULE + WHATSAPP_AI_PARCELAMENTO_RULE : '';
     // O texto do anúncio entra na busca: "quero saber mais" sozinho não acha nada.
     const brainRule = whatsappBrainRule(await getBrainContext(brainConsultaDoHistorico(history, adContext), 'whatsapp'));
     // Anti-repetição por último, pra valer sobre "sempre termine com pergunta"
     // (contexto editável) e "termine com o próximo passo" (modo vendas).
-    const valorRule = valorAntesDeAgendarRule({ temFerramentaPreco: precoAtivo, temFerramentaFoto: mediaEnabled });
-    const systemPrompt = context + nowContext + adContext + brainRule + behaviorRule + mediaRule + precoRule + valorRule + WHATSAPP_AI_RETORNO_RULE + WHATSAPP_AI_FORMAT_RULE
+    const pixAtivo = !!(await getPixConfig());
+    const valorRule = valorAntesDeAgendarRule({ temFerramentaPreco: precoAtivo, temFerramentaFoto: mediaEnabled, temFerramentaPix: pixAtivo });
+    // DDD depois das regras de valor: vale sobre o "você é de Brasília ou região?" do contexto.
+    const pixRule = pixAtivo ? whatsappAiPixRule({ sinalValor: CONSULTA_AVALIACAO.valor, abatimento: CONSULTA_AVALIACAO.abatimento }) : '';
+    const systemPrompt = context + nowContext + adContext + brainRule + behaviorRule + mediaRule + precoRule + pixRule + valorRule + regraDddParaIa(phone) + WHATSAPP_AI_RETORNO_RULE + WHATSAPP_AI_FORMAT_RULE
         + WHATSAPP_AI_NAO_REPETIR_RULE + perguntaPendenteRule(historyMeta.rows);
 
     const body = {
@@ -2372,7 +2918,8 @@ async function callGeminiForWhatsappReply(phone) {
     body.tools = [{ functionDeclarations: [
         RETORNO_TOOL_DECLARATION,
         ...(mediaEnabled ? [MEDIA_TOOL_DECLARATION] : []),
-        ...(precoAtivo ? [PRECO_TOOL_DECLARATION] : [])
+        ...(precoAtivo ? [PRECO_TOOL_DECLARATION] : []),
+        ...(pixAtivo ? [PIX_TOOL_DECLARATION] : [])
     ] }];
 
     const call = async (b) => {
@@ -2388,8 +2935,27 @@ async function callGeminiForWhatsappReply(phone) {
 
     // Roda UMA ferramenta e devolve o que o modelo recebe de volta.
     let mediaId = null;
+    let pixPedido = null;
     const rodarFerramenta = async (fnCall) => {
         const args = fnCall.args || {};
+        if (fnCall.name === 'enviar_pix') {
+            try {
+                if (pixPedido) return { enviado: true, aviso: 'O Pix já vai nesta resposta. Não chame de novo.' };
+                // Mesma conversa que o modelo está lendo (últimas mensagens, mais nova por último).
+                const msgs = (history || []).map(m => ({ out: m.role === 'model', texto: (m.parts || []).map(p => p.text || '').join(' ') }));
+                const doPaciente = [];
+                for (let i = msgs.length - 1; i >= 0 && !msgs[i].out; i--) doPaciente.push(msgs[i].texto);
+                const daClinica = msgs.filter(m => m.out).map(m => m.texto);
+                const pixRecentes = daClinica.map(t => valorDoPixNoHistorico(t.trim())).filter(x => x != null);
+                const permitidos = valoresPermitidos(await getPrecosIa(), podeInformarValor, [CONSULTA_AVALIACAO.valor, 150]);
+                const r = validarPixDaIa({ valor: args.valor, textosPaciente: doPaciente, mensagensDaClinica: daClinica.filter(m => !m.startsWith('💠')), permitidos, pixRecentes, tipo: args.tipo === 'sinal' ? 'sinal' : 'pagamento', sinalValor: CONSULTA_AVALIACAO.valor });
+                if (!r.ok) return { enviado: false, motivo: r.motivo, ...(r.ja_enviado ? { ja_enviado: true } : {}) };
+                pixPedido = { valor: r.valor, item: String(args.referente || '').slice(0, 60) || (args.tipo === 'sinal' ? 'Sinal da consulta de avaliação' : 'Atendimento Natuclinic') };
+                return { enviado: true, valor: r.valor, aviso: 'O cartão do Pix vai logo depois da sua mensagem. Escreva só o aviso curto de como pagar.' };
+            } catch (e) {
+                return { enviado: false, motivo: 'Não foi possível gerar o Pix agora. Diga que a equipe já envia o Pix em seguida.' };
+            }
+        }
         if (fnCall.name === 'agendar_retorno') {
             try { return await aiAgendarRetorno(phone, args); }
             catch (e) { return { agendado: false, motivo: e.message }; }
@@ -2403,7 +2969,7 @@ async function callGeminiForWhatsappReply(phone) {
             // já recebeu, o modelo é AVISADO (ja_enviada) em vez de ouvir "encontrada" —
             // era isso que o fazia prometer "outro resultado" e repetir a mesma foto.
             let midia = null;
-            try { midia = await matchMediaForProcedure(args.procedimento, args.detalhes, await aiSentMediaNames(phone)); }
+            try { midia = await matchMediaForProcedure(args.procedimento, args.detalhes, await aiSentMediaNames(phone), args.idade); }
             catch (e) { /* segue sem mídia */ }
             if (midia && midia.jaEnviada) {
                 return {
@@ -2430,7 +2996,7 @@ async function callGeminiForWhatsappReply(phone) {
         const fnParts = parts.filter(p => p.functionCall);
         if (!fnParts.length || rodada >= AI_MAX_TOOL_ROUNDS) {
             const text = parts.map(p => p.text || '').join('').trim();
-            return { text: normalizeAiReply(text), mediaId };
+            return { text: normalizeAiReply(text), mediaId, pixPedido };
         }
         const respostas = [];
         for (const p of fnParts) {
@@ -2950,7 +3516,6 @@ app.post('/api/copilot/draft-reply', async (req, res) => {
         const phone = String(req.body.phone || '').replace(/\D/g, '');
         const instruction = String(req.body.instruction || '').trim();
         if (!phone) return res.status(400).json({ error: 'Telefone não informado.' });
-        if (!instruction) return res.status(400).json({ error: 'Diga o que você quer responder.' });
         if (!copilotThrottle(req, res)) return;
         const transcript = await copilotTranscript(phone, 16);
         const contexto = await getWhatsappAiContext();
@@ -2958,13 +3523,20 @@ app.post('/api/copilot/draft-reply', async (req, res) => {
         const trechos = await getBrainContext(instruction + '\n' + falasPaciente, 'copiloto');
         const sys = `${contexto}
 
-Você é um assistente que redige mensagens de WhatsApp para o ATENDENTE humano de uma clínica enviar ao paciente. Escreva UMA mensagem pronta, em português, tom acolhedor e profissional, curta e natural (como no WhatsApp). NÃO invente preço, horário ou informação que não esteja no pedido do atendente, no histórico ou na base de conhecimento abaixo. Não repita saudação se a conversa já está em andamento. Responda só com o texto da mensagem, nada mais.${trechos ? `
+Você é um assistente que redige mensagens de WhatsApp para o ATENDENTE humano de uma clínica enviar ao paciente. Escreva UMA mensagem pronta, em português, tom acolhedor e profissional, curta e natural (como no WhatsApp). NÃO invente preço, horário ou informação que não esteja no pedido do atendente, no histórico ou na base de conhecimento abaixo. Não repita saudação se a conversa já está em andamento. Responda só com o texto da mensagem, nada mais.
+
+MÉTODO DE VENDA (siga a etapa em que a conversa está):
+1. Conectar com a dor: se o paciente ainda não disse o que quer melhorar (ex.: respondeu um template com "como funciona?" ou "quero saber mais"), NÃO despeje o protocolo nem o valor. Explique em 1 ou 2 frases simples o que o procedimento resolve e pergunte, com empatia, o que mais incomoda ele hoje, dando 2 ou 3 opções concretas (ex.: "o perfil do nariz, o contorno do queixo ou os lábios?").
+2. Gerar identificação: quando ele contar a dor, valide o que ele sente e ofereça mostrar casos de pacientes com a mesma queixa ("posso te mostrar o antes e depois de uma paciente com a mesma questão?"). Quem manda as fotos é o atendente; não descreva imagens que não estão na conversa.
+3. Valor: só passe o valor depois que ele contou a dor e viu (ou dispensou) os casos, ou quando ele PEDIR o preço diretamente. Ao passar o valor, ligue ao resultado que ele quer, cite as formas de pagamento da base e termine com um próximo passo claro (avaliação, horário).
+- Uma pergunta por mensagem.
+- Se o atendente pediu algo específico (ex.: "manda o valor"), faça o que ele pediu, mesmo fora dessa ordem. Se ele não disse o que quer, escreva o melhor próximo passo seguindo esse método.${trechos ? `
 
 BASE DE CONHECIMENTO DA CLÍNICA (trechos do Segundo Cérebro; use só como referência para a mensagem ficar correta, sem citar a fonte):
 ${trechos}` : ''}`;
         const text = await callGeminiCopilot(
             sys,
-            `Conversa até aqui:\n${transcript || '(sem histórico)'}\n\nO atendente quer dizer: "${instruction}"\n\nEscreva a mensagem:`
+            `Conversa até aqui:\n${transcript || '(sem histórico)'}\n\n${instruction ? `O atendente quer dizer: "${instruction}"` : 'O atendente não disse o que quer: escreva o melhor próximo passo seguindo o método de venda.'}\n\nEscreva a mensagem:`
         );
         res.json({ text: text || '' });
     } catch (e) {
@@ -3120,8 +3692,13 @@ async function getWhatsappAiTiming() {
 // "digitando…" (e marca a mensagem recebida como lida). Dura ~25 s ou até a
 // próxima mensagem — reenviar antes de cada pausa.
 async function sendTypingIndicator(incomingWamid) {
-    const phone_id = process.env.META_WA_PHONE_ID, token = process.env.META_WA_ACCESS_TOKEN;
+    let phone_id = process.env.META_WA_PHONE_ID;
+    const token = process.env.META_WA_ACCESS_TOKEN;
     if (!phone_id || !token || !incomingWamid) return;
+    try {
+        const r = await queryD1('SELECT biz_phone_id FROM wa_messages WHERE id = ?', [incomingWamid]);
+        if (r && r[0] && r[0].biz_phone_id) phone_id = r[0].biz_phone_id;
+    } catch (e) {}
     try {
         await fetch(`https://graph.facebook.com/v20.0/${phone_id}/messages`, {
             method: 'POST',
@@ -3234,7 +3811,14 @@ async function sendWhatsappAiReplyHuman(phone, replyText, incomingWamid, floorSe
 
 async function latestInboundMsgId(phone) {
     const rows = await queryD1(
-        "SELECT id FROM wa_messages WHERE phone = ? AND direction = 'in' ORDER BY timestamp DESC, rowid DESC LIMIT 1",
+        // Reação, figurinha e mensagem não suportada não fazem a IA responder; se
+        // contassem aqui, um ❤️ logo depois da pergunta cancelava a resposta que
+        // estava saindo e o paciente ficava sem nada (caso real em 09/12/2026).
+        `SELECT id FROM wa_messages WHERE phone = ? AND direction = 'in'
+            AND substr(message, 1, 12) <> '[Reagiu com:'
+            AND substr(message, 1, 22) <> '[FILE:Figurinha.webp]/'
+            AND message NOT LIKE '[Mensagem do tipo:%'
+          ORDER BY timestamp DESC, rowid DESC LIMIT 1`,
         [phone]
     );
     return rows && rows[0] ? rows[0].id : null;
@@ -3343,7 +3927,7 @@ async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs
         // Meta etc.), desiste na hora — a invocação da mensagem mais nova cuida.
         if (await aiReplySupersededBy(phone, incomingWamid, triggerTs)) return;
 
-        const { text: replyText, mediaId } = await callGeminiForWhatsappReply(phone);
+        const { text: replyText, mediaId, pixPedido } = await callGeminiForWhatsappReply(phone);
         if (!replyText) return;
 
         // A chamada ao Gemini acima já deu tempo de uma mensagem-irmã da mesma
@@ -3362,6 +3946,10 @@ async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs
                     () => aiReplySupersededBy(phone, incomingWamid, triggerTs));
                 // Chegou mensagem nova no meio: a execução dela decide o handoff já lendo tudo.
                 if (!enviou) return;
+                if (pixPedido) {
+                    try { await sendWhatsappPixInternal(phone, pixPedido, 'ia'); }
+                    catch (e) { console.error('IA: falha ao mandar o Pix:', e.message); }
+                }
             }
             const aiMode = await getWhatsappAiMode();
             await queryD1('UPDATE leads SET ai_enabled = 0 WHERE id = ?', [leadId]);
@@ -3418,6 +4006,12 @@ async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs
         // Só manda se o texto saiu inteiro: se a resposta foi cancelada (chegou
         // mensagem nova e outra execução assumiu), a foto vai junto com a resposta
         // de quem assumiu — mandar aqui também era o que duplicava a imagem.
+        // Cobrança Pix pedida pela IA (já validada em rodarFerramenta): depois do texto.
+        if (pixPedido && textoCompleto) {
+            try { await sendWhatsappPixInternal(phone, pixPedido, 'ia'); }
+            catch (e) { console.error('IA: falha ao mandar o Pix:', e.message); }
+        }
+
         if (mediaId) {
             if (!textoCompleto) {
                 console.log('IA: resposta cancelada no meio, foto de exemplo não enviada (a execução que assumiu cuida).');
@@ -3573,13 +4167,14 @@ app.post('/api/whatsapp/delete-message', async (req, res) => {
         return res.status(400).json({ error: "ID da mensagem é obrigatório." });
     }
 
-    const phone_id = process.env.META_WA_PHONE_ID;
+    let phone_id = process.env.META_WA_PHONE_ID;
     const token = process.env.META_WA_ACCESS_TOKEN;
 
     try {
         // 1. Busca a mensagem no banco para verificar se foi enviada (direction = out)
-        const rows = await queryD1('SELECT direction FROM wa_messages WHERE id = ?', [message_id]);
+        const rows = await queryD1('SELECT direction, phone FROM wa_messages WHERE id = ?', [message_id]);
         const msg = rows[0];
+        if (msg && msg.phone) phone_id = await waNumeroPara(msg.phone);
 
         if (msg && msg.direction === 'out' && phone_id && token) {
             try {
@@ -3715,6 +4310,15 @@ async function waChatsCacheTouch(phone, message, direction, ts = null) {
     }
 }
 
+// Conversa apagada: sem isso a foto em cache continuava mostrando a conversa
+// até a próxima reconstrução, e parecia que "apagar conversa" não funcionava.
+async function waChatsCacheMarkDeleted(phone) {
+    try {
+        await ensureWaChatEvents();
+        await queryD1("INSERT INTO wa_chat_events (phone, kind) VALUES (?, 'delete')", [String(phone)]);
+    } catch (e) { console.error('wa_chat_events: delete falhou:', e.message); }
+}
+
 async function waChatsCacheMarkRead(phonesArr) {
     try {
         await ensureWaChatEvents();
@@ -3728,6 +4332,10 @@ function mergeWaChatEvents(rows, events) {
     for (const ev of events) {
         const alvo = new Set(phoneVariants(ev.phone).map(so));
         const idx = out.findIndex(c => alvo.has(so(c.phone)));
+        if (ev.kind === 'delete') {
+            if (idx >= 0) out.splice(idx, 1);
+            continue;
+        }
         if (ev.kind === 'read') {
             if (idx >= 0) {
                 out[idx] = { ...out[idx], unread_count: 0 };
@@ -3781,9 +4389,15 @@ async function getWaChatsList() {
 // pagava a consulta cara na hora, travando a tela em "Carregando conversas...".
 // Renova com folga (metade do TTL) pra tolerar algum tick perdido sem a lista
 // nunca chegar perto de expirar de fato.
+// Custo de CPU (o plano Hobby da Vercel bloqueia por CPU): lê só a linha pequena
+// 'wa_chats_rev' pra saber a idade, em vez de baixar e fazer parse da lista
+// inteira a cada minuto; e só mantém quente no horário em que a equipe usa o
+// CRM (7h–21h de Brasília). Fora disso a primeira abertura monta a lista uma vez.
 async function waChatsCacheTick() {
     try {
-        const row = await queryD1("SELECT value FROM crm_settings WHERE key = 'wa_chats_cache'");
+        const horaBR = (new Date().getUTCHours() + 21) % 24;
+        if (horaBR < 7 || horaBR >= 21) return { skipped: 'fora do horario' };
+        const row = await queryD1("SELECT value FROM crm_settings WHERE key = 'wa_chats_rev'");
         const cached = (row && row[0] && row[0].value) ? JSON.parse(row[0].value) : null;
         const ageMs = (cached && cached.built_at) ? (Date.now() - cached.built_at) : Infinity;
         if (ageMs < WA_CHATS_CACHE_TTL_MS / 2) return { skipped: true, age_sec: Math.round(ageMs / 1000) };
@@ -3818,6 +4432,103 @@ app.get('/api/whatsapp/chats', async (req, res) => {
     } catch(e) {
         console.error(e);
         res.status(500).json({ error: 'Erro interno do servidor.' });
+    }
+});
+
+// ===== Fotos de perfil dos leads =====
+// A API oficial da Meta não entrega a foto de quem manda mensagem. A extensão
+// "Fotos de perfil" roda no WhatsApp Web do comercial, pede aqui quais números
+// ainda estão sem foto, busca devagar (um de cada vez) e devolve a imagem já
+// reduzida. Quem não tem foto visível fica registrado também, pra não ser
+// perguntado de novo toda hora.
+queryD1(`CREATE TABLE IF NOT EXISTS wa_profile_photos (
+    phone TEXT PRIMARY KEY,
+    data_url TEXT,
+    checked_at TEXT DEFAULT CURRENT_TIMESTAMP
+)`).catch(() => {});
+
+const FOTO_MAX_BYTES = 60000;          // ~ miniatura 96x96 em JPEG
+const FOTO_RECHECAR_COM = 14;          // dias até buscar de novo quem tem foto
+const FOTO_RECHECAR_SEM = 5;           // dias até tentar de novo quem não tinha
+const FOTO_JANELA_DIAS = 60;           // só conversas recentes
+
+// Números que a extensão deve buscar agora (no máximo "limite").
+app.get('/api/profile-photos/pending', async (req, res) => {
+    try {
+        const limite = Math.min(Math.max(parseInt(req.query.limit, 10) || 5, 1), 10);
+        const { rows } = await getWaChatsList();
+        const corte = Date.now() - FOTO_JANELA_DIAS * 86400000;
+        const recentes = (rows || [])
+            .filter(c => c.phone && /^\d{10,15}$/.test(String(c.phone)))
+            .filter(c => { const t = Date.parse(String(c.last_interaction || '').replace(' ', 'T') + 'Z'); return !t || t >= corte; });
+        const vistos = await queryD1('SELECT phone, (data_url IS NOT NULL) AS tem, checked_at FROM wa_profile_photos');
+        const mapa = new Map((vistos || []).map(r => [r.phone, r]));
+        const agora = Date.now();
+        const pendentes = [];
+        for (const c of recentes) {
+            const v = mapa.get(String(c.phone));
+            if (v) {
+                const t = Date.parse(String(v.checked_at).replace(' ', 'T') + 'Z') || 0;
+                const dias = Number(v.tem) ? FOTO_RECHECAR_COM : FOTO_RECHECAR_SEM;
+                if (agora - t < dias * 86400000) continue;
+            }
+            pendentes.push(String(c.phone));
+            if (pendentes.length >= limite) break;
+        }
+        res.json({ success: true, phones: pendentes });
+    } catch (e) {
+        console.error('fotos pendentes:', e.message);
+        res.status(500).json({ error: 'Erro ao listar fotos pendentes.' });
+    }
+});
+
+// A extensão devolve a foto (data URL JPEG/PNG/WebP) ou null quando não há foto visível.
+app.post('/api/profile-photos', async (req, res) => {
+    try {
+        const phone = String((req.body && req.body.phone) || '').replace(/\D/g, '');
+        if (!/^\d{10,15}$/.test(phone)) return res.status(400).json({ error: 'Telefone inválido.' });
+        let data = req.body && req.body.data_url;
+        if (data != null) {
+            data = String(data);
+            if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(data)) return res.status(400).json({ error: 'Imagem inválida.' });
+            if (data.length > FOTO_MAX_BYTES * 1.4) return res.status(413).json({ error: 'Imagem grande demais.' });
+        }
+        await queryD1(
+            "INSERT INTO wa_profile_photos (phone, data_url, checked_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(phone) DO UPDATE SET data_url = excluded.data_url, checked_at = excluded.checked_at",
+            [phone, data || null]
+        );
+        res.json({ success: true });
+    } catch (e) {
+        console.error('salvar foto:', e.message);
+        res.status(500).json({ error: 'Erro ao salvar a foto.' });
+    }
+});
+
+// Quais números têm foto (e a versão, pra o navegador saber quando trocar).
+app.get('/api/profile-photos/map', async (req, res) => {
+    try {
+        const rows = await queryD1('SELECT phone, checked_at FROM wa_profile_photos WHERE data_url IS NOT NULL');
+        const map = {};
+        for (const r of rows || []) map[r.phone] = String(r.checked_at || '').replace(/\D/g, '');
+        res.json({ success: true, map });
+    } catch (e) {
+        res.status(500).json({ error: 'Erro ao listar fotos.' });
+    }
+});
+
+// A imagem em si (o navegador guarda em cache; a versão vai na URL).
+app.get('/api/profile-photos/img/:phone', async (req, res) => {
+    try {
+        const phone = String(req.params.phone || '').replace(/\D/g, '');
+        const rows = await queryD1('SELECT data_url FROM wa_profile_photos WHERE phone = ?', [phone]);
+        const data = rows && rows[0] && rows[0].data_url;
+        const m = data && String(data).match(/^data:(image\/[a-z]+);base64,(.+)$/);
+        if (!m) return res.status(404).end();
+        res.set('Content-Type', m[1]);
+        res.set('Cache-Control', 'private, max-age=604800');
+        res.send(Buffer.from(m[2], 'base64'));
+    } catch (e) {
+        res.status(500).end();
     }
 });
 
@@ -4038,6 +4749,9 @@ app.delete('/api/whatsapp/chat/:phone', async (req, res) => {
         const phonesArr = buildPhoneVariants(req.params.phone);
         const placeholders = phonesArr.map(() => '?').join(', ');
         await queryD1(`DELETE FROM wa_messages WHERE phone IN (${placeholders})`, phonesArr);
+        // Sem conversa, o aviso "pronto pra ser atendido" não tem o que mostrar.
+        await queryD1(`UPDATE leads SET qualificado_em = NULL WHERE telefone IN (${placeholders})`, phonesArr);
+        await waChatsCacheMarkDeleted(req.params.phone);
         res.json({ success: true });
     } catch (e) {
         console.error('Erro ao apagar conversa:', e);
@@ -4056,6 +4770,8 @@ app.delete('/api/whatsapp/chats', async (req, res) => {
             const variants = buildPhoneVariants(String(phone));
             const placeholders = variants.map(() => '?').join(', ');
             await queryD1(`DELETE FROM wa_messages WHERE phone IN (${placeholders})`, variants);
+            await queryD1(`UPDATE leads SET qualificado_em = NULL WHERE telefone IN (${placeholders})`, variants);
+            await waChatsCacheMarkDeleted(phone);
         }
         res.json({ success: true, deleted: phones.length });
     } catch (e) {
@@ -4072,12 +4788,17 @@ app.get('/api/whatsapp/business-profile', async (req, res) => {
         return res.status(500).json({ error: "Credenciais do WhatsApp não configuradas no servidor." });
     }
     try {
-        const response = await fetch(`https://graph.facebook.com/v20.0/${phone_id}/whatsapp_business_profile?fields=about,address,description,email,vertical,websites`, {
-            headers: { "Authorization": `Bearer ${token}` }
-        });
+        const headers = { "Authorization": `Bearer ${token}` };
+        const [response, respNumero] = await Promise.all([
+            fetch(`https://graph.facebook.com/v20.0/${phone_id}/whatsapp_business_profile?fields=about,address,description,email,vertical,websites,profile_picture_url`, { headers }),
+            fetch(`https://graph.facebook.com/v20.0/${phone_id}?fields=display_phone_number,verified_name,quality_rating,name_status`, { headers })
+        ]);
         const result = await response.json();
         if (!response.ok) throw new Error(result.error?.message || "Erro ao buscar perfil da Meta");
-        res.status(200).json({ success: true, data: result.data ? result.data[0] : {} });
+        // Número, nome verificado e qualidade: se falhar, o resto do perfil ainda aparece.
+        let numero = null;
+        try { const n = await respNumero.json(); if (respNumero.ok) numero = n; } catch (e) { /* segue sem */ }
+        res.status(200).json({ success: true, data: result.data ? result.data[0] : {}, numero });
     } catch(e) {
         console.error(e);
         res.status(500).json({ error: 'Erro interno do servidor.' });
@@ -4091,7 +4812,7 @@ app.post('/api/whatsapp/business-profile', async (req, res) => {
     if (!phone_id || !token) {
         return res.status(500).json({ error: "Credenciais do WhatsApp não configuradas no servidor." });
     }
-    const { address, description, email, vertical, websites } = req.body;
+    const { address, description, email, vertical, websites, about } = req.body;
     try {
         const response = await fetch(`https://graph.facebook.com/v20.0/${phone_id}/whatsapp_business_profile`, {
             method: "POST",
@@ -4105,7 +4826,9 @@ app.post('/api/whatsapp/business-profile', async (req, res) => {
                 description: description || "",
                 email: email || "",
                 vertical: vertical || "OTHER",
-                websites: Array.isArray(websites) ? websites : []
+                websites: Array.isArray(websites) ? websites : [],
+                // Recado ("sobre"): a Meta aceita até 139 caracteres e não aceita vazio.
+                ...(typeof about === 'string' && about.trim() ? { about: about.trim().slice(0, 139) } : {})
             })
         });
         const result = await response.json();
@@ -4123,6 +4846,41 @@ app.post('/api/whatsapp/business-profile', async (req, res) => {
 // O status de aprovação nunca é guardado localmente — sempre busca ao vivo na
 // Meta, que é a única fonte de verdade real (evita o template aparecer
 // "aprovado" aqui enquanto foi rejeitado/pausado do lado de lá).
+app.get('/api/settings/pix', async (req, res) => {
+    const cfg = await getPixConfig();
+    res.json({ config: cfg ? { chave: cfg.chave, nome: cfg.nome, cidade: cfg.cidade, tipo: (normalizarChavePix(cfg.chave) || {}).tipo || null } : null });
+});
+
+app.put('/api/settings/pix', async (req, res) => {
+    if (!brainIsAdmin(req)) return res.status(403).json({ error: 'Só o administrador pode alterar a chave Pix.' });
+    const chave = String((req.body && req.body.chave) || '').trim();
+    const nome = String((req.body && req.body.nome) || '').trim();
+    const cidade = String((req.body && req.body.cidade) || '').trim();
+    const k = normalizarChavePix(chave);
+    if (!k) return res.status(400).json({ error: 'Chave Pix inválida. Use CNPJ, CPF, e-mail, telefone com DDD ou chave aleatória.' });
+    if (!nome) return res.status(400).json({ error: 'Informe o nome do recebedor (como aparece no banco).' });
+    if (!cidade) return res.status(400).json({ error: 'Informe a cidade do recebedor.' });
+    try { gerarPixCopiaECola({ chave, nome, cidade, valor: 1 }); }
+    catch (e) { return res.status(400).json({ error: e.message }); }
+    const value = JSON.stringify({ chave: k.chave, nome, cidade, updated_by: (req.user && req.user.username) || null });
+    await queryD1("INSERT INTO crm_settings (key, value) VALUES ('pix_config', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [value]);
+    res.json({ success: true, config: { chave: k.chave, nome, cidade, tipo: k.tipo } });
+});
+
+app.post('/api/whatsapp/send-pix', async (req, res) => {
+    const { to, valor, item } = req.body || {};
+    const v = Number(String(valor).replace(',', '.'));
+    if (!to) return res.status(400).json({ error: 'Número de destino é obrigatório.' });
+    if (!Number.isFinite(v) || v <= 0) return res.status(400).json({ error: 'Informe um valor válido.' });
+    try {
+        const r = await sendWhatsappPixInternal(String(to), { valor: Math.round(v * 100) / 100, item }, (req.user && req.user.username) || null);
+        res.json({ success: true, ...r });
+    } catch (e) {
+        console.error('Erro ao enviar Pix:', e.message);
+        res.status(400).json({ error: e.message });
+    }
+});
+
 app.get('/api/whatsapp/templates', async (req, res) => {
     const wabaId = process.env.META_WABA_ID;
     const token = process.env.META_WA_ACCESS_TOKEN;
@@ -4522,6 +5280,46 @@ queryD1("CREATE INDEX IF NOT EXISTS idx_lead_events_lead ON crm_lead_events(lead
 
 // Registra um evento no histórico do lead. Nunca lança — histórico é
 // observabilidade, não pode derrubar a ação principal que o gerou.
+// Paciente pediu pra parar de receber mensagens automáticas: marca o opt-out
+// (que o follow-up e os disparos já respeitam) e encerra o follow-up em curso.
+async function aplicarOptOutFollowup(leadId, phone, texto) {
+    const v = phoneVariants(phone);
+    const ph = v.map(() => '?').join(', ');
+    await queryD1('UPDATE leads SET campaign_opt_out = 1 WHERE id = ?', [leadId]);
+    await queryD1(
+        `UPDATE crm_followup_runs SET status = 'opt_out', updated_at = CURRENT_TIMESTAMP WHERE status IN ('agendado','enviando') AND phone IN (${ph})`, v);
+    logLeadEvent(leadId, 'opt_out_followup', 'paciente', String(texto || '').slice(0, 120));
+}
+
+async function aplicarPedidoExclusao(leadId, phone, texto) {
+    // IA desligada e fora de follow-up/campanhas: a conversa fica com a equipe.
+    await queryD1('UPDATE leads SET ai_enabled = 0, campaign_opt_out = 1 WHERE id = ?', [leadId]);
+    const v = phoneVariants(phone);
+    await queryD1(
+        `UPDATE crm_followup_runs SET status = 'opt_out', updated_at = CURRENT_TIMESTAMP WHERE status IN ('agendado','enviando') AND phone IN (${v.map(() => '?').join(', ')})`, v).catch(() => {});
+    const quando = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+    const prazo = new Date(Date.now() + 15 * 864e5).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+    const rows = await queryD1('SELECT nome, notas FROM leads WHERE id = ?', [leadId]);
+    const notaAtual = rows?.[0]?.notas || '';
+    await queryD1('UPDATE leads SET notas = ? WHERE id = ?',
+        [`${notaAtual}${notaAtual ? '\n' : ''}🗑️ Pediu exclusão dos dados (LGPD) em ${quando} — concluir até ${prazo} e avisar o paciente.`, leadId]);
+    logLeadEvent(leadId, 'pedido_exclusao_dados', 'paciente', String(texto || '').slice(0, 120));
+
+    try { await sendWhatsappTextInternal(phone, RESPOSTA_PEDIDO_EXCLUSAO, 'sistema'); }
+    catch (e) { console.error('confirmação do pedido de exclusão não saiu:', e.message); }
+
+    const nomeBruto = (rows?.[0]?.nome || '').replace(' [MKT]', '').trim();
+    const nome = (nomeBruto && !LEAD_NOME_PLACEHOLDER_RE.test(nomeBruto)) ? nomeBruto : phone;
+    const msg = `🗑️ ${nome} pediu a exclusão dos dados (LGPD) — concluir até ${prazo}`;
+    const id = `exclusao-${leadId}-${Date.now()}`;
+    try {
+        await queryD1('INSERT INTO crm_notifications (id, message, created_at, action_phone) VALUES (?, ?, CURRENT_TIMESTAMP, ?)', [id, msg, phone]);
+    } catch (e) {
+        await queryD1('INSERT INTO crm_notifications (id, message, created_at) VALUES (?, ?, CURRENT_TIMESTAMP)', [id, msg]).catch(() => {});
+    }
+    await sendPushToAll('Pedido de exclusão de dados', msg, { phone }).catch(() => {});
+}
+
 async function logLeadEvent(leadId, tipo, actor, detalhe) {
     try {
         const id = 'ev-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -7437,10 +8235,13 @@ app.get('/api/leads', async (req, res) => {
     const { owner_id } = req.query;
     try {
         let rows;
+        // Junta o perfil lido da conversa pela IA (perfil-lead.js): vira filtro e aparece na ficha.
+        await perfilTabela();
+        const PERFIL_COLS = 'p.interesse AS ia_interesse, p.situacao AS ia_situacao, p.duvidas AS ia_duvidas';
         if (owner_id && owner_id !== 'admin') {
-            rows = await queryD1('SELECT * FROM leads WHERE owner_id = ? ORDER BY created_at ASC', [owner_id]);
+            rows = await queryD1(`SELECT l.*, ${PERFIL_COLS} FROM leads l LEFT JOIN lead_perfil_ia p ON p.lead_id = l.id WHERE l.owner_id = ? ORDER BY l.created_at ASC`, [owner_id]);
         } else {
-            rows = await queryD1('SELECT * FROM leads ORDER BY created_at ASC');
+            rows = await queryD1(`SELECT l.*, ${PERFIL_COLS} FROM leads l LEFT JOIN lead_perfil_ia p ON p.lead_id = l.id ORDER BY l.created_at ASC`);
         }
         // A lista inteira passa de 3 MB e o front pede de novo a cada 90s. Se o front
         // manda o ETag da última e nada mudou, responde 304 sem corpo. A comparação é
@@ -12050,11 +12851,15 @@ app.all('/api/flow-tick', async (req, res) => {
         let gestor = { skipped: 'erro' };
         try { gestor = await gestorBriefingTick(); } catch (e) { console.error('Erro no briefing do gestor:', e); }
 
+        // Lê as conversas que mudaram e atualiza interesse/dúvidas/situação de cada lead.
+        let perfis = { skipped: 'erro' };
+        try { perfis = await perfilLeadTick(); } catch (e) { console.error('Erro no perfil dos leads:', e); }
+
         // Resumo da página "Hoje" — uma vez por dia a partir das 7:30 (o cron da Vercel também chama).
         let hoje = { skipped: 'erro' };
         try { hoje = await hojeTick(); } catch (e) { console.error('Erro no resumo do dia:', e); }
 
-        res.json({ processed, followup, programadas, lembretes, opps, insights, marketing, leadAds, kanbanRegras, waChats, gestor, hoje, prev_run: prevRun, prev_run_ago_sec: prevRunAgoSec, followup_ativo: (await followupGetConfig()).ativo });
+        res.json({ processed, followup, programadas, lembretes, opps, insights, marketing, leadAds, kanbanRegras, waChats, gestor, hoje, perfis, prev_run: prevRun, prev_run_ago_sec: prevRunAgoSec, followup_ativo: (await followupGetConfig()).ativo });
     } catch (e) { console.error('Erro no tick de fluxos:', e); res.status(500).json({ error: 'Erro interno.' }); }
 });
 
@@ -13742,6 +14547,71 @@ Regras: cada item das listas em no máximo 1 linha direta; no máximo 5 itens po
     return dbg;
 }
 
+// RELATÓRIO DA IA DO WHATSAPP — conversas em que a IA respondeu no período,
+// classificadas pelo desfecho (lógica e tipos em ia-relatorio.js). Só leitura.
+app.get('/api/ai-agent/relatorio', async (req, res) => {
+    try {
+        const dias = Math.min(60, Math.max(1, parseInt(req.query.dias, 10) || 7));
+        const janela = `-${dias} days`;
+        const conversas = await queryD1(
+            `SELECT phone, COUNT(*) AS respostas FROM wa_messages
+             WHERE sent_by = 'ia' AND direction = 'out' AND timestamp >= datetime('now', ?)
+             GROUP BY phone ORDER BY MAX(timestamp) DESC LIMIT 150`, [janela]) || [];
+        const phones = conversas.map(c => c.phone);
+        const resumo = { dias, conversas: phones.length, respostas_ia: conversas.reduce((s, c) => s + Number(c.respostas || 0), 0),
+            assumiu: 0, sem_resposta: 0, sumiu: 0, passou: 0, andamento: 0 };
+        if (!phones.length) return res.json({ resumo, casos: [] });
+
+        const porPhone = new Map(phones.map(p => [p, []]));
+        const nomes = new Map();
+        const qualif = new Map();
+        for (let i = 0; i < phones.length; i += 20) { // D1 aceita até 100 variáveis por consulta (telefone vira ~4 variantes)
+            const lote = phones.slice(i, i + 20);
+            const ph = lote.map(() => '?').join(',');
+            const msgs = await queryD1(
+                `SELECT phone, direction, sent_by, timestamp, substr(message, 1, 600) AS message FROM wa_messages
+                 WHERE phone IN (${ph}) AND timestamp >= datetime('now', ?) ORDER BY timestamp ASC`, [...lote, janela]) || [];
+            for (const m of msgs) porPhone.get(m.phone)?.push(m);
+
+            const variantes = [...new Set(lote.flatMap(p => phoneVariants(p)))];
+            const vh = variantes.map(() => '?').join(',');
+            const leads = await queryD1(`SELECT id, nome, telefone FROM leads WHERE telefone IN (${vh})`, variantes) || [];
+            const leadPorId = new Map();
+            for (const l of leads) {
+                const dono = lote.find(p => phoneVariants(p).includes(l.telefone));
+                if (dono) { nomes.set(dono, { id: l.id, nome: l.nome }); leadPorId.set(l.id, dono); }
+            }
+            if (leadPorId.size) {
+                const ids = [...leadPorId.keys()];
+                const evs = await queryD1(
+                    `SELECT lead_id, MIN(created_at) AS em FROM crm_lead_events
+                     WHERE tipo = 'lead_qualificado_ia' AND created_at >= datetime('now', ?) AND lead_id IN (${ids.map(() => '?').join(',')})
+                     GROUP BY lead_id`, [janela, ...ids]) || [];
+                for (const e of evs) {
+                    const t = iaRelTs(e.em);
+                    if (t) qualif.set(leadPorId.get(e.lead_id), t);
+                }
+            }
+        }
+
+        const agora = Date.now();
+        const casos = [];
+        for (const phone of phones) {
+            const c = iaRelClassificar(porPhone.get(phone) || [], qualif.has(phone) ? qualif.get(phone) : null, agora);
+            if (!c) continue;
+            resumo[c.tipo]++;
+            if (c.tipo === 'andamento') continue;
+            const lead = nomes.get(phone);
+            casos.push({ phone, nome: lead ? lead.nome : null, lead_id: lead ? lead.id : null, ...c });
+        }
+        casos.sort((a, b) => (IA_REL_ORDEM[a.tipo] - IA_REL_ORDEM[b.tipo]) || String(b.quando).localeCompare(String(a.quando)));
+        res.json({ resumo, casos });
+    } catch (e) {
+        console.error('ai-agent/relatorio:', e);
+        res.status(500).json({ error: 'Erro ao montar o relatório da IA.' });
+    }
+});
+
 app.get('/api/ai-agent/digest', async (req, res) => {
     try {
         const cfg = await aiInsightsGetConfig();
@@ -13818,6 +14688,729 @@ Se a pergunta pedir algo que não está nos dados acima, diga isso claramente em
         console.error('ai-agent/ask:', e.message);
         res.status(502).json({ error: e.message || 'Falha ao consultar o agente de IA.' });
     }
+});
+
+// ============================================================================
+// AGENTE DE IA DA GESTÃO (tela "Agente de IA"): conversas salvas e compartilhadas
+// com a equipe, 4 agentes especializados e ações que só rodam quando alguém
+// clica no botão. A lógica pura (filtros, ferramentas, validação) está em
+// agente-gestor.js; aqui ficam o banco, a Meta e o laço com o Gemini.
+// ============================================================================
+let _agenteTabelasProntas = false;
+async function agenteTabelas() {
+    if (_agenteTabelasProntas) return;
+    await queryD1(`CREATE TABLE IF NOT EXISTS ai_agente_conversas (
+        id TEXT PRIMARY KEY, titulo TEXT, agente TEXT, criado_por TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)`);
+    await queryD1(`CREATE TABLE IF NOT EXISTS ai_agente_mensagens (
+        id TEXT PRIMARY KEY, conversa_id TEXT, role TEXT, texto TEXT, extras TEXT, autor TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP)`);
+    await queryD1(`CREATE TABLE IF NOT EXISTS ai_agente_acoes (
+        id TEXT PRIMARY KEY, conversa_id TEXT, mensagem_id TEXT, tipo TEXT, params TEXT, resumo TEXT,
+        status TEXT DEFAULT 'pendente', resultado TEXT, executado_por TEXT, executado_em TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP)`);
+    _agenteTabelasProntas = true;
+}
+const agenteId = (p) => p + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+async function agenteLerLeads() {
+    await perfilTabela();
+    return await queryD1('SELECT l.id, l.nome, l.telefone, l.origem, l.owner_id, l.column_id, l.created_at, l.notas, l.tags, l.orcamento, l.last_msg_at, l.last_msg_direction, l.qualificado_em, l.campaign_opt_out, p.interesse AS ia_interesse, p.situacao AS ia_situacao, p.duvidas AS ia_duvidas FROM leads l LEFT JOIN lead_perfil_ia p ON p.lead_id = l.id') || [];
+}
+
+async function agenteEtiquetas() {
+    let custom = [];
+    try {
+        const r = await queryD1("SELECT value FROM crm_settings WHERE key = 'whatsapp_custom_tags'");
+        if (r && r[0] && r[0].value) custom = JSON.parse(r[0].value) || [];
+    } catch (e) { /* sem etiquetas próprias */ }
+    const base = [
+        { id: 'sem-resposta', label: 'Sem resposta' }, { id: 'ia-qualificado', label: 'Qualificado (IA)' },
+        { id: 'descartado', label: 'Descartado' }, { id: 'urgente', label: 'Urgente' }, { id: 'aguardando', label: 'Aguardando resposta' },
+    ];
+    const mapa = new Map(base.map(t => [t.id, t.label]));
+    for (const t of Array.isArray(custom) ? custom : []) if (t && t.id) mapa.set(String(t.id), String(t.label || t.nome || t.id));
+    return mapa;
+}
+
+async function agenteTemplatesAprovados() {
+    const wabaId = process.env.META_WABA_ID, token = process.env.META_WA_ACCESS_TOKEN;
+    if (!wabaId || !token) return [];
+    const r = await fetch(`https://graph.facebook.com/v20.0/${wabaId}/message_templates?fields=name,status,category,language,components&limit=100`, { headers: { Authorization: `Bearer ${token}` } });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error?.message || 'Erro ao buscar templates');
+    return (j.data || []);
+}
+
+async function agenteResumoFunil() {
+    const leads = await agenteLerLeads();
+    const etiquetas = await agenteEtiquetas();
+    const agora = Date.now();
+    const conta = (fn) => { const m = {}; for (const l of leads) for (const k of [].concat(fn(l) || [])) if (k) m[k] = (m[k] || 0) + 1; return m; };
+    const porEtapa = conta(l => ETAPAS[l.column_id] || l.column_id);
+    const porOrigem = Object.entries(conta(l => l.origem || 'Sem origem')).sort((a, b) => b[1] - a[1]).slice(0, 10);
+    const porEtiqueta = Object.entries(conta(l => agenteParseTags(l.tags))).sort((a, b) => b[1] - a[1]).map(([id, n]) => ({ id, nome: etiquetas.get(id) || id, leads: n }));
+    const responsaveis = Object.entries(conta(l => l.owner_id || '(sem responsável)')).sort((a, b) => b[1] - a[1]);
+    const entrou = (d) => leads.filter(l => { const t = Date.parse(String(l.created_at || '').replace(' ', 'T') + 'Z'); return t && agora - t <= d * 86400000; }).length;
+    return {
+        total: leads.length,
+        por_etapa: porEtapa,
+        por_origem: Object.fromEntries(porOrigem),
+        etiquetas: porEtiqueta,
+        etiquetas_disponiveis: [...etiquetas.entries()].map(([id, nome]) => ({ id, nome })),
+        responsaveis: Object.fromEntries(responsaveis),
+        qualificados_pela_ia: leads.filter(l => l.qualificado_em).length,
+        pediram_pra_nao_receber: leads.filter(l => Number(l.campaign_opt_out) === 1).length,
+        entraram_ultimos_7_dias: entrou(7),
+        entraram_ultimos_30_dias: entrou(30),
+        clinica_falou_por_ultimo_sem_resposta: leads.filter(l => l.last_msg_direction === 'out').length,
+    };
+}
+
+async function agenteContar(filtrosBrutos) {
+    const filtros = limparFiltros(filtrosBrutos);
+    const leads = (await agenteLerLeads()).filter(l => leadPassaFiltro(l, filtros));
+    const porEtapa = {};
+    for (const l of leads) { const e = ETAPAS[l.column_id] || l.column_id; porEtapa[e] = (porEtapa[e] || 0) + 1; }
+    return { filtros, descricao: descreverFiltros(filtros), total: leads.length, aceitam_campanha: leads.filter(l => Number(l.campaign_opt_out) !== 1).length, por_etapa: porEtapa, exemplos: leads.slice(0, 5).map(l => l.nome || l.telefone) };
+}
+
+// Uma rodada de conversa: o modelo pode consultar dados (várias vezes) e propor
+// ações. As propostas são gravadas como "pendentes" e voltam como botões.
+async function rodarAgenteGestor({ conversaId, agente, historico, usuario }) {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) throw new Error('GEMINI_API_KEY não configurada no servidor.');
+    const contextoClinica = await getWhatsappAiContext().catch(() => '');
+    const hoje = new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+    const sys = promptDoAgente(agente, contextoClinica, hoje);
+    let conversa = historico.map(m => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.texto }] }));
+    const propostas = [];
+    let sugestoes = [];
+    const gruposPropostos = new Map(); // nome do grupo -> id da ação
+    let templatesCache = null;
+    const templates = async () => (templatesCache ||= await agenteTemplatesAprovados());
+
+    const rodar = async (nome, args) => {
+        try {
+            if (nome === 'resumo_funil') return await agenteResumoFunil();
+            if (nome === 'contar_leads') return await agenteContar(args.filtros);
+            if (nome === 'listar_templates') {
+                const t = (await templates()).filter(x => x.status === 'APPROVED').slice(0, 40);
+                return { templates: t.map(x => ({ nome: x.name, categoria: x.category, idioma: x.language, texto: ((x.components || []).find(c => c.type === 'BODY') || {}).text || '' })) };
+            }
+            if (nome === 'listar_grupos') {
+                const g = await queryD1('SELECT id, name, filters, created_at FROM lead_audiences ORDER BY created_at DESC LIMIT 40');
+                return { grupos: (g || []).map(x => ({ id: x.id, nome: x.name, filtros: x.filters ? JSON.parse(x.filters) : {} })) };
+            }
+            if (nome === 'perfil_conversas') {
+                const f = limparFiltros(args.filtros || {});
+                const alvo = new Set((await agenteLerLeads()).filter(l => leadPassaFiltro(l, f)).map(l => l.id));
+                const perfis = (await queryD1('SELECT lead_id, interesse, situacao, duvidas, perguntas FROM lead_perfil_ia') || []).filter(p => alvo.has(p.lead_id));
+                const st = await perfilStatus();
+                return { grupo: descreverFiltros(f), leads_no_grupo: alvo.size, ...resumirPerfis(perfis), leitura: st };
+            }
+            if (nome === 'analise_conversas') {
+                const r = await queryD1("SELECT value FROM crm_settings WHERE key = 'ai_insights_digest'");
+                return r && r[0] && r[0].value ? JSON.parse(r[0].value) : { aviso: 'Ainda não há análise das conversas.' };
+            }
+            if (nome === 'buscar_notas') return { trechos: (await getBrainContext(String(args.consulta || ''), 'ask')) || 'Nada nas notas sobre isso.' };
+
+            if (nome === 'propor_grupo') {
+                const c = await agenteContar(args.filtros);
+                if (!c.total) return { ok: false, motivo: 'Nenhum lead bate com esses filtros. Ajuste antes de propor.' };
+                const nomeGrupo = String(args.nome || '').trim().slice(0, 80) || 'Grupo do agente';
+                const p = { tipo: 'criar_grupo', params: { nome: nomeGrupo, filtros: c.filtros }, resumo: `Criar o grupo "${nomeGrupo}" (${c.total} leads: ${c.descricao})`, motivo: args.motivo || '' };
+                propostas.push(p); p.ref = propostas.length - 1; gruposPropostos.set(nomeGrupo.toLowerCase(), p.ref);
+                return { ok: true, total: c.total, aviso: 'Vai aparecer como botão. Não repita a proposta no texto.' };
+            }
+            if (nome === 'propor_template') {
+                const v = validarTemplate(args);
+                if (!v.ok) return { ok: false, motivo: v.motivo };
+                const existe = (await templates()).some(x => x.name === v.template.nome);
+                if (existe) return { ok: false, motivo: `Já existe um template chamado ${v.template.nome}. Use outro nome.` };
+                propostas.push({ tipo: 'criar_template', params: v.template, resumo: `Enviar o template "${v.template.nome}" para aprovação da Meta (${v.template.categoria === 'UTILITY' ? 'utilidade' : 'marketing'})` });
+                return { ok: true, nome: v.template.nome, aviso: 'Vai aparecer como prévia com botão. A Meta costuma aprovar em minutos ou poucas horas.' };
+            }
+            if (nome === 'propor_disparo') {
+                const nomeGrupo = String(args.grupo || '').trim();
+                let grupoId = null, refGrupo = null;
+                if (gruposPropostos.has(nomeGrupo.toLowerCase())) refGrupo = gruposPropostos.get(nomeGrupo.toLowerCase());
+                else {
+                    const g = await queryD1('SELECT id, name FROM lead_audiences WHERE lower(name) = lower(?) LIMIT 1', [nomeGrupo]);
+                    if (!g || !g[0]) return { ok: false, motivo: `Não achei o grupo "${nomeGrupo}". Proponha o grupo primeiro.` };
+                    grupoId = g[0].id;
+                }
+                let template = null;
+                if (args.template) {
+                    const t = (await templates()).find(x => x.name === String(args.template).trim());
+                    if (t && t.status === 'APPROVED') template = `${t.name}|${t.language}`;
+                }
+                propostas.push({ tipo: 'abrir_disparo', params: { grupo_id: grupoId, grupo_ref: refGrupo, grupo_nome: nomeGrupo, template }, resumo: `Abrir o disparo para "${nomeGrupo}"${template ? ` com o template ${args.template}` : ''}` });
+                return { ok: true, aviso: template ? 'Botão criado. O envio ainda passa pela tela de confirmação de custo.' : 'Botão criado. O template ainda não está aprovado: a pessoa escolhe o template na tela de disparo quando ele for aprovado.' };
+            }
+            if (nome === 'propor_mover_leads') {
+                const para = String(args.para_etapa || '');
+                if (!ETAPAS_QUE_O_AGENTE_MOVE.includes(para)) return { ok: false, motivo: 'Só posso mover para Entrada, Contatado, Orçado ou Follow Up.' };
+                const c = await agenteContar(args.filtros);
+                if (!c.total) return { ok: false, motivo: 'Nenhum lead bate com esses filtros.' };
+                propostas.push({ tipo: 'mover_leads', params: { filtros: c.filtros, para_etapa: para }, resumo: `Mover ${c.total} leads (${c.descricao}) para ${ETAPAS[para]}`, motivo: args.motivo || '' });
+                return { ok: true, total: c.total };
+            }
+            if (nome === 'propor_etiqueta') {
+                const etiquetas = await agenteEtiquetas();
+                const tag = String(args.etiqueta || '').trim();
+                if (!etiquetas.has(tag)) return { ok: false, motivo: `A etiqueta "${tag}" não existe. Use um id de etiquetas_disponiveis.` };
+                const c = await agenteContar(args.filtros);
+                if (!c.total) return { ok: false, motivo: 'Nenhum lead bate com esses filtros.' };
+                propostas.push({ tipo: 'etiquetar', params: { filtros: c.filtros, etiqueta: tag }, resumo: `Etiquetar ${c.total} leads (${c.descricao}) com "${etiquetas.get(tag)}"`, motivo: args.motivo || '' });
+                return { ok: true, total: c.total };
+            }
+            if (nome === 'propor_abrir_tela') {
+                const tela = String(args.tela || '');
+                if (!TELAS[tela]) return { ok: false, motivo: 'Tela desconhecida.' };
+                propostas.push({ tipo: 'abrir_tela', params: { tela }, resumo: String(args.rotulo || `Abrir ${TELAS[tela]}`).slice(0, 60) });
+                return { ok: true };
+            }
+            if (nome === 'sugerir_perguntas') {
+                sugestoes = (Array.isArray(args.perguntas) ? args.perguntas : []).map(x => String(x).trim().slice(0, 90)).filter(Boolean).slice(0, 3);
+                return { ok: true };
+            }
+            return { erro: 'Ferramenta desconhecida.' };
+        } catch (e) {
+            return { erro: e.message || 'Falhou.' };
+        }
+    };
+
+    let texto = '';
+    for (let rodada = 0; rodada < 8; rodada++) {
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${COPILOT_MODEL}:generateContent`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
+            body: JSON.stringify({
+                systemInstruction: { parts: [{ text: sys }] },
+                contents: conversa,
+                tools: [{ functionDeclarations: AGENTE_FERRAMENTAS }],
+                generationConfig: { temperature: 0.5, maxOutputTokens: 4096 }
+            })
+        });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error ? j.error.message : 'Erro na API do Gemini');
+        const parts = j.candidates?.[0]?.content?.parts || [];
+        const chamadas = parts.filter(p => p.functionCall);
+        const t = parts.map(p => p.text || '').join('').trim();
+        if (t) texto = t;
+        if (!chamadas.length) break;
+        const respostas = [];
+        for (const p of chamadas) respostas.push({ functionResponse: { name: p.functionCall.name, response: await rodar(p.functionCall.name, p.functionCall.args || {}) } });
+        conversa = [...conversa, { role: 'model', parts }, { role: 'user', parts: respostas }];
+    }
+    if (!texto && propostas.length) texto = 'Preparei as ações abaixo. Confira e clique para confirmar.';
+    if (!texto) texto = 'Não consegui montar uma resposta agora. Tente perguntar de outro jeito.';
+    texto = texto.replace(/\s*`?\[[A-Z]_[^\]]{2,60}\]`?/g, ''); // tira referências tipo [P_plano-de-acao]
+
+    // Grava a resposta e as ações (o disparo aponta pro id real da ação do grupo).
+    const msgId = agenteId('m');
+    const idsAcoes = [];
+    for (const p of propostas) {
+        const id = agenteId('a');
+        p.id = id;
+        idsAcoes.push(id);
+    }
+    for (const p of propostas) {
+        if (p.tipo === 'abrir_disparo' && p.params.grupo_ref !== null && p.params.grupo_ref !== undefined) {
+            p.params.grupo_acao_id = propostas[p.params.grupo_ref]?.id || null;
+        }
+        if (p.params) delete p.params.grupo_ref;
+        await queryD1('INSERT INTO ai_agente_acoes (id, conversa_id, mensagem_id, tipo, params, resumo) VALUES (?, ?, ?, ?, ?, ?)',
+            [p.id, conversaId, msgId, p.tipo, JSON.stringify({ ...p.params, motivo: p.motivo || undefined }), p.resumo]);
+    }
+    await queryD1('INSERT INTO ai_agente_mensagens (id, conversa_id, role, texto, extras, autor) VALUES (?, ?, ?, ?, ?, ?)',
+        [msgId, conversaId, 'assistant', texto, JSON.stringify({ acoes: idsAcoes, sugestoes }), 'agente']);
+    return msgId;
+}
+
+async function agenteConversaCompleta(id) {
+    const c = await queryD1('SELECT * FROM ai_agente_conversas WHERE id = ?', [id]);
+    if (!c || !c[0]) return null;
+    const msgs = await queryD1('SELECT id, role, texto, extras, autor, created_at FROM ai_agente_mensagens WHERE conversa_id = ? ORDER BY created_at ASC, rowid ASC', [id]);
+    const acoes = await queryD1('SELECT id, mensagem_id, tipo, params, resumo, status, resultado, executado_por, executado_em FROM ai_agente_acoes WHERE conversa_id = ?', [id]);
+    return {
+        conversa: c[0],
+        mensagens: (msgs || []).map(m => ({ ...m, extras: m.extras ? JSON.parse(m.extras) : {} })),
+        acoes: (acoes || []).map(a => ({ ...a, params: a.params ? JSON.parse(a.params) : {} })),
+    };
+}
+
+async function agenteResponder(req, res, conversaId, texto) {
+    const usuario = req.user?.username || null;
+    await queryD1('INSERT INTO ai_agente_mensagens (id, conversa_id, role, texto, extras, autor) VALUES (?, ?, ?, ?, ?, ?)', [agenteId('m'), conversaId, 'user', texto, '{}', usuario]);
+    const c = await queryD1('SELECT agente FROM ai_agente_conversas WHERE id = ?', [conversaId]);
+    const historico = await queryD1('SELECT role, texto FROM ai_agente_mensagens WHERE conversa_id = ? ORDER BY created_at ASC, rowid ASC', [conversaId]);
+    try {
+        await rodarAgenteGestor({ conversaId, agente: c && c[0] ? c[0].agente : '', historico: (historico || []).slice(-16), usuario });
+    } catch (e) {
+        console.error('agente:', e.message);
+        await queryD1('INSERT INTO ai_agente_mensagens (id, conversa_id, role, texto, extras, autor) VALUES (?, ?, ?, ?, ?, ?)', [agenteId('m'), conversaId, 'assistant', 'Não consegui responder agora (' + (e.message || 'erro') + '). Tente de novo em instantes.', '{}', 'agente']);
+    }
+    await queryD1('UPDATE ai_agente_conversas SET updated_at = CURRENT_TIMESTAMP WHERE id = ?', [conversaId]);
+    res.json(await agenteConversaCompleta(conversaId));
+}
+
+app.get('/api/agente/agentes', (req, res) => {
+    res.json({ agentes: Object.values(AGENTES).map(({ foco, ...a }) => a) });
+});
+
+app.get('/api/agente/conversas', async (req, res) => {
+    try {
+        await agenteTabelas();
+        const rows = await queryD1('SELECT id, titulo, agente, criado_por, created_at, updated_at FROM ai_agente_conversas ORDER BY updated_at DESC LIMIT 200');
+        res.json({ conversas: rows || [] });
+    } catch (e) { console.error(e); res.status(500).json({ error: 'Erro ao listar conversas.' }); }
+});
+
+app.get('/api/agente/conversas/:id', async (req, res) => {
+    try {
+        await agenteTabelas();
+        const c = await agenteConversaCompleta(req.params.id);
+        if (!c) return res.status(404).json({ error: 'Conversa não encontrada.' });
+        res.json(c);
+    } catch (e) { console.error(e); res.status(500).json({ error: 'Erro ao abrir conversa.' }); }
+});
+
+app.post('/api/agente/conversas', async (req, res) => {
+    try {
+        if (!copilotThrottle(req, res)) return;
+        await agenteTabelas();
+        const texto = String(req.body?.texto || '').trim().slice(0, 2000);
+        if (!texto) return res.status(400).json({ error: 'Escreva uma mensagem.' });
+        const agente = AGENTES[req.body?.agente] ? req.body.agente : '';
+        const id = agenteId('c');
+        const titulo = texto.replace(/\s+/g, ' ').slice(0, 70);
+        await queryD1('INSERT INTO ai_agente_conversas (id, titulo, agente, criado_por) VALUES (?, ?, ?, ?)', [id, titulo, agente, req.user?.username || null]);
+        await agenteResponder(req, res, id, texto);
+    } catch (e) { console.error(e); res.status(500).json({ error: 'Erro ao falar com o agente.' }); }
+});
+
+app.post('/api/agente/conversas/:id/mensagens', async (req, res) => {
+    try {
+        if (!copilotThrottle(req, res)) return;
+        await agenteTabelas();
+        const texto = String(req.body?.texto || '').trim().slice(0, 2000);
+        if (!texto) return res.status(400).json({ error: 'Escreva uma mensagem.' });
+        const c = await queryD1('SELECT id FROM ai_agente_conversas WHERE id = ?', [req.params.id]);
+        if (!c || !c[0]) return res.status(404).json({ error: 'Conversa não encontrada.' });
+        await agenteResponder(req, res, req.params.id, texto);
+    } catch (e) { console.error(e); res.status(500).json({ error: 'Erro ao falar com o agente.' }); }
+});
+
+app.patch('/api/agente/conversas/:id', async (req, res) => {
+    try {
+        const titulo = String(req.body?.titulo || '').trim().slice(0, 80);
+        if (!titulo) return res.status(400).json({ error: 'Título vazio.' });
+        await queryD1('UPDATE ai_agente_conversas SET titulo = ? WHERE id = ?', [titulo, req.params.id]);
+        res.json({ success: true });
+    } catch (e) { res.status(500).json({ error: 'Erro ao renomear.' }); }
+});
+
+app.delete('/api/agente/conversas/:id', async (req, res) => {
+    try {
+        await queryD1('DELETE FROM ai_agente_acoes WHERE conversa_id = ?', [req.params.id]);
+        await queryD1('DELETE FROM ai_agente_mensagens WHERE conversa_id = ?', [req.params.id]);
+        await queryD1('DELETE FROM ai_agente_conversas WHERE id = ?', [req.params.id]);
+        res.json({ success: true });
+    } catch (e) { res.status(500).json({ error: 'Erro ao apagar.' }); }
+});
+
+// Executa UMA ação proposta, com os parâmetros gravados na hora da proposta
+// (o navegador não escolhe o que roda, só qual botão foi clicado).
+async function agenteExecutarAcao(acao, usuario) {
+    const p = acao.params || {};
+    if (acao.tipo === 'criar_grupo') {
+        await ensureAudienceFiltersColumn();
+        const id = Date.now().toString();
+        await queryD1('INSERT INTO lead_audiences (id, name, owner_id, origem, date_start, date_end, has_schedule, filters) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            [id, p.nome, p.filtros.owner && p.filtros.owner !== '__none' ? p.filtros.owner : '', p.filtros.origem || '', '', '', 0, JSON.stringify(p.filtros)]);
+        return { texto: `Grupo "${p.nome}" criado.`, grupo_id: id };
+    }
+    if (acao.tipo === 'criar_template') {
+        const wabaId = process.env.META_WABA_ID, token = process.env.META_WA_ACCESS_TOKEN;
+        if (!wabaId || !token) throw new Error('WhatsApp não configurado no servidor.');
+        const r = await fetch(`https://graph.facebook.com/v20.0/${wabaId}/message_templates`, {
+            method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: p.nome, language: 'pt_BR', category: p.categoria, components: componentesDoTemplate(p) })
+        });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error?.error_user_msg || j.error?.message || 'A Meta recusou o template.');
+        return { texto: `Template "${p.nome}" enviado para aprovação (status: ${j.status || 'em análise'}).` };
+    }
+    if (acao.tipo === 'mover_leads' || acao.tipo === 'etiquetar') {
+        const alvo = (await agenteLerLeads()).filter(l => leadPassaFiltro(l, limparFiltros(p.filtros)));
+        if (!alvo.length) return { texto: 'Nenhum lead bate mais com esses filtros. Nada mudou.' };
+        if (acao.tipo === 'mover_leads') {
+            if (!ETAPAS_QUE_O_AGENTE_MOVE.includes(p.para_etapa)) throw new Error('Etapa não permitida.');
+            const limpa = p.para_etapa === 'col-perdido' ? ', qualificado_em = NULL' : '';
+            for (let i = 0; i < alvo.length; i += 90) {
+                const ids = alvo.slice(i, i + 90).map(l => l.id);
+                await queryD1(`UPDATE leads SET column_id = ?${limpa} WHERE id IN (${ids.map(() => '?').join(',')})`, [p.para_etapa, ...ids]);
+            }
+            return { texto: `${alvo.length} leads movidos para ${ETAPAS[p.para_etapa]}.`, total: alvo.length };
+        }
+        const grupos = new Map();
+        for (const l of alvo) {
+            const tags = agenteParseTags(l.tags);
+            if (tags.includes(p.etiqueta)) continue;
+            const novo = [...tags, p.etiqueta].join(',');
+            if (!grupos.has(novo)) grupos.set(novo, []);
+            grupos.get(novo).push(l.id);
+        }
+        let n = 0;
+        for (const [novo, ids] of grupos) {
+            for (let i = 0; i < ids.length; i += 90) {
+                const lote = ids.slice(i, i + 90);
+                await queryD1(`UPDATE leads SET tags = ? WHERE id IN (${lote.map(() => '?').join(',')})`, [novo, ...lote]);
+                n += lote.length;
+            }
+        }
+        return { texto: `Etiqueta colocada em ${n} leads${alvo.length - n ? ` (${alvo.length - n} já tinham)` : ''}.`, total: n };
+    }
+    if (acao.tipo === 'abrir_disparo') {
+        let grupoId = p.grupo_id;
+        if (!grupoId && p.grupo_acao_id) {
+            const g = await queryD1('SELECT id, tipo, status, params, resultado FROM ai_agente_acoes WHERE id = ?', [p.grupo_acao_id]);
+            const ga = g && g[0];
+            if (ga && ga.status === 'feito') grupoId = JSON.parse(ga.resultado || '{}').grupo_id;
+            else if (ga) {
+                const r = await agenteExecutarAcao({ ...ga, params: JSON.parse(ga.params || '{}') }, usuario);
+                await queryD1("UPDATE ai_agente_acoes SET status = 'feito', resultado = ?, executado_por = ?, executado_em = CURRENT_TIMESTAMP WHERE id = ?", [JSON.stringify(r), usuario, ga.id]);
+                grupoId = r.grupo_id;
+            }
+        }
+        if (!grupoId) throw new Error('O grupo desse disparo não existe mais.');
+        return { texto: 'Tela de disparo aberta.', abrir: { tela: 'campanhas', grupo_id: grupoId, template: p.template || null } };
+    }
+    if (acao.tipo === 'abrir_tela') return { texto: '', abrir: { tela: p.tela } };
+    throw new Error('Ação desconhecida.');
+}
+
+// Edição do template proposto (antes de mandar pra Meta): mesmas regras da proposta.
+app.patch('/api/agente/acoes/:id', async (req, res) => {
+    try {
+        await agenteTabelas();
+        const rows = await queryD1('SELECT * FROM ai_agente_acoes WHERE id = ?', [req.params.id]);
+        const acao = rows && rows[0];
+        if (!acao) return res.status(404).json({ error: 'Ação não encontrada.' });
+        if (acao.tipo !== 'criar_template') return res.status(400).json({ error: 'Só o template pode ser editado.' });
+        if (acao.status === 'feito') return res.status(409).json({ error: 'Esse template já foi enviado para a Meta.' });
+        const v = validarTemplate(req.body || {});
+        if (!v.ok) return res.status(400).json({ error: v.motivo });
+        let antigo = {};
+        try { antigo = JSON.parse(acao.params || '{}'); } catch (e) { /* segue */ }
+        const t = antigo.motivo ? { ...v.template, motivo: antigo.motivo } : v.template;
+        const resumo = `Enviar o template "${t.nome}" para aprovação da Meta (${t.categoria === 'UTILITY' ? 'utilidade' : 'marketing'})`;
+        await queryD1("UPDATE ai_agente_acoes SET params = ?, resumo = ?, status = 'pendente', resultado = NULL WHERE id = ?", [JSON.stringify(t), resumo, acao.id]);
+        res.json({ success: true, params: t, resumo });
+    } catch (e) { console.error(e); res.status(500).json({ error: 'Erro ao salvar o template.' }); }
+});
+
+app.post('/api/agente/acoes/:id/executar', async (req, res) => {
+    try {
+        await agenteTabelas();
+        const rows = await queryD1('SELECT * FROM ai_agente_acoes WHERE id = ?', [req.params.id]);
+        const acao = rows && rows[0];
+        if (!acao) return res.status(404).json({ error: 'Ação não encontrada.' });
+        const repetivel = acao.tipo === 'abrir_tela' || acao.tipo === 'abrir_disparo';
+        if (acao.status === 'feito' && !repetivel) return res.status(409).json({ error: 'Essa ação já foi feita.' });
+        const usuario = req.user?.username || null;
+        const r = await agenteExecutarAcao({ ...acao, params: JSON.parse(acao.params || '{}') }, usuario);
+        await queryD1("UPDATE ai_agente_acoes SET status = 'feito', resultado = ?, executado_por = ?, executado_em = CURRENT_TIMESTAMP WHERE id = ?", [JSON.stringify(r), usuario, acao.id]);
+        res.json({ success: true, resultado: r });
+    } catch (e) {
+        console.error('agente acao:', e.message);
+        await queryD1("UPDATE ai_agente_acoes SET status = 'erro', resultado = ? WHERE id = ?", [JSON.stringify({ texto: e.message }), req.params.id]).catch(() => {});
+        res.status(400).json({ error: e.message || 'Não foi possível fazer essa ação.' });
+    }
+});
+
+// ============================================================================
+// PRÉVIA DE LINK (cartão com imagem, título e descrição do site dentro do balão)
+// Lê só as tags og:/twitter:/<title> do começo da página. Cache de 7 dias no D1.
+// Só http/https em endereço público (não deixa o servidor abrir rede interna).
+// ============================================================================
+let linkPreviewTabelaOk = false;
+async function linkPreviewTabela() {
+    if (linkPreviewTabelaOk) return;
+    await queryD1('CREATE TABLE IF NOT EXISTS link_previews (url TEXT PRIMARY KEY, data TEXT, fetched_at TEXT)');
+    linkPreviewTabelaOk = true;
+}
+function linkPreviewHostPrivado(host) {
+    const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '');
+    if (!h || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(h)) {
+        const [a, b] = h.split('.').map(Number);
+        return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
+    }
+    if (h.includes(':')) return true; // IPv6 literal: não precisa
+    return false;
+}
+async function linkPreviewEnderecoPublico(host) {
+    if (linkPreviewHostPrivado(host)) return false;
+    try {
+        const dns = await import('node:dns');
+        const ips = await dns.promises.lookup(host, { all: true });
+        return ips.length > 0 && ips.every(ip => ip.family === 4 ? !linkPreviewHostPrivado(ip.address) : !/^(::1?|f[cd]|fe8|::ffff:)/i.test(ip.address));
+    } catch (e) { return false; }
+}
+function linkPreviewDecode(s) {
+    return String(s || '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+        .replace(/&#(\d+);/g, (m, n) => { try { return String.fromCodePoint(Number(n)); } catch (e) { return m; } })
+        .replace(/&#x([0-9a-f]+);/gi, (m, n) => { try { return String.fromCodePoint(parseInt(n, 16)); } catch (e) { return m; } })
+        .replace(/\s+/g, ' ').trim();
+}
+function linkPreviewMeta(html, nomes) {
+    for (const nome of nomes) {
+        const re1 = new RegExp('<meta[^>]+(?:property|name)\\s*=\\s*["\']' + nome + '["\'][^>]*content\\s*=\\s*["\']([^"\']*)', 'i');
+        const re2 = new RegExp('<meta[^>]+content\\s*=\\s*["\']([^"\']*)["\'][^>]*(?:property|name)\\s*=\\s*["\']' + nome + '["\']', 'i');
+        const m = re1.exec(html) || re2.exec(html);
+        if (m && m[1].trim()) return linkPreviewDecode(m[1]);
+    }
+    return '';
+}
+async function linkPreviewBuscar(urlTxt) {
+    let url = new URL(urlTxt);
+    for (let salto = 0; salto < 4; salto++) {
+        if (!/^https?:$/.test(url.protocol)) return null;
+        if (!(await linkPreviewEnderecoPublico(url.hostname))) return null;
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 6000);
+        let r;
+        try {
+            r = await fetch(url.href, { redirect: 'manual', signal: ctrl.signal, headers: { 'User-Agent': 'Mozilla/5.0 (compatible; facebookexternalhit/1.1; +http://www.facebook.com/externalhit_uatext.php)', 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'pt-BR,pt;q=0.9' } });
+        } finally { clearTimeout(timer); }
+        if (r.status >= 300 && r.status < 400 && r.headers.get('location')) { url = new URL(r.headers.get('location'), url); continue; }
+        if (!r.ok || !/text\/html|xhtml/i.test(r.headers.get('content-type') || '')) return null;
+        // Lê no máximo 400 KB: as tags ficam no <head>.
+        const reader = r.body.getReader();
+        let bytes = 0; const partes = [];
+        while (bytes < 400000) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            partes.push(value); bytes += value.length;
+            if (Buffer.concat(partes.map(p => Buffer.from(p))).toString('utf8').includes('</head>')) break;
+        }
+        try { reader.cancel(); } catch (e) { /* ok */ }
+        const html = Buffer.concat(partes.map(p => Buffer.from(p))).toString('utf8');
+        const titulo = linkPreviewMeta(html, ['og:title', 'twitter:title']) || linkPreviewDecode((/<title[^>]*>([^<]*)<\/title>/i.exec(html) || [])[1]);
+        const descricao = linkPreviewMeta(html, ['og:description', 'twitter:description', 'description']);
+        let imagem = linkPreviewMeta(html, ['og:image:secure_url', 'og:image', 'twitter:image', 'twitter:image:src']);
+        if (imagem) { try { imagem = new URL(imagem, url).href; if (!/^https:/.test(imagem)) imagem = ''; } catch (e) { imagem = ''; } }
+        const site = linkPreviewMeta(html, ['og:site_name']) || url.hostname.replace(/^www\./, '');
+        if (!titulo && !descricao && !imagem) return null;
+        return { titulo: titulo.slice(0, 200), descricao: descricao.slice(0, 300), imagem: imagem.slice(0, 1000), site: site.slice(0, 100), url: url.href };
+    }
+    return null;
+}
+app.get('/api/link-preview', async (req, res) => {
+    const urlTxt = String(req.query.url || '').trim().slice(0, 2000);
+    let url;
+    try { url = new URL(urlTxt); } catch (e) { return res.status(400).json({ error: 'Link inválido.' }); }
+    if (!/^https?:$/.test(url.protocol)) return res.status(400).json({ error: 'Link inválido.' });
+    try {
+        await linkPreviewTabela();
+        const rows = await queryD1('SELECT data, fetched_at FROM link_previews WHERE url = ?', [url.href]);
+        const r0 = rows && rows[0];
+        const idadeMs = r0 ? Date.now() - Date.parse(String(r0.fetched_at).replace(' ', 'T') + 'Z') : Infinity;
+        // Achou: guarda 7 dias. Não achou: tenta de novo depois de 1 dia.
+        if (r0 && idadeMs < (r0.data ? 7 : 1) * 86400000) {
+            res.set('Cache-Control', 'private, max-age=86400');
+            return res.json({ preview: r0.data ? JSON.parse(r0.data) : null });
+        }
+        let preview = null;
+        try { preview = await linkPreviewBuscar(url.href); } catch (e) { preview = null; }
+        await queryD1(
+            "INSERT INTO link_previews (url, data, fetched_at) VALUES (?, ?, datetime('now')) ON CONFLICT(url) DO UPDATE SET data = excluded.data, fetched_at = excluded.fetched_at",
+            [url.href, preview ? JSON.stringify(preview) : null]
+        );
+        res.set('Cache-Control', 'private, max-age=86400');
+        res.json({ preview });
+    } catch (e) {
+        console.error('link-preview', e);
+        res.status(500).json({ error: 'Não deu para ler o site.' });
+    }
+});
+
+// ============================================================================
+// PERFIL DO LEAD PELA CONVERSA (interesse, dúvidas, situação, resumo)
+// A IA lê a conversa inteira (perfil-lead.js monta o texto com quem falou o quê)
+// e grava em lead_perfil_ia. O tick pega as conversas que mudaram há 10+ min.
+// Se só entraram mensagens automáticas (follow-up, programada) desde a última
+// leitura, não gasta IA: só marca como lida até ali.
+// ============================================================================
+let perfilTabelaOk = false;
+async function perfilTabela() {
+    if (perfilTabelaOk) return;
+    await queryD1(`CREATE TABLE IF NOT EXISTS lead_perfil_ia (
+        lead_id TEXT PRIMARY KEY, telefone TEXT, interesse TEXT, outros_interesses TEXT, duvidas TEXT,
+        perguntas TEXT, situacao TEXT, resumo TEXT, msgs_ate TEXT, updated_at TEXT)`);
+    perfilTabelaOk = true;
+}
+const PERFIL_LOTE = 12;
+const PERFIL_ETAPA_NOME = { 'col-entrada': 'Entrada', 'col-contatado': 'Contatado', 'col-orcado': 'Orçado', 'col-agendado': 'Agendado', 'col-ganho': 'Ganho', 'col-perdido': 'Follow Up' };
+
+async function perfilChamarIA(sistema, usuario) {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) { const e = new Error('GEMINI_API_KEY não configurada.'); e.parar = true; throw e; }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 40000);
+    try {
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${COPILOT_MODEL}:generateContent`, {
+            method: 'POST', signal: ctrl.signal,
+            headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
+            body: JSON.stringify({
+                systemInstruction: { parts: [{ text: sistema }] },
+                contents: [{ role: 'user', parts: [{ text: usuario }] }],
+                generationConfig: { temperature: 0.2, maxOutputTokens: 4096, responseMimeType: 'application/json', responseSchema: PERFIL_ESQUEMA },
+            }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) {
+            const e = new Error((j.error && j.error.message) || ('Gemini ' + r.status));
+            // Cota/instabilidade: para o lote e tenta no próximo tick sem marcar nada.
+            if (r.status === 429 || r.status >= 500) e.parar = true;
+            throw e;
+        }
+        const texto = (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
+        return validarPerfil(texto);
+    } finally { clearTimeout(timer); }
+}
+
+async function perfilGravar(lead, perfil, msgsAte) {
+    await queryD1(
+        `INSERT INTO lead_perfil_ia (lead_id, telefone, interesse, outros_interesses, duvidas, perguntas, situacao, resumo, msgs_ate, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+         ON CONFLICT(lead_id) DO UPDATE SET telefone = excluded.telefone, interesse = excluded.interesse, outros_interesses = excluded.outros_interesses,
+           duvidas = excluded.duvidas, perguntas = excluded.perguntas, situacao = excluded.situacao, resumo = excluded.resumo,
+           msgs_ate = excluded.msgs_ate, updated_at = excluded.updated_at`,
+        [lead.id, lead.telefone || '', perfil.interesse || '', JSON.stringify(perfil.outros_interesses || []), JSON.stringify(perfil.duvidas || []),
+         JSON.stringify(perfil.perguntas || []), perfil.situacao || null, perfil.resumo || '', msgsAte || null]
+    );
+}
+
+// Lê a conversa de um lead e grava o perfil. Retorna 'ia' | 'sem_ia' | 'sem_conversa'.
+async function perfilClassificarLead(lead, anterior, forcar = false) {
+    const variantes = [...buildPhoneVariants(String(lead.telefone || ''))];
+    if (!variantes.length || !lead.telefone) return 'sem_conversa';
+    const msgs = await queryD1(`SELECT direction, message, timestamp, sent_by, referral FROM wa_messages WHERE phone IN (${variantes.map(() => '?').join(',')}) ORDER BY timestamp ASC`, variantes) || [];
+    if (!msgs.length) {
+        await perfilGravar(lead, { interesse: '', outros_interesses: [], duvidas: [], perguntas: [], situacao: null, resumo: '' }, lead.last_msg_at);
+        return 'sem_conversa';
+    }
+    const ultima = msgs[msgs.length - 1].timestamp;
+    if (!forcar && anterior && anterior.msgs_ate && anterior.situacao) {
+        const novas = msgs.filter(m => String(m.timestamp) > String(anterior.msgs_ate));
+        const soAutomaticas = novas.length && novas.every(m => m.direction === 'out' && ['followup', 'programada'].includes(m.sent_by));
+        if (soAutomaticas) {
+            await queryD1('UPDATE lead_perfil_ia SET msgs_ate = ? WHERE lead_id = ?', [ultima > (lead.last_msg_at || '') ? ultima : lead.last_msg_at, lead.id]);
+            return 'sem_ia';
+        }
+    }
+    const semResposta = perfilSemResposta(msgs);
+    if (semResposta) { await perfilGravar(lead, semResposta, ultima > (lead.last_msg_at || '') ? ultima : lead.last_msg_at); return 'sem_ia'; }
+    let anuncio = '';
+    for (const m of msgs) {
+        if (!m.referral) continue;
+        try { const r = JSON.parse(m.referral); anuncio = [r.headline, r.body].filter(Boolean).join(' — ').slice(0, 200); } catch (e) { /* segue */ }
+        if (anuncio) break;
+    }
+    const hoje = new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+    const { sistema, usuario } = perfilMontarPrompt({ lead, etapaNome: PERFIL_ETAPA_NOME[lead.column_id], anuncio, mensagens: msgs, hoje });
+    const perfil = await perfilChamarIA(sistema, usuario);
+    await perfilGravar(lead, perfil, ultima > (lead.last_msg_at || '') ? ultima : lead.last_msg_at);
+    return 'ia';
+}
+
+async function perfilGetConfig() {
+    try {
+        const r = await queryD1("SELECT value FROM crm_settings WHERE key = 'perfil_ia_config'");
+        if (r && r[0] && r[0].value) return { ativo: true, ...JSON.parse(r[0].value) };
+    } catch (e) { /* padrão */ }
+    return { ativo: true };
+}
+
+const PERFIL_SELECT = `SELECT l.id, l.nome, l.telefone, l.origem, l.column_id, l.tags, l.orcamento, l.notas, l.last_msg_at, p.msgs_ate, p.situacao
+    FROM leads l LEFT JOIN lead_perfil_ia p ON p.lead_id = l.id`;
+const PERFIL_PENDENTE = `l.telefone IS NOT NULL AND l.telefone != '' AND l.last_msg_at IS NOT NULL
+    AND (p.lead_id IS NULL OR p.msgs_ate IS NULL OR p.msgs_ate < l.last_msg_at)`;
+
+async function perfilLeadTick() {
+    const cfg = await perfilGetConfig();
+    if (!cfg.ativo) return { skipped: 'inativo' };
+    await perfilTabela();
+    // Espera a conversa assentar 10 min, pra não ler no meio de um papo.
+    const corte = flowDbTime(-10 * 60000);
+    const fila = await queryD1(`${PERFIL_SELECT} WHERE ${PERFIL_PENDENTE} AND l.last_msg_at <= ? ORDER BY l.last_msg_at DESC LIMIT ${PERFIL_LOTE}`, [corte]) || [];
+    if (!fila.length) return { lidos: 0 };
+    let ia = 0, semIa = 0, erros = 0, parou = false;
+    await Promise.all(fila.map(async (lead) => {
+        if (parou) return;
+        try {
+            const r = await perfilClassificarLead(lead, lead.msgs_ate ? { msgs_ate: lead.msgs_ate, situacao: lead.situacao } : null);
+            if (r === 'ia') ia++; else semIa++;
+        } catch (e) {
+            erros++;
+            if (e.parar) { parou = true; return; }
+            // Erro que não é de cota (resposta estranha etc.): marca como lido até aqui
+            // pra não travar a fila; volta a ler quando chegar mensagem nova.
+            console.error('perfil do lead', lead.id, e.message);
+            try { await queryD1('INSERT INTO lead_perfil_ia (lead_id, telefone, msgs_ate, updated_at) VALUES (?, ?, ?, datetime(\'now\')) ON CONFLICT(lead_id) DO UPDATE SET msgs_ate = excluded.msgs_ate', [lead.id, lead.telefone || '', lead.last_msg_at]); } catch (e2) { /* segue */ }
+        }
+    }));
+    return { lidos: ia, sem_ia: semIa, erros, parou };
+}
+
+async function perfilStatus() {
+    await perfilTabela();
+    const [t] = await queryD1(`SELECT
+        (SELECT count(*) FROM leads l WHERE l.telefone IS NOT NULL AND l.telefone != '' AND l.last_msg_at IS NOT NULL) AS com_conversa,
+        (SELECT count(*) FROM lead_perfil_ia WHERE situacao IS NOT NULL) AS lidos,
+        (SELECT count(*) FROM leads l LEFT JOIN lead_perfil_ia p ON p.lead_id = l.id WHERE ${PERFIL_PENDENTE}) AS na_fila`) || [{}];
+    return t || {};
+}
+
+app.get('/api/perfil-leads/status', async (req, res) => {
+    try { res.json(await perfilStatus()); } catch (e) { console.error(e); res.status(500).json({ error: 'Erro ao ler o status.' }); }
+});
+
+app.get('/api/perfil-leads/resumo', async (req, res) => {
+    try {
+        await perfilTabela();
+        const dias = Math.max(0, Math.min(3650, Number(req.query.dias) || 0));
+        const perfis = dias
+            ? await queryD1("SELECT p.interesse, p.situacao, p.duvidas, p.perguntas FROM lead_perfil_ia p JOIN leads l ON l.id = p.lead_id WHERE l.last_msg_at >= ?", [flowDbTime(-dias * 86400000)])
+            : await queryD1('SELECT interesse, situacao, duvidas, perguntas FROM lead_perfil_ia');
+        res.json({ ...resumirPerfis(perfis || []), status: await perfilStatus() });
+    } catch (e) { console.error(e); res.status(500).json({ error: 'Erro ao montar o resumo.' }); }
+});
+
+app.get('/api/perfil-leads/lead/:id', async (req, res) => {
+    try {
+        await perfilTabela();
+        const r = await queryD1('SELECT * FROM lead_perfil_ia WHERE lead_id = ?', [req.params.id]);
+        const p = r && r[0];
+        if (!p || !p.situacao) return res.json({ perfil: null });
+        const ler = (v) => { try { return JSON.parse(v || '[]'); } catch (e) { return []; } };
+        res.json({ perfil: { interesse: p.interesse, outros_interesses: ler(p.outros_interesses), duvidas: ler(p.duvidas), perguntas: ler(p.perguntas), situacao: p.situacao, situacao_nome: PERFIL_SITUACOES[p.situacao] || '', resumo: p.resumo, atualizado: p.updated_at } });
+    } catch (e) { console.error(e); res.status(500).json({ error: 'Erro ao ler o perfil.' }); }
+});
+
+// Reler agora (botão na ficha do lead).
+app.post('/api/perfil-leads/lead/:id/reler', async (req, res) => {
+    try {
+        await perfilTabela();
+        const r = await queryD1(`${PERFIL_SELECT} WHERE l.id = ?`, [req.params.id]);
+        if (!r || !r[0]) return res.status(404).json({ error: 'Lead não encontrado.' });
+        const resultado = await perfilClassificarLead(r[0], null, true);
+        res.json({ success: true, resultado });
+    } catch (e) { console.error(e); res.status(500).json({ error: 'Não deu para ler a conversa agora.' }); }
 });
 
 // Linha do tempo estruturada do lead (quem iniciou/finalizou atendimento,
@@ -14043,7 +15636,7 @@ async function gestorBriefing({ momento } = {}) {
             `SELECT COUNT(*) AS total, SUM(CASE WHEN next_send_at < ? THEN 1 ELSE 0 END) AS hoje
              FROM crm_followup_runs WHERE status IN ('agendado','enviando')`, [fimDeHojeUtc]),
         queryD1(
-            `SELECT nome, last_msg_at FROM leads
+            `SELECT nome, telefone, campaign_opt_out, last_msg_at FROM leads
              WHERE last_msg_direction = 'in' AND column_id NOT IN ('col-perdido','col-ganho') AND last_msg_at >= ?
              ORDER BY last_msg_at ASC`, [gestorUtcDe(gestorSomaDias(hoje, -7))]),
         queryD1("SELECT COUNT(*) AS n FROM leads WHERE column_id = 'col-orcado'", [])
@@ -14266,10 +15859,18 @@ async function gestorBriefing({ momento } = {}) {
     const fu = (fuRows && fuRows[0]) || {};
     marca('followups', `${_num(fu.hoje)} pra hoje · ${_num(fu.total)} ativos`);
     const agora = Date.now();
-    const aguardando = (aguardRows || []).filter(r => {
+    const aguardandoBruto = (aguardRows || []).filter(r => {
         const d = followupParseTs(r.last_msg_at);
         return d && agora - d.getTime() > 10 * 60000;
     });
+    // Ruído (reação, "obrigada", resposta automática de empresa, quem pediu pra parar)
+    // sai da conta, e o resto vem separado em hoje / dias anteriores. Ver conversas-esperando.js.
+    await gestorUltimaRecebida(aguardandoBruto, gestorUtcDe(gestorSomaDias(hoje, -8)));
+    const esperando = separarEsperando(aguardandoBruto, hoje, gestorDiaSPDe);
+    const aguardando = esperando.real;
+    const esperandoTexto = aguardando.length
+        ? `${esperando.deHoje.length} de hoje · ${esperando.anteriores.length} de dias anteriores`
+        : 'nenhuma';
     const orcados = _num(orcadoRows && orcadoRows[0] && orcadoRows[0].n);
     marca('oportunidades', `${orcados} orçamento(s) em aberto`);
 
@@ -14320,7 +15921,7 @@ async function gestorBriefing({ momento } = {}) {
     if (aguardando.length) {
         const maisAntiga = followupParseTs(aguardando[0].last_msg_at);
         const horas = maisAntiga ? Math.round((agora - maisAntiga.getTime()) / 3600000) : 0;
-        prioridades.push(`Responder ${aguardando.length} conversa(s) esperando resposta — a mais antiga (${aguardando[0].nome || 'sem nome'}) há ${horas}h.`);
+        prioridades.push(`Responder ${aguardando.length} conversa(s) esperando resposta (${esperandoTexto}) — a mais antiga (${aguardando[0].nome || 'sem nome'}) há ${horas}h.`);
     }
     for (const c of semEntrega.slice(0, 3)) if (temDadosMeta) prioridades.push(`Ver por que "${c.name}" não está entregando.`);
     if (_num(fu.hoje)) prioridades.push(`${_num(fu.hoje)} follow-up(s) saem hoje — conferir se algum lead precisa de contato humano.`);
@@ -14335,7 +15936,7 @@ async function gestorBriefing({ momento } = {}) {
     L.push(`LEADS ${momento === 'manha' ? 'DESDE ONTEM 18H' : 'DE HOJE'}: ${leadsNoite.length}`);
     for (const [o, n] of Object.entries(porOrigem).sort((a, b) => b[1] - a[1])) L.push(`  · ${o}: ${n}`);
     if (agenda) L.push(`AGENDA ${momento === 'manha' ? 'DE HOJE' : 'DE AMANHÃ'}: ${agenda.total} atendimento(s)`);
-    L.push(`CONVERSAS ESPERANDO RESPOSTA: ${aguardando.length}`);
+    L.push(`CONVERSAS ESPERANDO RESPOSTA: ${aguardando.length}${aguardando.length ? ` (${esperandoTexto})` : ''}${esperando.totalIgnoradas ? ` · ${esperando.totalIgnoradas} ignorada(s): reação, agradecimento, automática ou pediu pra parar` : ''}`);
     L.push(`FOLLOW-UPS: ${_num(fu.hoje)} hoje · ${_num(fu.total)} ativos`);
     L.push('');
     if (temDadosMeta) {
@@ -14367,7 +15968,7 @@ async function gestorBriefing({ momento } = {}) {
         temDadosMeta ? `${gestorBRL(dRef.gasto)} gastos` : null,
         `${leadsNoite.length} lead(s)`,
         cplRef ? `CPL ${gestorBRL(cplRef)}` : null,
-        aguardando.length ? `${aguardando.length} conversa(s) esperando` : null,
+        aguardando.length ? `${aguardando.length} conversa(s) esperando (${esperando.deHoje.length} de hoje)` : null,
         alertas.length ? `${alertas.length} alerta(s)` : null
     ].filter(Boolean).join(' · ');
 
@@ -14389,9 +15990,34 @@ async function gestorBriefing({ momento } = {}) {
         meta_atualizada: temDadosMeta, ultima_data_meta: ultimaDataMeta || null,
         leads_noite: { total: leadsNoite.length, por_origem: porOrigem },
         agenda, site, campanhas, criativos_fadiga: fadiga.map(c => c.nome),
-        conversas_esperando: aguardando.length, followups: { hoje: _num(fu.hoje), ativos: _num(fu.total) },
+        conversas_esperando: aguardando.length,
+        conversas_esperando_hoje: esperando.deHoje.length,
+        conversas_esperando_anteriores: esperando.anteriores.length,
+        conversas_ignoradas: esperando.ignoradas,
+        followups: { hoje: _num(fu.hoje), ativos: _num(fu.total) },
         ultimo_sync_meta: ultimoSync && ultimoSync.at
     };
+}
+
+// Coloca em cada linha (r.ultima) o texto da última mensagem recebida do paciente.
+// O telefone do lead e o das mensagens podem diferir no 9 (5561986043466 x
+// 556186043466), por isso a busca é pelas variantes. Lotes de 20 telefones
+// (até 4 variantes cada) ficam abaixo do limite de 100 variáveis do D1.
+async function gestorUltimaRecebida(rows, desdeUtc) {
+    const porVariante = new Map();
+    for (const r of rows) for (const v of phoneVariants(r.telefone)) porVariante.set(v, r);
+    for (let i = 0; i < rows.length; i += 20) {
+        const vars = [...new Set(rows.slice(i, i + 20).flatMap(r => phoneVariants(r.telefone)))];
+        if (!vars.length) continue;
+        const msgs = await queryD1(
+            `SELECT phone, message FROM wa_messages
+             WHERE direction = 'in' AND timestamp >= ? AND phone IN (${vars.map(() => '?').join(', ')})
+             ORDER BY timestamp DESC`, [desdeUtc, ...vars]);
+        for (const m of msgs || []) {
+            const r = porVariante.get(m.phone);
+            if (r && r.ultima === undefined) r.ultima = m.message;
+        }
+    }
 }
 
 // Chamado em todo /api/flow-tick. Manda o briefing uma vez de manhã e uma no fim
@@ -14606,7 +16232,13 @@ async function hojeGerarResumo(origem) {
         leads,
         leads_noite: briefing ? briefing.leads_noite : null,
         agenda_hoje: briefing && briefing.agenda ? briefing.agenda.total : null,
-        conversas_esperando: briefing ? briefing.conversas_esperando : null,
+        // Já sem ruído (reação, agradecimento, automática, pediu pra parar). Diga quantas são
+        // de hoje e quantas de dias anteriores: "esperando" sozinho parecia tudo do dia.
+        conversas_esperando: briefing ? {
+            total: briefing.conversas_esperando,
+            de_hoje: briefing.conversas_esperando_hoje,
+            de_dias_anteriores: briefing.conversas_esperando_anteriores
+        } : null,
         followups: briefing ? briefing.followups : null,
         anuncios: briefing && briefing.meta_atualizada ? {
             gasto_ontem: n.gasto, cpl_ontem: n.cpl, leads_crm_ontem: n.leads_crm,
