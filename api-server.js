@@ -3787,7 +3787,10 @@ async function sendWhatsappAiReplyHuman(phone, replyText, incomingWamid, floorSe
 
     const rand = (a, b) => a + Math.random() * (b - a);
     const jit  = (ms) => Math.round(ms * (1 + (Math.random() * 2 - 1) * cfg.jitter));
-    let budget = Math.max(cfg.maxTotalMs, floorSec * 1000);
+    // O teto (max_total) vale só pras pausas de digitação dos balões. Antes a
+    // pausa de leitura entrava na mesma conta: com "Tempo de resposta" de 15 s ela
+    // gastava o teto inteiro e os balões saíam colados (0–2 s entre eles).
+    let budget = cfg.maxTotalMs;
     const sleep = (ms) => {
         ms = Math.max(0, Math.min(Math.round(ms), budget));
         budget -= ms;
@@ -3797,7 +3800,7 @@ async function sendWhatsappAiReplyHuman(phone, replyText, incomingWamid, floorSe
     // pausa de leitura — nunca abaixo do "Tempo de resposta" configurado
     let readMs = Math.max(jit(rand(cfg.readMinMs, cfg.readMaxMs)), floorSec * 1000);
     if (cfg.typing) await sendTypingIndicator(incomingWamid);
-    await sleep(readMs);
+    await new Promise(r => setTimeout(r, Math.max(0, Math.round(readMs))));
     if (!(await stillGood())) return false;
 
     for (let i = 0; i < parts.length; i++) {
