@@ -4511,6 +4511,23 @@ async function waChatsCacheTick() {
 
 // ?rev=<versão que o navegador já tem>: se nada mudou, responde só "unchanged" —
 // duas leituras minúsculas (versão da foto + último evento) em vez da lista.
+// Todos os números com pelo menos uma mensagem (qualquer direção) — o disparo de
+// campanha usa pra saber quem já conversou. Diferente de /api/whatsapp/chats,
+// que só lista as 500 conversas mais recentes. Guardado 5 min na instância.
+let waTelefonesCache = { at: 0, phones: null };
+app.get('/api/whatsapp/telefones-com-conversa', async (req, res) => {
+    try {
+        if (!waTelefonesCache.phones || Date.now() - waTelefonesCache.at > 5 * 60 * 1000) {
+            const rows = await queryD1('SELECT DISTINCT phone FROM wa_messages');
+            waTelefonesCache = { at: Date.now(), phones: (rows || []).map(r => r.phone).filter(Boolean) };
+        }
+        res.json({ success: true, phones: waTelefonesCache.phones });
+    } catch (e) {
+        console.error(e);
+        res.status(500).json({ error: 'Erro interno do servidor.' });
+    }
+});
+
 app.get('/api/whatsapp/chats', async (req, res) => {
     try {
         const revCliente = String(req.query.rev || '');

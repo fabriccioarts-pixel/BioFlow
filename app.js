@@ -8993,9 +8993,13 @@ async function getEligibleCampaignLeads(targetCol, templateName, skipRepeated, a
 
     let noHistoryCount = 0;
     if (!ehLista) {
-        const chatsRes = await fetch('/api/whatsapp/chats');
+        // Todos os números que já têm conversa. A lista de conversas do chat
+        // (/api/whatsapp/chats) só traz as 500 mais recentes: quem estava parado
+        // há semanas ficava de fora e público de "sem contato há 30+ dias" zerava.
+        const chatsRes = await fetch('/api/whatsapp/telefones-com-conversa');
         const chatsJson = await chatsRes.json();
-        const contactedPhones = new Set((chatsJson.data || []).map(c => canonicalPhoneBR(c.phone)));
+        if (!chatsRes.ok) throw new Error(chatsJson.error || 'Não deu pra conferir quem já conversou no WhatsApp.');
+        const contactedPhones = new Set((chatsJson.phones || []).map(p => canonicalPhoneBR(p)));
         const beforeHistory = result.length;
         result = result.filter(l => contactedPhones.has(canonicalPhoneBR(l.telefone)));
         noHistoryCount = beforeHistory - result.length;
