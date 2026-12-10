@@ -1377,6 +1377,11 @@ function getMessagePreviewText(msgText) {
         const texto = corpo || ('Template ' + tpl[1].replace(/_/g, ' '));
         return `<i class="fa-regular fa-file-lines chat-preview-ico" title="Template ${escapeHtml(tpl[1].replace(/_/g, ' '))}"></i> ${escapeHtml(texto)}`;
     }
+    // Reação: "Reagiu com ❤️" (quem reagiu já aparece embaixo, "Você" ou o nome).
+    const reacao = String(msgText).match(/^\[Reagiu com:\s*(.*?)\]$/);
+    if (reacao) {
+        return reacao[1] ? `Reagiu com ${escapeHtml(reacao[1])}` : 'Tirou a reação';
+    }
     if (String(msgText).startsWith('[Mensagem do tipo: unsupported]')) {
         return `<i class="fa-regular fa-eye-slash chat-preview-ico"></i> Mensagem para ver no celular`;
     }
@@ -2412,7 +2417,7 @@ function renderContactsList(chats) {
         // inválida) e o clique pra abrir a conversa simplesmente não fazia nada.
         const displayName = (chat.nome || '').replace(/\s+/g, ' ').trim() || ('Contato ' + chat.phone);
         const preview = getMessagePreviewText(chat.message);
-        const statusIcon = chat.direction === 'out' ? renderStatusIcon(chat.status) + ' ' : '';
+        const statusIcon = (chat.direction === 'out' && !String(chat.message || '').startsWith('[Reagiu com:')) ? renderStatusIcon(chat.status) + ' ' : '';
 
         // Buscar etiquetas associadas ao lead + trava de atendimento (evita atropelo entre atendentes)
         let leadTagsHTML = '';
