@@ -8802,9 +8802,10 @@ function renderCharts(origemMap = {}, isInPeriod = () => true) {
         const formatValue = (val) => val >= 1000 ? (val/1000).toFixed(1).replace('.0','') + 'k' : val.toString();
         const maxVal = Math.max(...data.map(d => d.value), 1);
 
-        // Mobile / painel estreito: a forma orgânica com rótulos posicionados por
-        // % se sobrepõe. Abaixo de ~560px, mostra barras horizontais empilhadas.
-        const narrow = funnelContainer.clientWidth > 0 && funnelContainer.clientWidth < 560;
+        // Celular: a forma orgânica com rótulos posicionados por % se sobrepõe.
+        // Abaixo de ~400px mostra barras. (O limite era 560px e o cartão do funil
+        // no computador tem ~520px, então o desenho do funil nunca aparecia.)
+        const narrow = funnelContainer.clientWidth > 0 && funnelContainer.clientWidth < 400;
         if (narrow) {
             funnelContainer.style.flexDirection = 'column';
             funnelContainer.style.justifyContent = 'center';
