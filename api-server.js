@@ -23,6 +23,7 @@ import { iaRelClassificar, iaRelTs, IA_REL_ORDEM } from './ia-relatorio.js';
 import { pediuParaParar } from './followup-optout.js';
 import { pediuExclusaoDeDados, RESPOSTA_PEDIDO_EXCLUSAO } from './pedido-exclusao.js';
 import { decidirEsperaIa, horarioDaResposta, RITMO_IA_PADRAO } from './ia-ritmo.js';
+import { deveReativarPorTemplate } from './reativacao-template.js';
 import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
 import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade } from './media-match.js';
@@ -627,6 +628,12 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                     await aplicarPedidoExclusao(resolvedLeadId, from, msg_body).catch(e => console.error('pedido de exclusão falhou:', e.message));
                 }
 
+                // Respondeu a um disparo de template estando no Follow Up: volta pra
+                // Entrada com a IA ligada, pra Nati atender daqui em diante.
+                if (!pediuParar && resolvedLeadId && ['text', 'audio', 'voice', 'image', 'button'].includes(msg_type)) {
+                    await reativarSeRespondeuTemplate(resolvedLeadId, from).catch(e => console.error('reativação por template falhou:', e.message));
+                }
+
                 // Agente de IA de pré-qualificação — precisa de "await" aqui: na Vercel
                 // (serverless), a função é congelada assim que a resposta HTTP é
                 // enviada, então um "fire-and-forget" sem await nunca chegava a
@@ -649,8 +656,14 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                 // Clique no botão de um template: manda a mensagem que o atendente
                 // deixou pronta no envio, ou — no template de retomada — a IA responde
                 // na hora o que tinha ficado pendente na conversa.
+                // Botão de campanha comum (ex.: "Ver valores e regiões"): ninguém
+                // respondia — a IA responde como se fosse texto.
                 if (!pediuParar && msg_type === 'button' && quoted_id && resolvedLeadId) {
-                    await handleTemplateButtonClick(resolvedLeadId, from, msg_id, msgTimestamp, quoted_id).catch(e => console.error('Erro na resposta ao clique do template:', e));
+                    const tratado = await handleTemplateButtonClick(resolvedLeadId, from, msg_id, msgTimestamp, quoted_id)
+                        .catch(e => { console.error('Erro na resposta ao clique do template:', e); return true; });
+                    if (!tratado && msg_body) {
+                        await responderOuAgendarIa(resolvedLeadId, from, msg_id, msgTimestamp).catch(e => console.error('Erro no agente de IA (botão):', e));
+                    }
                 }
             } catch(e) {
                 console.error("Erro ao processar webhook no DB:", e);
@@ -4212,35 +4225,57 @@ async function handleTemplateButtonClick(leadId, phone, clickWamid, clickTs, quo
         const quotedMsg = (quoted && quoted[0] && quoted[0].message) || '';
         isRetomada = quotedMsg.includes(`_Template: ${cfg.template_name}_`) || quotedMsg.includes(`Template enviado: *${cfg.template_name}*`);
     }
-    if (!pending && !isRetomada) return;
+    if (!pending && !isRetomada) return false;
 
     // Uma resposta por template enviado — tocar no botão duas vezes não gera duas respostas.
     const claim = await queryD1Meta('INSERT OR IGNORE INTO ai_reply_claims (wamid) VALUES (?)', [`retomada-${quotedId}`]);
-    if (claim && claim.meta && !claim.meta.changes) return;
+    if (claim && claim.meta && !claim.meta.changes) return true;
 
     const leadRows = await queryD1('SELECT campaign_opt_out FROM leads WHERE id = ?', [leadId]);
-    if (!leadRows || !leadRows[0] || Number(leadRows[0].campaign_opt_out) === 1) return;
+    if (!leadRows || !leadRows[0] || Number(leadRows[0].campaign_opt_out) === 1) return true;
 
     if (pending) {
-        if (await hasOutboundSince(phone, clickTs)) return;
+        if (await hasOutboundSince(phone, clickTs)) return true;
         await sendWhatsappTextInternal(phone, pending.text, pending.created_by || 'template');
         await queryD1('UPDATE wa_template_click_replies SET sent_at = CURRENT_TIMESTAMP WHERE template_msg_id = ?', [quotedId]);
         logLeadEvent(leadId, 'clique_template', pending.created_by || null, 'Mensagem automática enviada após o clique no template');
-        return;
+        return true;
     }
 
     const globalSetting = await queryD1("SELECT value FROM crm_settings WHERE key = 'whatsapp_ai_enabled'");
-    if (globalSetting && globalSetting[0] && globalSetting[0].value !== '1') return;
+    if (globalSetting && globalSetting[0] && globalSetting[0].value !== '1') return true;
 
     await sendTypingIndicator(clickWamid);
     const text = await generateRetomadaText(phone, WHATSAPP_AI_RETOMADA_RULE);
-    if (!text) return;
+    if (!text) return true;
 
     // Atendente respondeu (ou o lead mandou outra mensagem) enquanto a IA escrevia — quem chegou primeiro fica.
-    if (await aiReplySupersededBy(phone, clickWamid, clickTs)) return;
+    if (await aiReplySupersededBy(phone, clickWamid, clickTs)) return true;
 
     await sendWhatsappTextInternal(phone, text, 'ia');
     logLeadEvent(leadId, 'retomada_ia', 'ia', 'Lead aceitou retomar a conversa');
+    return true;
+}
+
+// Lead do Follow Up respondeu a um disparo de template: volta pra Entrada, sem
+// dono, com a IA ligada (ver reativacao-template.js). Retorna true se moveu.
+async function reativarSeRespondeuTemplate(leadId, phone) {
+    const rows = await queryD1('SELECT id, column_id, campaign_opt_out FROM leads WHERE id = ?', [leadId]);
+    const lead = rows && rows[0];
+    if (!lead || lead.column_id !== 'col-perdido') return false;
+    const v = phoneVariants(phone);
+    if (!v.length) return false;
+    const ult = await queryD1(
+        `SELECT message, timestamp FROM wa_messages WHERE phone IN (${v.map(() => '?').join(',')}) AND direction = 'out' ORDER BY timestamp DESC, rowid DESC LIMIT 1`, v);
+    if (!deveReativarPorTemplate({ lead, ultimaSaida: ult && ult[0] })) return false;
+    const r = await queryD1Meta(
+        "UPDATE leads SET column_id = 'col-entrada', ai_enabled = 1, owner_id = NULL, assigned_at = NULL, qualificado_em = NULL WHERE id = ? AND column_id = 'col-perdido'",
+        [leadId]);
+    if (!(r && r.meta && r.meta.changes)) return false;
+    logLeadEvent(leadId, 'mudanca_coluna', 'ia', JSON.stringify({ de: 'col-perdido', para: 'col-entrada', motivo: 'respondeu ao disparo de template' }));
+    broadcastLeadsUpdate('updated', leadId);
+    console.log(`Reativação: lead ${leadId} respondeu ao template e voltou pra Entrada com a IA ligada.`);
+    return true;
 }
 
 // Rascunho da mensagem pós-clique, gerado pela IA no modal "Enviar Template" —
