@@ -532,7 +532,9 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                     // Senão o painel contava a campanha como procura espontânea.
                     if (origemLead === 'WhatsApp Orgânico') {
                         try {
-                            const saidas = await queryD1(`SELECT message FROM wa_messages WHERE phone IN (${placeholders}) AND direction = 'out' ORDER BY timestamp ASC LIMIT 1`, variants);
+                            // A mensagem nossa mais recente dos últimos 30 dias (não a primeira de todas:
+                            // um template de meses atrás não diz de qual disparo a pessoa veio agora).
+                            const saidas = await queryD1(`SELECT message FROM wa_messages WHERE phone IN (${placeholders}) AND direction = 'out' AND timestamp >= datetime('now', '-30 days') ORDER BY timestamp DESC LIMIT 1`, variants);
                             if (saidas && saidas.length) origemLead = origemDeDisparo(saidas[0].message);
                         } catch (e) { /* fica orgânico */ }
                     }

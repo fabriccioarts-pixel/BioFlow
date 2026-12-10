@@ -8355,7 +8355,9 @@ function renderDashboard() {
 
     let receitaPrevista = 0, receitaRealizada = 0, agendamentosComValor = 0;
     let leadsAtivos = 0, agendadosTotal = 0, ganhosTotal = 0, perdidosTotal = 0;
-    let leadsContatados = 0; // Leads que entraram no período selecionado
+    let leadsContatados = 0; // Leads que entraram no período selecionado (sem disparos)
+    let leadsDisparo = 0, agendDisparo = 0; // disparos do período, mostrados à parte
+    let ganhosComValor = 0; // Ticket Médio = só venda fechada (Ganho)
     let semResponsavel = 0, aguardandoResposta = 0;
     let leadsProcura = 0, convertidosProcura = 0; // sem os leads de disparo
     let responseMinutesTotal = 0, responseCount = 0;
@@ -8389,8 +8391,14 @@ function renderDashboard() {
             origemMap[chave].n++;
         }
 
-        // Conta leads que entraram no período selecionado
-        if (inPeriod) leadsContatados++;
+        // Conta leads que entraram no período selecionado. Disparo não entra no
+        // número principal (igual funil, conversão e Novos Leads): vai à parte.
+        const ehDisparo = dashEhDisparo(lead);
+        if (inPeriod && !ehDisparo) leadsContatados++;
+        if (inPeriod && ehDisparo) {
+            leadsDisparo++;
+            if (lead.column === 'col-agendado' || lead.column === 'col-ganho') agendDisparo++;
+        }
         // Taxa de conversão só com quem procurou a clínica: lead de disparo não
         // procurou sozinho e diluía (ou inflava) a taxa.
         if (inPeriod && !dashEhDisparo(lead)) {
@@ -8419,8 +8427,8 @@ function renderDashboard() {
         }
 
         if (lead.column === 'col-ganho') {
-            if (inPeriod) ganhosTotal++;
-            if (revenueInPeriod) { receitaRealizada += val; if (val > 0) agendamentosComValor++; }
+            if (inPeriod && !ehDisparo) ganhosTotal++;
+            if (revenueInPeriod) { receitaRealizada += val; if (val > 0) { agendamentosComValor++; ganhosComValor++; } }
             // LTV histórico: acumula receita realizada por paciente.
             if (val > 0) {
                 const pkey = (typeof canonicalPhoneBR === 'function' && canonicalPhoneBR(lead.telefone)) || ('lead:' + lead.id);
@@ -8429,7 +8437,7 @@ function renderDashboard() {
                 ltvMap[pkey].deals += 1;
             }
         } else if (lead.column === 'col-agendado') {
-            if (inPeriod) agendadosTotal++;
+            if (inPeriod && !ehDisparo) agendadosTotal++;
             if (revenueInPeriod) { receitaPrevista += val; if (val > 0) agendamentosComValor++; }
         } else if (lead.column === 'col-perdido') {
             if (inPeriod) perdidosTotal++;
@@ -8441,7 +8449,7 @@ function renderDashboard() {
         const agendouOuGanhou = lead.column === 'col-agendado' || lead.column === 'col-ganho';
         if (inPeriod || (agendouOuGanhou && revenueInPeriod)) {
             const owner = lead.owner_id || 'Sem Dono';
-            if (!rankingMap[owner]) rankingMap[owner] = { name: owner, leads: 0, agendamentos: 0, receita: 0 };
+            if (!rankingMap[owner]) rankingMap[owner] = { name: owner, leads: 0, agendamentos: 0, receita: 0, previsto: 0 };
             if (inPeriod) {
                 rankingMap[owner].leads++;
                 if (agendouOuGanhou) rankingMap[owner].agendamentos++;
@@ -8449,11 +8457,16 @@ function renderDashboard() {
             // Receita pela data do valor, igual aos cards de receita: lead antigo
             // fechado agora conta no período (antes só contava se também tivesse
             // entrado no período, e o ranking não fechava com a Receita Prevista/Realizada).
-            if (agendouOuGanhou && revenueInPeriod) rankingMap[owner].receita += val;
+            // Receita = só o que fechou (Ganho), igual ao Faturamento Realizado;
+            // o que está em Agendado aparece à parte como previsto.
+            if (revenueInPeriod && lead.column === 'col-ganho') rankingMap[owner].receita += val;
+            if (revenueInPeriod && lead.column === 'col-agendado') rankingMap[owner].previsto += val;
         }
     });
 
-    const ticketMedio = agendamentosComValor > 0 ? ((receitaPrevista + receitaRealizada) / agendamentosComValor) : 0;
+    // Ticket Médio "por venda": só o que fechou (Ganho com valor). Antes somava a
+    // previsão dos agendados, que ainda não compraram.
+    const ticketMedio = ganhosComValor > 0 ? (receitaRealizada / ganhosComValor) : 0;
 
     // LTV (histórico, não filtrado por período)
     const ltvPatients = Object.keys(ltvMap).length;
@@ -8476,6 +8489,8 @@ function renderDashboard() {
     if (el('dash-taxa-resposta')) el('dash-taxa-resposta').innerText = taxaConversao + '%';
     if (el('dash-agendamentos-total')) el('dash-agendamentos-total').innerText = agendadosTotal + ganhosTotal;
     if (el('dash-leads-hoje')) el('dash-leads-hoje').innerText = leadsContatados;
+    if (el('dash-leads-hoje-det')) el('dash-leads-hoje-det').innerText = leadsDisparo ? `+ ${leadsDisparo.toLocaleString('pt-BR')} de disparo` : '';
+    if (el('dash-agendamentos-det')) el('dash-agendamentos-det').innerText = agendDisparo ? `+ ${agendDisparo.toLocaleString('pt-BR')} de disparo` : '';
     if (el('dash-perdas-total')) el('dash-perdas-total').innerText = 'R$ ' + perdasTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     if (el('dash-sem-responsavel')) el('dash-sem-responsavel').innerText = semResponsavel;
     // Comparecimento (agenda do Amigo, por data da consulta, no período):
@@ -8504,7 +8519,7 @@ function renderDashboard() {
     const convDe = r => r.leads > 0 ? r.agendamentos / r.leads : 0;
     const rankingArray = Object.values(rankingMap)
         .filter(r => r.name !== 'Sem Dono')
-        .sort((a, b) => (b.receita - a.receita) || (b.agendamentos - a.agendamentos) || (convDe(b) - convDe(a)) || (b.leads - a.leads));
+        .sort((a, b) => (b.receita - a.receita) || (b.previsto - a.previsto) || (b.agendamentos - a.agendamentos) || (convDe(b) - convDe(a)) || (b.leads - a.leads));
     const rankingBody = el('dash-ranking-body');
     if (rankingBody) {
         const medals = ['🥇', '🥈', '🥉'];
@@ -8540,14 +8555,14 @@ function renderDashboard() {
 
                     <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem;">
                         <span style="font-size: 0.72rem; color: var(--text-muted);">${r.leads} leads &middot; ${conv}% conv.</span>
-                        <span style="font-weight: 700; color: #10b981; font-size: 0.85rem; white-space: nowrap;">R$ ${r.receita.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                        <span style="font-weight: 700; color: #10b981; font-size: 0.85rem; white-space: nowrap;" title="Faturamento realizado (Ganho) no período">R$ ${r.receita.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                     </div>
 
                     <div style="display: flex; align-items: center; gap: 0.5rem;">
                         <div style="flex: 1; height: 5px; background: var(--border-color); border-radius: 99px; overflow: hidden;">
                             <div style="height: 100%; width: ${barPct}%; background: var(--accent-primary); border-radius: 99px;"></div>
                         </div>
-                        <span style="font-size: 0.7rem; color: var(--text-muted); white-space: nowrap; flex-shrink: 0;">${r.agendamentos} agend.</span>
+                        <span style="font-size: 0.7rem; color: var(--text-muted); white-space: nowrap; flex-shrink: 0;">${r.agendamentos} agend.${r.previsto > 0 ? ' · + R$ ' + r.previsto.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' previsto' : ''}</span>
                     </div>
                 </div>`;
             }).join('');
