@@ -2175,6 +2175,8 @@ if (lead.valor_recebido) {
 valorBadgeHTML = `<div class="tag" style="background: rgba(16, 185, 129, 0.12); color: #34d399; font-weight: 600; margin-top: 0;"><i class="fa-solid fa-dollar-sign"></i> R$ ${parseFloat(lead.valor_recebido).toFixed(2).replace('.', ',')}</div>`;
 }
 
+const agendaBadgeHTML = agendaSeloHTML(lead);
+
 let ownerTag = '';
 if (lead.owner_id) {
 const ownerAvatarHTML = typeof renderAvatarHTML === 'function'
@@ -2199,6 +2201,7 @@ ${metadataIconsHTML.trim() ? `<div style="display: flex; align-items: center; ga
 <div style="display: flex; gap: 0.35rem; flex-wrap: wrap; align-items: center;">
 ${origemBadgeHTML}
 ${ownerTag}
+${agendaBadgeHTML}
 ${valorBadgeHTML}
 ${tagsBadges}
 <span style="margin-left: auto; font-size: 0.75rem; color: var(--text-muted); display: flex; align-items: center; gap: 4px; font-weight: 500; font-variant-numeric: tabular-nums;" title="Tempo desde a entrada"><i class="fa-regular fa-clock" style="font-size: 0.7rem;"></i> ${daysSince}</span>
@@ -2952,6 +2955,28 @@ function valorOrcamento(raw) {
         const desc = Math.min(Math.max(parseFloat(item.desconto) || 0, 0), 100);
         return sum + valor * (1 - desc / 100);
     }, 0);
+}
+
+// Selo da agenda do Amigo no card (servidor: apptSituacaoSync grava em
+// leads.agenda_status/agenda_em/agenda_proc a cada leitura da agenda).
+// Some depois de 30 dias da consulta, pra não ficar selo velho no card.
+const AGENDA_SELO = {
+    agendado:   { txt: 'Agendado',   icone: 'fa-regular fa-calendar',     cor: 'var(--text-muted)', fundo: 'rgba(255,255,255,0.05)' },
+    confirmado: { txt: 'Confirmado', icone: 'fa-solid fa-check',          cor: '#2dd4bf', fundo: 'rgba(45,212,191,0.12)' },
+    na_clinica: { txt: 'Na clínica', icone: 'fa-solid fa-user-clock',     cor: '#60a5fa', fundo: 'rgba(96,165,250,0.12)' },
+    atendido:   { txt: 'Veio',       icone: 'fa-solid fa-check-double',   cor: '#34d399', fundo: 'rgba(16,185,129,0.12)' },
+    faltou:     { txt: 'Faltou',     icone: 'fa-solid fa-user-xmark',     cor: '#f97316', fundo: 'rgba(249,115,22,0.12)' },
+    cancelou:   { txt: 'Cancelou',   icone: 'fa-solid fa-ban',            cor: '#ef4444', fundo: 'rgba(239,68,68,0.12)' }
+};
+function agendaSeloHTML(lead) {
+    const meta = lead && AGENDA_SELO[lead.agenda_status];
+    if (!meta || !lead.agenda_em) return '';
+    const em = parseSqlDate(String(lead.agenda_em));
+    if (!em || isNaN(em) || Date.now() - em.getTime() > 30 * 86400000) return '';
+    const dia = em.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+    const hora = em.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const titulo = `${meta.txt} na agenda do Amigo: ${dia} às ${hora}${lead.agenda_proc ? ' · ' + lead.agenda_proc : ''}`;
+    return `<div class="tag" title="${escapeHtml(titulo)}" style="background: ${meta.fundo}; color: ${meta.cor}; border: none; font-weight: 600; margin-top: 0;"><i class="${meta.icone}"></i> ${meta.txt} ${dia} ${hora}</div>`;
 }
 
 function parseOrcamentoArray(raw) {
@@ -6033,6 +6058,17 @@ async function renderAgendaGrid() {
                     } else if (att.confirmed_at || att.status === 'confirmed') {
                         statusIcon = '<i class="fa-solid fa-check" style="color: #10b981;" title="Confirmado"></i>';
                     }
+                    // Situação escrita no canto do horário (o ícone sozinho era pequeno
+                    // demais pra recepção bater o olho): mesmas cores do selo do Kanban.
+                    let sitTxt = '', sitCor = 'var(--text-muted)', sitFundo = 'rgba(127,127,127,0.18)';
+                    const jaPassou = new Date(att.end_date || att.start_date) < new Date();
+                    if (att.canceled || att.status === 'canceled') { sitTxt = 'Cancelou'; sitCor = '#ef4444'; sitFundo = 'rgba(239,68,68,0.15)'; }
+                    else if (att.missed || att.status === 'missed') { sitTxt = 'Faltou'; sitCor = '#f97316'; sitFundo = 'rgba(249,115,22,0.15)'; }
+                    else if (att.done || att.status === 'done') { sitTxt = 'Veio'; sitCor = '#10b981'; sitFundo = 'rgba(16,185,129,0.15)'; }
+                    else if (att.arrived || att.in_attendance || att.status === 'arrived' || att.status === 'in_attendance') { sitTxt = 'Na clínica'; sitCor = '#3b82f6'; sitFundo = 'rgba(59,130,246,0.15)'; }
+                    else if (att.confirmed_at || att.status === 'confirmed') { sitTxt = jaPassou ? 'Sem baixa' : 'Confirmado'; if (!jaPassou) { sitCor = '#0d9488'; sitFundo = 'rgba(45,212,191,0.18)'; } }
+                    else { sitTxt = jaPassou ? 'Sem baixa' : 'A confirmar'; }
+                    const sitHTML = `<span class="agenda-sit" style="position: absolute; top: 3px; right: 4px; font-size: 0.62rem; font-weight: 700; line-height: 1; padding: 3px 6px; border-radius: 999px; color: ${sitCor}; background: ${sitFundo}; white-space: nowrap; pointer-events: none;">${sitTxt}</span>`;
                     
                     // Lógica de colisão estilo Amigo App (Zigue-Zague)
                     let leftPct = 2;
@@ -6049,7 +6085,8 @@ async function renderAgendaGrid() {
                     const inlineStyle = `grid-column: ${col}; grid-row: ${rowStart} / ${rowEnd}; width: calc(${widthPct}% - 4px); margin-left: ${leftPct}%; z-index: ${zIndex}; box-shadow: none; ${extraStyles}`;
                     
                     const html = `
-                        <div class="agenda-block" style="${inlineStyle}" data-tooltip="${title} - ${subtitle}" onclick="openPatientDetailsModal('${att.id}', event)">
+                        <div class="agenda-block" style="${inlineStyle} position: relative;" data-tooltip="${title} - ${subtitle} · ${sitTxt}" onclick="openPatientDetailsModal('${att.id}', event)">
+                            ${sitHTML}
                             <strong>${statusIcon} ${timeText} | ${title}</strong>
                             ${subtitle}
                         </div>
@@ -8369,6 +8406,22 @@ function renderDashboard() {
     if (el('dash-leads-hoje')) el('dash-leads-hoje').innerText = leadsContatados;
     if (el('dash-perdas-total')) el('dash-perdas-total').innerText = 'R$ ' + perdasTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     if (el('dash-sem-responsavel')) el('dash-sem-responsavel').innerText = semResponsavel;
+    // Comparecimento (agenda do Amigo, por data da consulta, no período):
+    // vieram / (vieram + faltaram). Cancelado não entra na taxa.
+    if (el('dash-comparecimento')) {
+        const comp = dashboardRecompra && dashboardRecompra.comparecimento;
+        if (comp) {
+            let veio = 0, faltou = 0, cancelou = 0, semBaixa = 0;
+            Object.entries(comp).forEach(([dia, c]) => {
+                if (!isInPeriod(dia + ' 12:00:00')) return;
+                veio += c[0]; faltou += c[1]; cancelou += c[2]; semBaixa += c[3];
+            });
+            const base = veio + faltou;
+            el('dash-comparecimento').innerText = base ? Math.round(veio / base * 100) + '%' : '--';
+            const det = el('dash-comparecimento-det');
+            if (det) det.innerText = `${veio.toLocaleString('pt-BR')} vieram · ${faltou.toLocaleString('pt-BR')} faltaram · ${cancelou.toLocaleString('pt-BR')} cancelaram${semBaixa ? ' · ' + semBaixa.toLocaleString('pt-BR') + ' sem baixa' : ''}`;
+        }
+    }
     if (el('dash-aguardando-resposta')) el('dash-aguardando-resposta').innerText = aguardandoResposta;
     if (el('dash-tempo-resposta')) el('dash-tempo-resposta').innerText = formatResponseTime(tempoMedioResposta);
 
