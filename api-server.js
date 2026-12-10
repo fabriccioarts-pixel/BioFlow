@@ -14664,7 +14664,8 @@ async function apptSituacaoSync() {
 
     // Atendimentos já tratados (Ganho / aviso de falta).
     const chaves = [];
-    porLead.forEach(({ ats: lista }) => lista.forEach(a => { if (a.sit === 'atendido') chaves.push('ganho:' + a.key); if (a.sit === 'faltou' || a.sit === 'cancelou') chaves.push('falta:' + a.key); }));
+    const VIROU_GANHO = new Set(['atendido', 'na_clinica']); // chegou na clínica já conta como venda
+    porLead.forEach(({ ats: lista }) => lista.forEach(a => { if (VIROU_GANHO.has(a.sit)) chaves.push('ganho:' + a.key); if (a.sit === 'faltou' || a.sit === 'cancelou') chaves.push('falta:' + a.key); }));
     const vistos = new Set();
     for (let i = 0; i < chaves.length; i += 90) {
         const bloco = chaves.slice(i, i + 90);
@@ -14691,10 +14692,11 @@ async function apptSituacaoSync() {
             selos++;
         }
 
-        // 2. Atendido -> Ganho (uma vez por atendimento; só atendimento depois de o lead existir)
+        // 2. Atendido ou chegou na clínica -> Ganho (uma vez por atendimento; só
+        //    atendimento depois de o lead existir). Confirmado NÃO: ainda pode faltar.
         const criado = followupParseTs(lead.created_at);
         for (const at of lista) {
-            if (at.sit !== 'atendido' || vistos.has('ganho:' + at.key)) continue;
+            if (!VIROU_GANHO.has(at.sit) || vistos.has('ganho:' + at.key)) continue;
             const antesDoLead = criado && at.em.getTime() < criado.getTime() - 86400000;
             const acao = antesDoLead ? 'antes_do_lead' : (lead.column_id === 'col-ganho' ? 'ja_ganho' : (ganhos >= AGENDA_GANHO_MAX ? null : 'ganho'));
             if (!acao) continue; // limite da leitura: fica pra próxima
@@ -14709,7 +14711,7 @@ async function apptSituacaoSync() {
             ganhos++;
             const v = apptVarsFromRow({ appt_at: quando });
             logLeadEvent(lead.id, 'mudanca_coluna', 'sistema', JSON.stringify({ de, para: 'col-ganho' }));
-            logLeadEvent(lead.id, 'atendimento_realizado', 'sistema', `${v.data} às ${v.hora}${at.procedimento ? ' · ' + at.procedimento : ''} (agenda do Amigo)`);
+            logLeadEvent(lead.id, at.sit === 'na_clinica' ? 'chegou_na_clinica' : 'atendimento_realizado', 'sistema', `${v.data} às ${v.hora}${at.procedimento ? ' · ' + at.procedimento : ''} (agenda do Amigo)`);
             await fireCapiForLead(lead.id, 'Purchase').catch(e => console.error('CAPI Purchase (agenda):', e.message));
             try { await syncLeadPagamento(lead.id, 'lead-update'); markLeadPagDirty(lead.id); } catch (e) {}
         }
