@@ -63,6 +63,14 @@ export function corpoDaMensagemWa(m) {
     return `[Mensagem do tipo: ${t || 'desconhecido'}]`;
 }
 
+// Mensagem à qual esta se refere: numa reação, a mensagem que recebeu o emoji
+// (reaction.message_id); numa resposta, a mensagem citada (context.id).
+export function alvoDaMensagemWa(m) {
+    if (!m) return null;
+    if (m.type === 'reaction' && m.reaction && m.reaction.message_id) return m.reaction.message_id;
+    return (m.context && m.context.id) || null;
+}
+
 // Mensagens que alguém mandou pelo app do celular (ou WhatsApp Web ligado a ele).
 export function linhasDoEco(value) {
     const biz = (value && value.metadata && value.metadata.phone_number_id) || null;
@@ -75,6 +83,7 @@ export function linhasDoEco(value) {
             message: corpoDaMensagemWa(m),
             status: 'sent',
             sent_by: 'celular',
+            quoted_id: alvoDaMensagemWa(m),
             timestamp: tsDaMeta(m.timestamp),
             biz_phone_id: biz,
         }));
@@ -109,6 +118,7 @@ export function linhasDoHistorico(value) {
                     message: corpoDaMensagemWa(m),
                     status: daClinica ? (STATUS_HIST[String(st || '').toUpperCase()] || 'sent') : 'read', // antiga: não conta como não lida
                     sent_by: daClinica ? 'celular' : null,
+                    quoted_id: alvoDaMensagemWa(m),
                     timestamp: tsDaMeta(m.timestamp),
                     biz_phone_id: biz,
                 });

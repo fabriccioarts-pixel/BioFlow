@@ -741,7 +741,7 @@ async function reactToMessage(emoji) {
 
     // Clicar de novo no mesmo emoji já reagido remove a reação (envia emoji vazio,
     // que é como a API do WhatsApp interpreta "descurtir").
-    const alreadyReacted = window.currentReactionsMap?.[msgId] === emoji;
+    const alreadyReacted = window.currentReactionsMap?.[msgId]?.out === emoji;
     const emojiToSend = alreadyReacted ? '' : emoji;
 
     const menu = document.getElementById('msg-global-dropdown');
@@ -762,7 +762,7 @@ async function reactToMessage(emoji) {
         });
         const json = await res.json();
         if(!json.success) {
-            alert("Erro ao reagir: " + (json.error || "Desconhecido"));
+            showToast("Erro ao reagir: " + (json.error || "Desconhecido"), 'error');
         } else {
             openChat(window.currentActiveChat.phone, window.currentActiveChat.name, true);
         }
@@ -5505,11 +5505,13 @@ function buildChatMessagesHTML() {
         if (msg.message && msg.message.startsWith('[Reagiu com:')) {
             const match = msg.message.match(/\[Reagiu com:\s*(.*?)\]/);
             if (match && msg.quoted_id) {
-                if (match[1]) {
-                    reactionsMap[msg.quoted_id] = match[1];
-                } else {
-                    delete reactionsMap[msg.quoted_id];
-                }
+                // Uma reação por lado (paciente / clínica); a mais nova vale e
+                // emoji vazio é "tirou a reação".
+                const lado = msg.direction === 'out' ? 'out' : 'in';
+                const atual = reactionsMap[msg.quoted_id] || {};
+                if (match[1]) atual[lado] = match[1]; else delete atual[lado];
+                if (atual.in || atual.out) reactionsMap[msg.quoted_id] = atual;
+                else delete reactionsMap[msg.quoted_id];
             }
         } else {
             nonReactionMessages.push(msg);
@@ -5580,29 +5582,20 @@ function buildChatMessagesHTML() {
             quotedHTML = renderQuotedMessage(msg.quoted_message, msg.quoted_direction, msg.quoted_id);
         }
 
-        const reactionBadge = reactionsMap[msg.id] ? `
-            <div class="message-reaction-badge" style="
-                position: absolute;
-                bottom: -10px;
-                ${isOut ? 'left: 15px;' : 'right: 15px;'}
-                background: var(--bg-card);
-                border: 1px solid var(--border-color);
-                border-radius: 10px;
-                padding: 0.1rem 0.35rem;
-                font-size: 0.75rem;
-                display: flex;
-                align-items: center;
-                box-shadow: none;
-                user-select: none;
-                z-index: 5;
-            ">
-                ${reactionsMap[msg.id]}
-            </div>
-        ` : '';
+        const reacoes = reactionsMap[msg.id];
+        const reactionBadge = reacoes ? (() => {
+            const emojis = [reacoes.in, reacoes.out].filter(Boolean);
+            const iguais = emojis.length === 2 && emojis[0] === emojis[1];
+            const quem = [reacoes.in ? `Paciente: ${reacoes.in}` : '', reacoes.out ? `Clínica: ${reacoes.out}` : ''].filter(Boolean).join(' · ');
+            return `
+            <div class="message-reaction-badge ${isOut ? 'is-out' : 'is-in'}" title="${escapeHtml(quem)}">
+                <span class="mrb-emojis">${escapeHtml(iguais ? emojis[0] : emojis.join(''))}</span>${emojis.length === 2 ? '<span class="mrb-count">2</span>' : ''}
+            </div>`;
+        })() : '';
 
         html += `
             <div class="msg-bubble-container" style="display: flex; flex-direction: column; align-items: ${align}; margin-bottom: 0.85rem; position: relative;">
-                <div id="msg-bubble-${msg.id}" class="${ehFigurinha ? 'msg-figurinha' : ''}" style="position: relative; background: ${ehFigurinha ? 'transparent' : bg}; color: ${color}; padding: ${ehFigurinha ? '0' : '0.65rem 1rem'}; border-radius: ${borderRadius}; max-width: 75%; border: ${ehFigurinha ? 'none' : border}; box-shadow: none; font-size: 0.9rem; line-height: 1.5; transition: background 0.3s ease, box-shadow 0.3s ease, transform 0.3s ease;">
+                <div id="msg-bubble-${msg.id}" class="${ehFigurinha ? 'msg-figurinha' : ''}${reacoes ? ' tem-reacao' : ''}" style="position: relative; background: ${ehFigurinha ? 'transparent' : bg}; color: ${color}; padding: ${ehFigurinha ? '0' : '0.65rem 1rem'}; border-radius: ${borderRadius}; max-width: 75%; border: ${ehFigurinha ? 'none' : border}; box-shadow: none; font-size: 0.9rem; line-height: 1.5; transition: background 0.3s ease, box-shadow 0.3s ease, transform 0.3s ease;">
                     <!-- Botão Dropdown de Ações -->
                     ${isDeleted ? '' : `
                     <button class="msg-dropdown-trigger" onclick="toggleMsgDropdown(event, '${msg.id}')" style="
