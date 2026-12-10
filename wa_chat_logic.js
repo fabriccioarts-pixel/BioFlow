@@ -7770,3 +7770,40 @@ async function waConectarNumero() {
         extras: { setup: {}, featureType: 'whatsapp_business_app_onboarding', sessionInfoVersion: '3' }
     });
 }
+
+// Colar imagem (Ctrl+V) no chat: a imagem da área de transferência abre a mesma
+// prévia com legenda do botão de anexar imagem. Vale com o foco no campo de
+// mensagem ou fora de qualquer campo de texto, com uma conversa aberta.
+function imagemDaAreaDeTransferencia(ev) {
+    const itens = (ev.clipboardData && ev.clipboardData.items) || [];
+    for (const item of itens) {
+        if (item.kind === 'file' && item.type && item.type.startsWith('image/')) {
+            const f = item.getAsFile();
+            if (f) return f;
+        }
+    }
+    return null;
+}
+
+document.addEventListener('paste', function (ev) {
+    if (!window.currentActiveChat) return;
+    const campo = document.getElementById('chat-input-text');
+    if (!campo || !campo.offsetParent) return; // tela do chat fechada
+    const alvo = ev.target;
+    const emOutroCampo = alvo && alvo !== campo && (alvo.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(alvo.tagName));
+    if (emOutroCampo) return;
+    const modal = document.getElementById('modal-image-preview');
+    if (modal && modal.style.display === 'flex') return;
+
+    const arquivo = imagemDaAreaDeTransferencia(ev);
+    if (!arquivo) return; // texto: colagem normal
+    ev.preventDefault();
+
+    const ext = (arquivo.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+    const agora = new Date();
+    const dois = (n) => String(n).padStart(2, '0');
+    const nome = `imagem-${agora.getFullYear()}${dois(agora.getMonth() + 1)}${dois(agora.getDate())}-${dois(agora.getHours())}${dois(agora.getMinutes())}${dois(agora.getSeconds())}.${ext}`;
+    const renomeado = new File([arquivo], nome, { type: arquivo.type });
+    handleChatFileUpload({ files: [renomeado], value: '' }, 'image');
+
+});
