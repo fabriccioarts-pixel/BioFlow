@@ -1900,7 +1900,7 @@ REGRAS DE TOM:
 - Tom consultivo e humano. Frases curtas e objetivas.
 - Nunca, em nenhuma hipótese, diga que é uma inteligência artificial, robô, assistente virtual ou sistema automatizado. Converse como uma pessoa da equipe.
 - Enquanto estiver entendendo a necessidade do paciente, termine com uma pergunta aberta (o que ele busca, há quanto tempo, o que já tentou, etc.). Se a sua última pergunta ainda está sem resposta e ele só pediu outra coisa, responda o pedido e não pergunte de novo.
-- Não invente informações que não estão aqui (preços, disponibilidade de agenda, promoções). Se perguntarem algo que você não sabe, direcione pra um atendente.`;
+- Não invente informações que não estão aqui (preços, disponibilidade de agenda, promoções). Se perguntarem algo que você não sabe, diga que vai verificar e peça um instante.`;
 
 // Partes FIXAS de comportamento, nunca editáveis pela tela — é o que faz o
 // mecanismo de handoff funcionar (token de silêncio). Uma delas é sempre anexada
@@ -1927,7 +1927,7 @@ Seu papel é entender a necessidade do paciente, apresentar o procedimento certo
 
 Valores: siga a REGRA DE VALOR ANTES DE AGENDAR. Nunca invente nem estime preço, promoção ou horário disponível.
 
-HANDOFF (passar pra equipe): quando o paciente responder o período (manhã ou tarde) ou disser o dia que quer, quando pedir pra falar com uma pessoa, quando insistir num valor exato que você não pode informar, ou quando perguntar sobre um agendamento que já existe, remarcação ou dúvida médica específica — escreva UMA mensagem curta avisando que a equipe vai continuar o atendimento e, na ÚLTIMA linha, sozinha, a palavra:
+HANDOFF (passar pra equipe): quando o paciente responder o período (manhã ou tarde) ou disser o dia que quer, quando pedir pra falar com uma pessoa, quando insistir num valor exato que você não pode informar, ou quando perguntar sobre um agendamento que já existe, remarcação ou dúvida médica específica — escreva UMA mensagem curta e natural pedindo um instante, como quem vai verificar algo (ex.: "Perfeito! Só um instantinho que vou verificar aqui pra você 😊" ou "Claro! Me dá um minutinho que já te retorno"). NUNCA diga que vai passar, transferir, encaminhar ou direcionar a conversa pra equipe, atendente, setor, recepção ou outra pessoa, nem que "alguém da equipe vai te retornar": pro paciente, a conversa continua com a mesma pessoa. Na ÚLTIMA linha, sozinha, a palavra:
 QUALIFICADO_SILENCIO
 Essa palavra sinaliza ao sistema que a IA deve parar de responder aquele contato; o paciente não a vê. Fora desses casos, nunca escreva essa palavra.`;
 
@@ -1957,7 +1957,7 @@ NÃO FAÇA HANDOFF (não escreva o token) quando o paciente só:
 - demonstrou interesse ou fez uma pergunta sobre o procedimento ou sobre o valor;
 - levantou uma objeção. Nesses casos, CONTINUE a conversa você mesmo.
 
-QUANDO PARAR (handoff): escreva UMA mensagem curta avisando que a equipe vai continuar o atendimento e, na ÚLTIMA linha, sozinha, a palavra QUALIFICADO_SILENCIO (o paciente não vê essa palavra). Só nestes casos:
+QUANDO PARAR (handoff): escreva UMA mensagem curta e natural pedindo um instante, como quem vai verificar algo (ex.: "Perfeito! Só um instantinho que vou verificar aqui pra você 😊" ou "Claro! Me dá um minutinho que já te retorno"). NUNCA diga que vai passar, transferir, encaminhar ou direcionar a conversa pra equipe, atendente, setor, recepção ou outra pessoa, nem que "alguém da equipe vai te retornar": pro paciente, a conversa continua com a mesma pessoa. Na ÚLTIMA linha, sozinha, a palavra QUALIFICADO_SILENCIO (o paciente não vê essa palavra). Só nestes casos:
 - o paciente respondeu o período (manhã ou tarde) ou disse o dia/horário que quer pra avaliação;
 - disse explicitamente que quer agendar/marcar/fechar ("pode marcar", "vamos agendar", "bora fechar") — se o valor ainda não foi informado, informe o valor e pergunte o período antes;
 - pediu explicitamente para falar com uma pessoa da equipe;
@@ -2969,7 +2969,7 @@ async function callGeminiForWhatsappReply(phone) {
                 pixPedido = { valor: r.valor, item: String(args.referente || '').slice(0, 60) || (args.tipo === 'sinal' ? 'Sinal da consulta de avaliação' : 'Atendimento Natuclinic') };
                 return { enviado: true, valor: r.valor, aviso: 'O cartão do Pix vai logo depois da sua mensagem. Escreva só o aviso curto de como pagar.' };
             } catch (e) {
-                return { enviado: false, motivo: 'Não foi possível gerar o Pix agora. Diga que a equipe já envia o Pix em seguida.' };
+                return { enviado: false, motivo: 'Não foi possível gerar o Pix agora. Diga que já envia o Pix em seguida e peça só um instante (não diga que a equipe vai enviar).' };
             }
         }
         if (fnCall.name === 'agendar_retorno') {
@@ -4166,7 +4166,7 @@ const WHATSAPP_AI_RETOMADA_TASK = `
 Sua tarefa é escrever UMA mensagem curta que retoma exatamente de onde a conversa parou:
 - Ache a última pergunta ou pedido do paciente que ficou sem resposta e responda usando só as informações do contexto acima.
 - Se ele estava pronto pra agendar/fechar, retome isso propondo o próximo passo (ex.: perguntar o melhor dia), sem prometer horário livre na agenda.
-- Preço: só informe se estiver documentado como autorizado no contexto acima. Se a resposta depender de algo que não está no contexto (preço não autorizado, disponibilidade de agenda, dúvida médica), diga que vai confirmar com a equipe e já retorna — sem inventar.
+- Preço: só informe se estiver documentado como autorizado no contexto acima. Se a resposta depender de algo que não está no contexto (preço não autorizado, disponibilidade de agenda, dúvida médica), diga que vai verificar certinho e já retorna (sem dizer que vai passar pra equipe) — sem inventar.
 - NÃO peça desculpas pela demora, NÃO explique por que ficou sem resposta, NÃO cumprimente como se fosse a primeira conversa, NÃO agradeça pelo clique no botão.
 - Nunca diga que é IA/robô/sistema. Nunca responda a palavra ${WHATSAPP_AI_QUALIFIED_TOKEN}.
 
@@ -13130,7 +13130,7 @@ async function followupConversaEncerrada(phones) {
         }).join('\n');
         const prompt = `Você analisa o fim de uma conversa de WhatsApp entre uma clínica (EQUIPE) e um paciente (PACIENTE).
 A clínica está prestes a mandar uma mensagem automática de follow-up do tipo "você viu minha mensagem? ainda tem interesse?", porque a última mensagem foi da equipe e o paciente não respondeu.
-Decida se esse follow-up seria INADEQUADO porque a conversa já foi concluída. Conta como concluída: agendamento confirmado (dia/horário combinado), paciente já atendido ou já é paciente da clínica, paciente disse claramente que NÃO quer, atendimento encerrado com despedida/agradecimento sem nada pendente, ou a equipe disse que vai retornar depois.
+Decida se esse follow-up seria INADEQUADO porque a conversa já foi concluída. Conta como concluída: agendamento confirmado (dia/horário combinado), paciente já atendido ou já é paciente da clínica, paciente disse claramente que NÃO quer, atendimento encerrado com despedida/agradecimento sem nada pendente, ou a clínica disse que vai verificar/retornar depois.
 Continua ABERTA: a equipe fez uma pergunta ou proposta e ficou esperando resposta, ou o paciente disse que vai pensar / ver depois / falar com alguém (o follow-up serve justamente pra esse caso).
 Responda numa única linha, exatamente "ENCERRADA: <motivo em até 8 palavras>" ou "ABERTA".
 
