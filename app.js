@@ -8318,7 +8318,13 @@ function renderDashboard() {
     if (el('dash-tempo-resposta')) el('dash-tempo-resposta').innerText = formatResponseTime(tempoMedioResposta);
 
     // Ranking - premium cards
-    const rankingArray = Object.values(rankingMap).sort((a, b) => b.receita - a.receita);
+    // "Sem Dono" não é atendente: fica fora do ranking (o card "Sem Responsável"
+    // já mostra quantos leads estão sem dono). Ordem: receita, depois agendamentos,
+    // depois conversão. Antes era só receita, e com tudo em R$ 0 a ordem saía aleatória.
+    const convDe = r => r.leads > 0 ? r.agendamentos / r.leads : 0;
+    const rankingArray = Object.values(rankingMap)
+        .filter(r => r.name !== 'Sem Dono')
+        .sort((a, b) => (b.receita - a.receita) || (b.agendamentos - a.agendamentos) || (convDe(b) - convDe(a)) || (b.leads - a.leads));
     const rankingBody = el('dash-ranking-body');
     if (rankingBody) {
         const medals = ['🥇', '🥈', '🥉'];
