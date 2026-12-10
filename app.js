@@ -2231,8 +2231,10 @@ document.querySelectorAll('#kanban-board .card-list').forEach(col => {
     }
 });
 
-// Contadores e soma de oportunidades por etapa — só os leads deste funil.
-const pipelineLeads = leads.filter(l => leadPipelineId(l) === activePipelineId);
+// Contadores e soma de oportunidades por etapa: os mesmos leads que os filtros
+// deixam na tela (funil, período, responsável, origem, busca), contando também
+// os cards ainda não carregados no "ver mais" da coluna.
+const pipelineLeads = filteredLeads;
 getCurrentPipeline().stages.forEach(stage => {
 const suffix = stage.id.replace(/^col-/, '');
 const columnLeads = pipelineLeads.filter(l => l.column === stage.id);
