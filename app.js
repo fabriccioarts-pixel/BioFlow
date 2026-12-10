@@ -1258,7 +1258,7 @@ function updateKanbanEntradaBadge() {
 // Valor "efetivo" de um lead: o recebido, ou a soma dos procedimentos orçados.
 function leadEffectiveValue(l) {
 if (l.valor_recebido) return parseFloat(l.valor_recebido) || 0;
-return parseOrcamentoArray(l.orcamento).reduce((sum, item) => sum + (parseFloat(item.valor) || 0), 0);
+return valorOrcamento(l.orcamento);
 }
 
 // Ordena os leads que vão pro board conforme o seletor "Ordenar cards".
@@ -2246,7 +2246,7 @@ let val = 0;
 if (l.valor_recebido) {
 val = parseFloat(l.valor_recebido) || 0;
 } else {
-val = parseOrcamentoArray(l.orcamento).reduce((sum, item) => sum + (parseFloat(item.valor) || 0), 0);
+val = valorOrcamento(l.orcamento);
 }
 totalVal += val;
 });
@@ -2942,6 +2942,16 @@ function parseCurrencyBRLInput(masked) {
     if (!masked) return '';
     const num = parseFloat(String(masked).replace(/\./g, '').replace(',', '.'));
     return isNaN(num) ? '' : num.toFixed(2);
+}
+
+// Soma do orçamento já com o desconto de cada item (desconto é em %), igual ao
+// total do orçamento impresso. Antes somava o valor cheio: R$ 100 com 50% saía R$ 100.
+function valorOrcamento(raw) {
+    return parseOrcamentoArray(raw).reduce((sum, item) => {
+        const valor = parseFloat(String(item.valor == null ? '' : item.valor).replace(',', '.')) || 0;
+        const desc = Math.min(Math.max(parseFloat(item.desconto) || 0, 0), 100);
+        return sum + valor * (1 - desc / 100);
+    }, 0);
 }
 
 function parseOrcamentoArray(raw) {
@@ -8139,6 +8149,11 @@ function dashOrigemFamilia(origem) {
     return idx > -1 ? o.slice(0, idx).trim() : o;
 }
 
+// Lead que nasceu respondendo a um disparo nosso (origem "Disparo: <template>").
+function dashEhDisparo(lead) {
+    return dashOrigemFamilia(lead && lead.origem) === 'Disparo';
+}
+
 function renderDashboard() {
     if (!Array.isArray(leads)) return;
     const now = new Date();
@@ -8178,6 +8193,7 @@ function renderDashboard() {
     let leadsAtivos = 0, agendadosTotal = 0, ganhosTotal = 0, perdidosTotal = 0;
     let leadsContatados = 0; // Leads que entraram no período selecionado
     let semResponsavel = 0, aguardandoResposta = 0;
+    let leadsProcura = 0, convertidosProcura = 0; // sem os leads de disparo
     let responseMinutesTotal = 0, responseCount = 0;
     let perdasTotal = 0;
     const rankingMap = {};
@@ -8189,7 +8205,7 @@ function renderDashboard() {
     leads.forEach(lead => {
         let val = parseFloat(lead.valor_recebido) || 0;
         if (!val) {
-            val = parseOrcamentoArray(lead.orcamento).reduce((sum, item) => sum + (parseFloat(item.valor) || 0), 0);
+            val = valorOrcamento(lead.orcamento);
         }
         const inPeriod = isInPeriod(lead.created_at);
         const leadPhone = String(lead.telefone || '').replace(/\D/g, '');
@@ -8211,9 +8227,23 @@ function renderDashboard() {
 
         // Conta leads que entraram no período selecionado
         if (inPeriod) leadsContatados++;
+        // Taxa de conversão só com quem procurou a clínica: lead de disparo não
+        // procurou sozinho e diluía (ou inflava) a taxa.
+        if (inPeriod && !dashEhDisparo(lead)) {
+            leadsProcura++;
+            if (lead.column === 'col-agendado' || lead.column === 'col-ganho') convertidosProcura++;
+        }
+        // Aguardando resposta AGORA, mesmo critério do filtro do chat: a última
+        // mensagem (sem contar reações) é do paciente, há mais de 5 min, e o lead
+        // não está com a IA qualificado. Não depende do período: é o estado de hoje.
+        // Antes só contava quem nunca tinha sido respondido, então quase sempre dava 0.
+        if (responseMetric && responseMetric.lastDirection === 'in' && responseMetric.lastAt) {
+            const ult = (typeof parseSqlDate === 'function' && parseSqlDate(String(responseMetric.lastAt))) || new Date(responseMetric.lastAt);
+            const quente = typeof isLeadQuente === 'function' && isLeadQuente(lead);
+            if (ult && (Date.now() - ult.getTime()) > 5 * 60 * 1000 && !quente) aguardandoResposta++;
+        }
         if (inPeriod && !lead.owner_id) semResponsavel++;
         if (inPeriod && responseMetric) {
-            if (responseMetric.lastDirection === 'in' && !responseMetric.firstResponse) aguardandoResposta++;
             if (responseMetric.firstInbound && responseMetric.firstResponse) {
                 const firstInbound = new Date(responseMetric.firstInbound).getTime();
                 const firstResponse = new Date(responseMetric.firstResponse).getTime();
@@ -8268,8 +8298,7 @@ function renderDashboard() {
     const ltvDeals = ltvValues.reduce((s, p) => s + p.deals, 0);
     const ltvMedio = ltvPatients > 0 ? ltvTotalRevenue / ltvPatients : 0;
     const comprasPorPaciente = ltvPatients > 0 ? ltvDeals / ltvPatients : 0;
-    const leadsNoPeriodo = leads.filter(lead => isInPeriod(lead.created_at)).length;
-    const taxaConversao = leadsNoPeriodo > 0 ? Math.round(((agendadosTotal + ganhosTotal) / leadsNoPeriodo) * 100) : 0;
+    const taxaConversao = leadsProcura > 0 ? Math.round((convertidosProcura / leadsProcura) * 100) : 0;
     const tempoMedioResposta = responseCount > 0 ? responseMinutesTotal / responseCount : NaN;
 
     const el = id => document.getElementById(id);
@@ -8289,7 +8318,13 @@ function renderDashboard() {
     if (el('dash-tempo-resposta')) el('dash-tempo-resposta').innerText = formatResponseTime(tempoMedioResposta);
 
     // Ranking - premium cards
-    const rankingArray = Object.values(rankingMap).sort((a, b) => b.receita - a.receita);
+    // "Sem Dono" não é atendente: fica fora do ranking (o card "Sem Responsável"
+    // já mostra quantos leads estão sem dono). Ordem: receita, depois agendamentos,
+    // depois conversão. Antes era só receita, e com tudo em R$ 0 a ordem saía aleatória.
+    const convDe = r => r.leads > 0 ? r.agendamentos / r.leads : 0;
+    const rankingArray = Object.values(rankingMap)
+        .filter(r => r.name !== 'Sem Dono')
+        .sort((a, b) => (b.receita - a.receita) || (b.agendamentos - a.agendamentos) || (convDe(b) - convDe(a)) || (b.leads - a.leads));
     const rankingBody = el('dash-ranking-body');
     if (rankingBody) {
         const medals = ['🥇', '🥈', '🥉'];
@@ -8643,7 +8678,7 @@ function renderCharts(origemMap = {}, isInPeriod = () => true) {
         counts.push(0);
     }
     leads.forEach(l => {
-        if (l.created_at && isInPeriod(l.created_at)) {
+        if (l.created_at && isInPeriod(l.created_at) && !dashEhDisparo(l)) {
             const d = parseSqlDate ? parseSqlDate(l.created_at) : new Date(l.created_at);
             const str = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
             const idx = days.indexOf(str);

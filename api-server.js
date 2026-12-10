@@ -527,6 +527,16 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                         notasAdicionais = `[Lead de Anúncio Meta]\nTítulo do Anúncio: ${message_obj.referral.headline || ''}\nDescrição: ${message_obj.referral.body || ''}\nLink: ${message_obj.referral.source_url || ''}\n\n`;
                     }
 
+                    // Quem responde a um disparo nosso (template mandado antes de existir
+                    // lead) não veio sozinho: origem "Disparo: <template>", não orgânico.
+                    // Senão o painel contava a campanha como procura espontânea.
+                    if (origemLead === 'WhatsApp Orgânico') {
+                        try {
+                            const saidas = await queryD1(`SELECT message FROM wa_messages WHERE phone IN (${placeholders}) AND direction = 'out' ORDER BY timestamp ASC LIMIT 1`, variants);
+                            if (saidas && saidas.length) origemLead = origemDeDisparo(saidas[0].message);
+                        } catch (e) { /* fica orgânico */ }
+                    }
+
                     await ensureCapiColumns(); // garante ctwa_clid / ad_referral antes do INSERT
                     await queryD1(
                         'INSERT INTO leads (id, nome, telefone, origem, born, owner_id, column_id, fb_click_id, email, notas, ctwa_clid, ad_referral) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -4716,12 +4726,20 @@ app.get('/api/contacts', async (req, res) => {
     }
 });
 
+// Origem do lead que nasce respondendo a um disparo nosso. Usa o nome do
+// template quando a mensagem enviada foi um ("Disparo: campanha_interna_c02").
+function origemDeDisparo(mensagem) {
+    const m = String(mensagem || '').match(/_Template: ([^\n]+?)_[ \t]*(?:\n|$)/) || String(mensagem || '').match(/Template enviado: \*([^*\n]+)\*/);
+    return m ? `Disparo: ${m[1].trim()}` : 'Disparo';
+}
+
 // Métricas de resposta por conversa, usadas pelo dashboard.
 app.get('/api/whatsapp/response-metrics', async (req, res) => {
     try {
         const rows = await queryD1(`
             SELECT phone, direction, timestamp
             FROM wa_messages
+            WHERE message IS NULL OR message NOT LIKE '[Reagiu com:%'
             ORDER BY phone ASC, timestamp ASC
         `);
         const metrics = {};
@@ -4729,9 +4747,10 @@ app.get('/api/whatsapp/response-metrics', async (req, res) => {
         for (const row of rows || []) {
             const phone = row.phone;
             if (!phone) continue;
-            if (!metrics[phone]) metrics[phone] = { firstInbound: null, firstResponse: null, lastDirection: null };
+            if (!metrics[phone]) metrics[phone] = { firstInbound: null, firstResponse: null, lastDirection: null, lastAt: null };
             const metric = metrics[phone];
             metric.lastDirection = row.direction;
+            metric.lastAt = row.timestamp;
             if (row.direction === 'in' && !metric.firstInbound) {
                 metric.firstInbound = row.timestamp;
             } else if (row.direction === 'out' && metric.firstInbound && !metric.firstResponse) {
