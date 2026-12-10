@@ -8820,39 +8820,44 @@ function renderCharts(origemMap = {}, isInPeriod = () => true) {
     }
 
     // Funnel Bar Chart — filtra pelo período selecionado e usa lead.column (normalizado)
-    // Funil acumulado: cada etapa conta quem chegou NELA OU ALÉM (antes contava só
-    // quem estava parado na coluna, e "Entrada" saía menor que "Agendado").
-    // Perdido conta só na Entrada — não dá pra saber até onde ele tinha chegado.
+    // Funil acumulado: cada etapa conta quem chegou NELA OU ALÉM.
+    // - Lead de disparo fica fora (não procurou a clínica), igual à Taxa de Conversão.
+    // - Perdido: a coluna não diz até onde ele chegou, mas a conversa diz: se a
+    //   clínica mandou mensagem, ele foi contatado. Antes todo Perdido contava só
+    //   na Entrada (1.613 dos 1.696 perdidos de 2026 tinham conversa com a clínica).
+    // - Atendido no Amigo depois de entrar no CRM conta como Ganho (e etapas
+    //   anteriores): quem foi atendido comprou, mesmo com o card fora de Ganho.
+    // - O mesmo celular em 2 cards conta 1 vez.
+    // Recompra: dos leads do período, quantos foram atendidos no Amigo depois de
+    // entrar no CRM, quantos voltaram outro dia e quantos fizeram outro
+    // procedimento. Liga lead e paciente pelo celular.
     const FUNIL_ORDEM = { 'col-entrada': 0, 'col-contatado': 1, 'col-orcado': 2, 'col-agendado': 3, 'col-ganho': 4 };
     const funil = [0, 0, 0, 0, 0];
+    let recAtendido = 0, recVoltou = 0, recRecomprou = 0;
+    const rec = dashboardRecompra;
+    const clinicaFalou = new Set();
+    Object.entries(dashboardResponseMetrics || {}).forEach(([tel, m]) => {
+        if (m && (m.hasOut || m.firstResponse || m.lastDirection === 'out')) clinicaFalou.add(canonicalPhoneBR(tel));
+    });
+    const vistos = new Set();
     leads.forEach(l => {
-        if (!isInPeriod(l.created_at)) return;
-        const etapa = FUNIL_ORDEM[l.column] ?? 0;
+        if (!isInPeriod(l.created_at) || dashEhDisparo(l)) return;
+        const tel = typeof canonicalPhoneBR === 'function' ? canonicalPhoneBR(l.telefone) : '';
+        if (tel) { if (vistos.has(tel)) return; vistos.add(tel); }
+        let etapa = FUNIL_ORDEM[l.column] ?? 0;
+        if (l.column === 'col-perdido' && tel && clinicaFalou.has(tel)) etapa = 1;
+        if (rec && rec.porTel && tel && rec.porTel.has(tel)) {
+            const criado = (parseSqlDate(String(l.created_at)) || new Date(l.created_at));
+            const desde = isNaN(criado) ? '' : new Date(criado.getTime() - 86400000).toISOString().slice(0, 10);
+            const r = recompraResumo(rec.porTel.get(tel), desde, rec.naoCompra);
+            if (r.visitas >= 1) { recAtendido++; etapa = 4; }
+            if (r.visitas >= 2) recVoltou++;
+            if (r.recomprou) recRecomprou++;
+        }
         for (let i = 0; i <= etapa; i++) funil[i]++;
     });
     const [colEnt, colCont, colOrc, colAgen, colGanho] = funil;
 
-    // Recompra: dos leads do período, quantos foram atendidos no Amigo depois de
-    // entrar no CRM, quantos voltaram outro dia e quantos fizeram outro
-    // procedimento. Liga lead e paciente pelo celular. Sessões do mesmo protocolo
-    // contam em "Voltou"; "Recomprou" exige procedimento diferente.
-    let recAtendido = 0, recVoltou = 0, recRecomprou = 0;
-    const rec = dashboardRecompra;
-    if (rec && rec.porTel) {
-        const vistos = new Set();
-        leads.forEach(l => {
-            if (!isInPeriod(l.created_at)) return;
-            const tel = typeof canonicalPhoneBR === 'function' ? canonicalPhoneBR(l.telefone) : '';
-            if (!tel || vistos.has(tel) || !rec.porTel.has(tel)) return;
-            vistos.add(tel);
-            const criado = (parseSqlDate(String(l.created_at)) || new Date(l.created_at));
-            const desde = isNaN(criado) ? '' : new Date(criado.getTime() - 86400000).toISOString().slice(0, 10);
-            const r = recompraResumo(rec.porTel.get(tel), desde, rec.naoCompra);
-            if (r.visitas >= 1) recAtendido++;
-            if (r.visitas >= 2) recVoltou++;
-            if (r.recomprou) recRecomprou++;
-        });
-    }
     // Linha da base inteira do Amigo (12 meses), independe do período e do CRM.
     const baseEl = document.getElementById('dash-recompra-base');
     if (baseEl) {
@@ -8986,7 +8991,10 @@ function renderCharts(origemMap = {}, isInPeriod = () => true) {
         
         for (let i = 0; i < n; i++) {
             const x_c = (i + 0.5) * w;
-            const perc = Math.round((data[i].value / maxVal) * 100) + '%';
+            // % sobre a etapa anterior (quanto passou de uma pra outra). Antes era
+            // sobre a Entrada, e as etapas finais ficavam todas em 0–3%.
+            const baseEtapa = i === 0 ? data[0].value : data[i - 1].value;
+            const perc = (i === 0 ? 100 : (baseEtapa > 0 ? Math.round((data[i].value / baseEtapa) * 100) : 0)) + '%';
             const dispVal = formatValue(data[i].value);
             const delay = i * 0.1;
             
@@ -9002,7 +9010,7 @@ function renderCharts(origemMap = {}, isInPeriod = () => true) {
                 </div>
                 
                 <!-- Bottom Stage Label -->
-                <div style="position: absolute; bottom: 5%; left: ${x_c}%; transform: translateX(-50%); font-size: 0.8rem; font-weight: 500; color: var(--text-muted); animation: funnel-fade-in-up 0.4s ease forwards; animation-delay: ${delay + 0.1}s; opacity: 0; white-space: nowrap;">
+                <div style="position: absolute; bottom: 5%; ${i === n - 1 ? 'right: 0; text-align: right;' : (i === 0 ? 'left: 0;' : 'left: ' + x_c + '%; transform: translateX(-50%);')} font-size: 0.8rem; font-weight: 500; color: var(--text-muted); animation: funnel-fade-in-up 0.4s ease forwards; animation-delay: ${delay + 0.1}s; opacity: 0; white-space: nowrap;">
                     ${data[i].label}
                 </div>
             `;

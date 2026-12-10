@@ -4827,10 +4827,11 @@ app.get('/api/whatsapp/response-metrics', async (req, res) => {
         for (const row of rows || []) {
             const phone = row.phone;
             if (!phone) continue;
-            if (!metrics[phone]) metrics[phone] = { firstInbound: null, firstResponse: null, lastDirection: null, lastAt: null };
+            if (!metrics[phone]) metrics[phone] = { firstInbound: null, firstResponse: null, lastDirection: null, lastAt: null, hasOut: false };
             const metric = metrics[phone];
             metric.lastDirection = row.direction;
             metric.lastAt = row.timestamp;
+            if (row.direction === 'out') metric.hasOut = true; // a clínica já falou com ele (funil: perdido contatado)
             if (row.direction === 'in' && !metric.firstInbound) {
                 metric.firstInbound = row.timestamp;
             } else if (row.direction === 'out' && metric.firstInbound && !metric.firstResponse) {
