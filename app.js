@@ -12433,3 +12433,21 @@ function brnMarkdown(md) {
     }
     return html;
 }
+
+// Janelas (.modal-overlay) ficam direto no <body>. Dentro do conteúdo principal,
+// qualquer estilo que crie um "bloco de contenção" no caminho (filtro, transform,
+// extensões do navegador que aplicam filtro, como modo escuro) prende o
+// position:fixed na área do conteúdo: a janela abria espremida no topo e a
+// barra lateral ficava por cima do fundo escurecido.
+(function moverJanelasParaBody() {
+    const mover = () => document.querySelectorAll('.modal-overlay').forEach((m) => {
+        if (m.parentElement !== document.body) document.body.appendChild(m);
+    });
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mover);
+    else mover();
+    // Janelas criadas depois (ex.: abertas por código) também vão pro body ao aparecer.
+    document.addEventListener('transitionrun', (ev) => {
+        const t = ev.target;
+        if (t && t.classList && t.classList.contains('modal-overlay') && t.parentElement !== document.body) document.body.appendChild(t);
+    }, true);
+})();
