@@ -4765,6 +4765,9 @@ async function carregarRecompraAmigo() {
     }
     const procs = [], procIdx = new Map();
     const pacientes = new Map(); // chave: unidade:patient_id
+    // Comparecimento por dia: [vieram, faltaram, cancelaram, sem baixa] (só dias que já passaram).
+    const porDia = {};
+    const hojeYmd = ymd(hoje);
     const falhas = [];
     await Promise.all((unidades || []).flatMap(u => blocos.map(async ([a, b]) => {
         try {
@@ -4773,6 +4776,14 @@ async function carregarRecompraAmigo() {
             if (!r.ok) throw new Error(j.message || `HTTP ${r.status}`);
             const rows = Array.isArray(j) ? j : (j.data || []);
             for (const at of rows) {
+                const dia = String(at.start_date || '').slice(0, 10);
+                if (dia && dia <= hojeYmd && at.status !== 'rescheduled') {
+                    const c = porDia[dia] || (porDia[dia] = [0, 0, 0, 0]);
+                    if (at.canceled || at.status === 'canceled') c[2]++;
+                    else if (at.missed || at.status === 'missed') c[1]++;
+                    else if (at.done || at.arrived || at.in_attendance || ['done', 'arrived', 'in_attendance'].includes(at.status)) c[0]++;
+                    else if (dia < hojeYmd) c[3]++;
+                }
                 if (!(at.done || at.status === 'done') || at.canceled) continue;
                 const pid = at.patient_id || (at.patient && at.patient.id);
                 if (!pid || !at.start_date) continue;
@@ -4790,7 +4801,7 @@ async function carregarRecompraAmigo() {
         desde: blocos[blocos.length - 1][0], ate: blocos[0][1],
         unidades: (unidades || []).map(u => u.nome),
         incompleto: falhas.length > 0,
-        procs, pacientes: lista
+        procs, pacientes: lista, comparecimento: porDia
     };
 }
 
@@ -14314,7 +14325,12 @@ async function apptReminderSync(cfg, { force = false } = {}) {
         try { deteccao = await apptDetectLeads(atendimentos); }
         catch (e) { deteccao = { erro: e.message }; console.error('detecção de agendados falhou:', e.message); }
     }
-    if (!cfg.ativo) return { consultas, deteccao };
+    let situacao = null;
+    if (cfg.detectar_agendados) {
+        try { situacao = await apptSituacaoSync(); }
+        catch (e) { situacao = { erro: e.message }; console.error('situação da agenda falhou:', e.message); }
+    }
+    if (!cfg.ativo) return { consultas, deteccao, situacao };
 
     const existentes = await queryD1('SELECT id, unidade_id, appt_at, send_at, status FROM crm_appt_reminders WHERE appt_at >= ?', [flowDbTime()]);
     const porId = new Map((existentes || []).map(r => [r.id, r]));
@@ -14353,7 +14369,7 @@ async function apptReminderSync(cfg, { force = false } = {}) {
         await queryD1("UPDATE crm_appt_reminders SET status = 'cancelado', detalhe = 'saiu da agenda', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'pendente'", [ex.id]);
         cancelados++;
     }
-    return { consultas, criados, remarcados, cancelados, deteccao };
+    return { consultas, criados, remarcados, cancelados, deteccao, situacao };
 }
 
 // Cruza os pacientes da agenda com os leads pelo telefone. Cada atendimento é
@@ -14575,6 +14591,151 @@ async function apptReminderProcess(cfg, budgetMs = 20000) {
         }
     }
     return { enviados, pulados, erros };
+}
+
+// ============================================================================
+// Situação dos agendamentos do Amigo no Kanban. A cada leitura da agenda (15 min)
+// olha 7 dias pra trás e 30 pra frente e, por lead (casado pelo celular):
+//  - grava em leads.agenda_status/agenda_em/agenda_proc a situação a mostrar no
+//    card (próxima consulta ativa; sem ela, a última que passou):
+//    agendado | confirmado | na_clinica | atendido | faltou | cancelou
+//  - atendido: move pra Ganho com o valor do procedimento (uma vez por
+//    atendimento: se a equipe tirar de Ganho, não volta);
+//  - faltou/cancelou e sem outra consulta marcada: avisa a equipe pra remarcar
+//    (só faltas dos últimos 2 dias; as mais antigas ficam registradas sem aviso,
+//    pra não despejar avisos velhos na primeira leitura).
+// ============================================================================
+const AGENDA_GANHO_MAX = 15; // por leitura — o resto vai na próxima
+let _agendaColsOk = false;
+async function ensureAgendaCols() {
+    if (_agendaColsOk) return;
+    for (const c of ['agenda_status TEXT', 'agenda_em TEXT', 'agenda_proc TEXT']) {
+        try { await queryD1(`ALTER TABLE leads ADD COLUMN ${c}`); } catch (e) { /* já existe */ }
+    }
+    _agendaColsOk = true;
+}
+
+function situacaoDoAtendimento(a) {
+    if (a.status === 'rescheduled') return null; // horário antigo de uma remarcação
+    if (a.canceled || a.status === 'canceled') return 'cancelou';
+    if (a.missed || a.status === 'missed') return 'faltou';
+    if (a.done || a.status === 'done') return 'atendido';
+    if (a.arrived || a.in_attendance || a.status === 'arrived' || a.status === 'in_attendance') return 'na_clinica';
+    if (a.confirmed_at || a.status === 'confirmed') return 'confirmado';
+    return 'agendado';
+}
+const SITUACAO_ATIVA = new Set(['agendado', 'confirmado', 'na_clinica']);
+
+async function apptSituacaoSync() {
+    await ensureAgendaCols();
+    const unidades = await queryD1("SELECT id, nome, amigo_api_token FROM crm_unidades WHERE ativo = 1 AND amigo_api_token IS NOT NULL AND amigo_api_token <> ''").catch(() => []);
+    if (!unidades || !unidades.length) return { skipped: 'sem_unidade' };
+    const agora = new Date();
+    const ini = apptSpDateStr(new Date(agora.getTime() - 7 * 86400000));
+    const fim = apptSpDateStr(new Date(agora.getTime() + APPT_DETECT_DIAS * 86400000));
+    const ats = [];
+    for (const u of unidades) {
+        try {
+            const r = await fetch(`https://amigobot-api.amigoapp.com.br/attendances?start_date=${ini}&end_date=${fim}&status=ALL`, { headers: { Authorization: `Bearer ${u.amigo_api_token}` }, signal: AbortSignal.timeout(20000) });
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(j.message || `HTTP ${r.status}`);
+            for (const a of (Array.isArray(j) ? j : (j.data || []))) {
+                const sit = situacaoDoAtendimento(a);
+                const em = amigoWallToDate(a.start_date);
+                const p = a.patient || {};
+                const phone = normalizePhoneBR(p.contact_cellphone || p.cellphone || p.phone || '');
+                if (!sit || !em || !phone || phone.length < 12) continue;
+                ats.push({ key: `${u.id || 'u'}:${a.id}`, phone, em, sit, nome: p.name || '', procedimento: (a.agenda_event && a.agenda_event.name) || '' });
+            }
+        } catch (e) { console.error(`situação da agenda (${u.nome}):`, e.message); return { erro: e.message }; }
+    }
+
+    // Todos os leads de uma vez (uma consulta) e casa pelo celular em memória.
+    const leads = await queryD1('SELECT id, nome, telefone, column_id, created_at, orcamento, valor_recebido, agenda_status, agenda_em, agenda_proc FROM leads');
+    const porVariante = new Map();
+    (leads || []).forEach(l => phoneVariants(l.telefone).forEach(v => { if (!porVariante.has(v)) porVariante.set(v, l); }));
+    const porLead = new Map();
+    for (const at of ats) {
+        const lead = phoneVariants(at.phone).map(v => porVariante.get(v)).find(Boolean);
+        if (!lead) continue;
+        if (!porLead.has(lead.id)) porLead.set(lead.id, { lead, ats: [] });
+        porLead.get(lead.id).ats.push(at);
+    }
+
+    // Atendimentos já tratados (Ganho / aviso de falta).
+    const chaves = [];
+    porLead.forEach(({ ats: lista }) => lista.forEach(a => { if (a.sit === 'atendido') chaves.push('ganho:' + a.key); if (a.sit === 'faltou' || a.sit === 'cancelou') chaves.push('falta:' + a.key); }));
+    const vistos = new Set();
+    for (let i = 0; i < chaves.length; i += 90) {
+        const bloco = chaves.slice(i, i + 90);
+        const rows = await queryD1(`SELECT id FROM crm_appt_detected WHERE id IN (${bloco.map(() => '?').join(',')})`, bloco).catch(() => []);
+        (rows || []).forEach(r => vistos.add(r.id));
+    }
+
+    let selos = 0, ganhos = 0, avisos = 0, cortado = false;
+    const doisDias = agora.getTime() - 2 * 86400000;
+    // Tempo limitado (roda dentro do tick do cron): Ganho e avisos primeiro,
+    // depois os selos; o que não couber entra na próxima leitura (15 min).
+    const t0 = Date.now();
+    const grupos = [...porLead.values()].sort((a, b) => (b.ats.some(x => x.sit !== 'agendado' && x.sit !== 'confirmado') ? 1 : 0) - (a.ats.some(x => x.sit !== 'agendado' && x.sit !== 'confirmado') ? 1 : 0));
+    for (const { lead, ats: lista } of grupos) {
+        if (Date.now() - t0 > 15000) { cortado = true; break; }
+        lista.sort((a, b) => a.em - b.em);
+        const proxima = lista.find(a => SITUACAO_ATIVA.has(a.sit) && a.em.getTime() >= agora.getTime() - 3 * 3600000);
+        const mostrar = proxima || [...lista].reverse().find(a => a.em <= agora) || lista[0];
+
+        // 1. Selo do card
+        const emSql = followupAtSql(mostrar.em);
+        if (lead.agenda_status !== mostrar.sit || lead.agenda_em !== emSql || (lead.agenda_proc || '') !== mostrar.procedimento) {
+            await queryD1('UPDATE leads SET agenda_status = ?, agenda_em = ?, agenda_proc = ? WHERE id = ?', [mostrar.sit, emSql, mostrar.procedimento, lead.id]).catch(() => {});
+            selos++;
+        }
+
+        // 2. Atendido -> Ganho (uma vez por atendimento; só atendimento depois de o lead existir)
+        const criado = followupParseTs(lead.created_at);
+        for (const at of lista) {
+            if (at.sit !== 'atendido' || vistos.has('ganho:' + at.key)) continue;
+            const antesDoLead = criado && at.em.getTime() < criado.getTime() - 86400000;
+            const acao = antesDoLead ? 'antes_do_lead' : (lead.column_id === 'col-ganho' ? 'ja_ganho' : (ganhos >= AGENDA_GANHO_MAX ? null : 'ganho'));
+            if (!acao) continue; // limite da leitura: fica pra próxima
+            const claim = await queryD1Meta('INSERT OR IGNORE INTO crm_appt_detected (id, lead_id, acao) VALUES (?, ?, ?)', ['ganho:' + at.key, lead.id, acao]);
+            if (acao !== 'ganho' || !claim || !claim.meta || !claim.meta.changes) continue;
+            try { await preencherValorDaAgenda(lead, at); } catch (e) {}
+            const de = lead.column_id || 'col-entrada';
+            const quando = followupAtSql(at.em);
+            const upd = await queryD1Meta("UPDATE leads SET column_id = 'col-ganho', data_valor = ?, data_pagamento = COALESCE(data_pagamento, ?), qualificado_em = NULL WHERE id = ? AND column_id IS ?", [quando, quando, lead.id, lead.column_id]);
+            if (!upd || !upd.meta || !upd.meta.changes) continue;
+            lead.column_id = 'col-ganho';
+            ganhos++;
+            const v = apptVarsFromRow({ appt_at: quando });
+            logLeadEvent(lead.id, 'mudanca_coluna', 'sistema', JSON.stringify({ de, para: 'col-ganho' }));
+            logLeadEvent(lead.id, 'atendimento_realizado', 'sistema', `${v.data} às ${v.hora}${at.procedimento ? ' · ' + at.procedimento : ''} (agenda do Amigo)`);
+            await fireCapiForLead(lead.id, 'Purchase').catch(e => console.error('CAPI Purchase (agenda):', e.message));
+            try { await syncLeadPagamento(lead.id, 'lead-update'); markLeadPagDirty(lead.id); } catch (e) {}
+        }
+
+        // 3. Faltou/cancelou sem outra consulta marcada -> aviso pra remarcar
+        for (const at of lista) {
+            if ((at.sit !== 'faltou' && at.sit !== 'cancelou') || vistos.has('falta:' + at.key)) continue;
+            const recente = at.em.getTime() >= doisDias && at.em <= new Date(agora.getTime() + APPT_DETECT_DIAS * 86400000);
+            const temOutra = lista.some(o => o !== at && SITUACAO_ATIVA.has(o.sit) && o.em > at.em);
+            const acao = !recente ? 'falta_antiga' : (temOutra ? 'falta_remarcada' : 'falta_avisada');
+            const claim = await queryD1Meta('INSERT OR IGNORE INTO crm_appt_detected (id, lead_id, acao) VALUES (?, ?, ?)', ['falta:' + at.key, lead.id, acao]);
+            if (acao !== 'falta_avisada' || !claim || !claim.meta || !claim.meta.changes) continue;
+            const v = apptVarsFromRow({ appt_at: followupAtSql(at.em) });
+            const nomeLead = (lead.nome && !LEAD_NOME_PLACEHOLDER_RE.test(lead.nome)) ? lead.nome : (at.nome || 'Paciente');
+            const msg = at.sit === 'faltou'
+                ? `⚠️ ${nomeLead} faltou à consulta de ${v.data} às ${v.hora}${at.procedimento ? ' (' + at.procedimento + ')' : ''} — remarcar`
+                : `⚠️ ${nomeLead} cancelou a consulta de ${v.data} às ${v.hora}${at.procedimento ? ' (' + at.procedimento + ')' : ''} — remarcar`;
+            logLeadEvent(lead.id, at.sit === 'faltou' ? 'falta_consulta' : 'consulta_cancelada', 'sistema', `${v.data} às ${v.hora}${at.procedimento ? ' · ' + at.procedimento : ''} (agenda do Amigo)`);
+            const notifId = `appt-falta-${lead.id}-${Date.now()}`;
+            try { await queryD1('INSERT INTO crm_notifications (id, message, created_at, action_phone) VALUES (?, ?, CURRENT_TIMESTAMP, ?)', [notifId, msg, lead.telefone || null]); }
+            catch (e) { await queryD1('INSERT INTO crm_notifications (id, message, created_at) VALUES (?, ?, CURRENT_TIMESTAMP)', [notifId, msg]).catch(() => {}); }
+            avisos++;
+        }
+    }
+    if (selos || ganhos || avisos) broadcastLeadsUpdate('updated');
+    return { atendimentos: ats.length, leads: porLead.size, selos, ganhos, avisos, cortado };
 }
 
 // tickStart: o follow-up roda antes no mesmo tick e pode gastar até ~35s. O
