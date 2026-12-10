@@ -798,98 +798,162 @@ function openForwardModal(msg) {
     else preview = cleanText;
 
     const previewTextEl = document.getElementById('forward-preview-text');
-    if (previewTextEl) previewTextEl.textContent = preview;
-    
-    const select = document.getElementById('forward-lead-select');
-    if (select) {
-        select.innerHTML = '';
-        
-        if (typeof allChatsList !== 'undefined' && Array.isArray(allChatsList)) {
-            // Um mesmo contato pode aparecer duas vezes na lista de chats quando o número
-            // foi salvo com e sem o 9º dígito (ex: 5561963... e 55619963...). Agrupa por
-            // número canônico e resolve o nome real a partir do Kanban quando possível.
-            const seen = new Map(); // canonicalPhone -> { phone, name }
+    if (previewTextEl) previewTextEl.textContent = preview ? 'Mensagem: ' + String(preview).replace(/\s+/g, ' ') : '';
 
-            allChatsList.forEach(chat => {
-                const canon = canonicalPhoneBR(chat.phone);
-                if (!canon) return;
+    forwardSelecionados = [];
+    forwardBuscaServidor = { q: '', rows: [] };
+    const busca = document.getElementById('forward-busca');
+    if (busca) busca.value = '';
+    renderForwardLista('');
 
-                let name = chat.name;
-                if (typeof leads !== 'undefined') {
-                    const lead = leads.find(l => isSamePhone(l.telefone, chat.phone));
-                    if (lead && lead.nome && !lead.nome.includes('Lead WhatsApp')) name = lead.nome;
-                }
-
-                const existing = seen.get(canon);
-                if (!existing) {
-                    seen.set(canon, { phone: chat.phone, name });
-                } else {
-                    // Fica com a versão mais completa do telefone (formato correto pra
-                    // envio) e com o melhor nome encontrado entre as duas entradas.
-                    if (chat.phone.length > existing.phone.length) existing.phone = chat.phone;
-                    if (!existing.name && name) existing.name = name;
-                }
-            });
-
-            seen.forEach(({ phone, name }) => {
-                const opt = document.createElement('option');
-                opt.value = phone;
-                opt.textContent = `${name || 'Sem nome'} (+${phone})`;
-                select.appendChild(opt);
-            });
-        } else {
-            const opt = document.createElement('option');
-            opt.value = window.currentActiveChat ? window.currentActiveChat.phone : '';
-            opt.textContent = window.currentActiveChat ? `${window.currentActiveChat.name} (+${window.currentActiveChat.phone})` : 'Nenhum contato';
-            select.appendChild(opt);
-        }
-    }
-    
     const modal = document.getElementById('modalForwardMessage');
     if (modal) modal.style.display = 'flex';
+    setTimeout(() => { if (busca) busca.focus(); }, 50);
+}
+
+// Seleção de destinatários do encaminhar: até 5, como no WhatsApp.
+const FORWARD_MAX = 5;
+let forwardSelecionados = [];          // [{ phone, name }]
+let forwardBuscaServidor = { q: '', rows: [] };
+let _forwardBuscaTimer = null;
+
+// Conversas (sem duplicar o mesmo número com e sem o 9), com o nome do Kanban.
+function forwardContatos() {
+    const seen = new Map();
+    const lista = (typeof allChatsList !== 'undefined' && Array.isArray(allChatsList)) ? allChatsList.slice() : [];
+    (forwardBuscaServidor.rows || []).forEach(r => lista.push({ phone: r.phone, name: r.nome, message: r.message }));
+    lista.forEach(chat => {
+        if (!chat || !chat.phone || (typeof isGroupChat === 'function' && isGroupChat(chat))) return;
+        const canon = canonicalPhoneBR(chat.phone);
+        if (!canon) return;
+        let name = chat.nome || chat.name || '';
+        if (typeof leads !== 'undefined' && Array.isArray(leads)) {
+            const lead = leads.find(l => isSamePhone(l.telefone, chat.phone));
+            if (lead && lead.nome && !lead.nome.includes('Lead WhatsApp')) name = lead.nome;
+        }
+        const existing = seen.get(canon);
+        if (!existing) seen.set(canon, { phone: chat.phone, name });
+        else {
+            if (chat.phone.length > existing.phone.length) existing.phone = chat.phone;
+            if (!existing.name && name) existing.name = name;
+        }
+    });
+    return [...seen.values()];
+}
+
+function forwardFoneBonito(phone) {
+    const d = String(phone || '').replace(/\D/g, '');
+    const m = d.match(/^55(\d{2})(\d{4,5})(\d{4})$/);
+    return m ? `+55 ${m[1]} ${m[2]}-${m[3]}` : '+' + d;
+}
+
+function renderForwardLista(query) {
+    const el = document.getElementById('forward-lista');
+    if (!el) return;
+    const q = normalizeChatSearch(query || '').trim();
+    const qDigits = q.replace(/\D/g, '');
+    let contatos = forwardContatos();
+    if (q) {
+        contatos = contatos.filter(c => normalizeChatSearch(c.name).includes(q)
+            || (qDigits.length >= 3 && String(c.phone).replace(/\D/g, '').includes(qDigits))
+            || (qDigits.length >= 8 && canonicalPhoneBR(c.phone).includes(canonicalPhoneBR(qDigits))));
+        // Conversa antiga (fora das 500 da lista): pergunta ao servidor.
+        if (q.length >= 2 && forwardBuscaServidor.q !== q) {
+            clearTimeout(_forwardBuscaTimer);
+            _forwardBuscaTimer = setTimeout(async () => {
+                try {
+                    const res = await fetch('/api/whatsapp/busca?q=' + encodeURIComponent(q));
+                    const json = await res.json();
+                    const atual = normalizeChatSearch((document.getElementById('forward-busca') || {}).value || '').trim();
+                    if (!res.ok || !json.success || atual !== q) return;
+                    forwardBuscaServidor = { q, rows: (json.data || []).filter(r => r.busca_tipo !== 'mensagem') };
+                    renderForwardLista(atual);
+                } catch (e) { /* fica a busca local */ }
+            }, 350);
+        }
+    }
+    const esc = (s) => (typeof escapeHtml === 'function' ? escapeHtml(s) : String(s || '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch])));
+    if (!contatos.length) {
+        el.innerHTML = `<div class="fwd-vazio">${q ? 'Nenhum contato encontrado' : 'Nenhuma conversa ainda'}</div>`;
+    } else {
+        el.innerHTML = `<div class="fwd-secao">${q ? 'Contatos' : 'Conversas recentes'}</div>` + contatos.slice(0, 200).map(c => {
+            const sel = forwardSelecionados.some(s => isSamePhone(s.phone, c.phone));
+            const nome = c.name || forwardFoneBonito(c.phone);
+            const avatar = typeof renderAvatarHTML === 'function'
+                ? renderAvatarHTML(nome, typeof fotoPerfilUrl === 'function' ? fotoPerfilUrl(c.phone) : null, null, 40) : '';
+            return `<div class="fwd-item${sel ? ' sel' : ''}" role="checkbox" aria-checked="${sel}" tabindex="0" data-phone="${esc(c.phone)}" data-name="${esc(c.name || '')}"
+                        onclick="toggleForwardDestino(this)" onkeydown="if(event.key===' '||event.key==='Enter'){event.preventDefault();toggleForwardDestino(this);}">
+                <span style="flex-shrink:0;display:inline-flex;">${avatar}</span>
+                <div class="fwd-txt"><div class="fwd-nome">${esc(nome)}</div><div class="fwd-sub">${esc(c.name ? forwardFoneBonito(c.phone) : '')}</div></div>
+                <span class="fwd-check" aria-hidden="true"></span>
+            </div>`;
+        }).join('');
+    }
+    renderForwardRodape();
+}
+
+function toggleForwardDestino(itemEl) {
+    const phone = itemEl.dataset.phone;
+    const i = forwardSelecionados.findIndex(s => isSamePhone(s.phone, phone));
+    if (i >= 0) forwardSelecionados.splice(i, 1);
+    else {
+        if (forwardSelecionados.length >= FORWARD_MAX) {
+            if (typeof showToast === 'function') showToast(`Dá pra encaminhar para até ${FORWARD_MAX} conversas de uma vez.`, 'info');
+            return;
+        }
+        forwardSelecionados.push({ phone, name: itemEl.dataset.name || '' });
+    }
+    const sel = i < 0;
+    itemEl.classList.toggle('sel', sel);
+    itemEl.setAttribute('aria-checked', String(sel));
+    renderForwardRodape();
+}
+
+function renderForwardRodape() {
+    const rod = document.getElementById('forward-rodape');
+    const nomes = document.getElementById('forward-escolhidos');
+    if (!rod) return;
+    rod.classList.toggle('on', forwardSelecionados.length > 0);
+    if (nomes) nomes.textContent = forwardSelecionados.map(s => s.name || forwardFoneBonito(s.phone)).join(', ');
 }
 
 function closeForwardModal() {
     const modal = document.getElementById('modalForwardMessage');
     if (modal) modal.style.display = 'none';
     pendingForwardMessage = null;
+    forwardSelecionados = [];
 }
 
 async function submitForwardMessage() {
-    if (!pendingForwardMessage) return;
-    
-    const select = document.getElementById('forward-lead-select');
-    const targetPhone = select ? select.value : '';
-    if (!targetPhone) {
-        alert("Selecione um destinatário.");
-        return;
-    }
-    
+    if (!pendingForwardMessage || !forwardSelecionados.length) return;
     const msgText = pendingForwardMessage.message;
-    
-    closeForwardModal();
-    
-    try {
-        const res = await fetch('/api/whatsapp/send', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                to: targetPhone,
-                message: msgText
-            })
-        });
-        const json = await res.json();
-        if(!json.success) {
-            alert("Erro ao encaminhar: " + (json.error || "Desconhecido"));
-        } else {
-            if (window.currentActiveChat && window.currentActiveChat.phone === targetPhone) {
-                openChat(window.currentActiveChat.phone, window.currentActiveChat.name, true);
-            } else {
-                alert("Mensagem encaminhada com sucesso!");
-            }
+    const destinos = forwardSelecionados.slice();
+    const botao = document.getElementById('forward-enviar');
+    if (botao) botao.disabled = true;
+    let ok = 0;
+    const falhas = [];
+    for (const d of destinos) {
+        try {
+            const res = await fetch('/api/whatsapp/send', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ to: d.phone, message: msgText })
+            });
+            const json = await res.json().catch(() => ({}));
+            if (res.ok && json.success) ok++;
+            else falhas.push(`${d.name || forwardFoneBonito(d.phone)}: ${json.error || 'erro'}`);
+        } catch (e) {
+            falhas.push(`${d.name || forwardFoneBonito(d.phone)}: ${e.message}`);
         }
-    } catch (e) {
-        alert("Erro na requisição de encaminhamento: " + e.message);
+    }
+    if (botao) botao.disabled = false;
+    closeForwardModal();
+    if (typeof showToast === 'function') {
+        if (ok) showToast(ok === 1 ? 'Mensagem encaminhada' : `Mensagem encaminhada para ${ok} conversas`, 'success');
+        if (falhas.length) showToast('Não encaminhou para ' + falhas.join(' · '), 'error');
+    }
+    if (window.currentActiveChat && destinos.some(d => isSamePhone(d.phone, window.currentActiveChat.phone))) {
+        openChat(window.currentActiveChat.phone, window.currentActiveChat.name, true);
     }
 }
 
