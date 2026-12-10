@@ -10066,7 +10066,8 @@ h1, h2,
     transition: background 0.15s, color 0.15s;
 }
 .csb-close:hover { background: var(--bg-hover); color: var(--text-main); }
-.csb-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.4rem; }
+.csb-actions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.4rem; }
+#chat-selection-ai-btn i { color: var(--accent-teal, #2dd4bf); }
 .csb-act {
     display: inline-flex;
     align-items: center;

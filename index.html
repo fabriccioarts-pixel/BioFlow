@@ -4149,6 +4149,9 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                     <button type="button" class="csb-act" id="chat-selection-archive-btn" onclick="archiveSelectedConversations()" disabled>
                         <i class="fa-solid fa-box-archive"></i><span id="chat-selection-archive-label">Arquivar</span>
                     </button>
+                    <button type="button" class="csb-act" id="chat-selection-ai-btn" onclick="ligarIaSelecionadas()" disabled title="Devolver as conversas selecionadas para a IA">
+                        <i class="fa-solid fa-robot"></i><span>Ligar IA</span>
+                    </button>
                     <button type="button" class="csb-act csb-act--danger" id="chat-selection-delete-btn" onclick="deleteSelectedConversations()" disabled>
                         <i class="fa-solid fa-trash"></i><span>Apagar</span>
                     </button>
