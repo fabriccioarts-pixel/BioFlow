@@ -5756,7 +5756,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <!-- Scripts da Aplicação -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
     <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.min.js"></script>
-    <script src="wa_chat_logic.js?v=55"></script>
+    <script src="wa_chat_logic.js?v=56"></script>
     <script src="disparo-lista.js?v=1"></script>
     <script src="app.js?v=58"></script>
     <script src="hoje.js?v=1"></script>
@@ -6024,64 +6024,52 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     </div>
 
     <!-- Modal de Criar Template de Mensagem (Meta) -->
-    <!-- Modal de Encaminhar Mensagem -->
-    <div id="modalForwardMessage" style="
-        display: none;
-        position: fixed;
-        top: 0; left: 0; width: 100%; height: 100%;
-        background: rgba(0, 0, 0, 0.7);
-        backdrop-filter: blur(4px);
-        z-index: 10000;
-        align-items: center;
-        justify-content: center;
-    ">
-        <div style="
-            background: #18181b;
-            border: 1px solid rgba(255,255,255,0.15);
-            border-radius: 12px;
-            width: 90%;
-            max-width: 400px;
-            padding: 1.5rem;
-            box-shadow: none;
-            color: #f4f4f5;
-        ">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-                <h3 style="margin: 0; font-size: 1.1rem; font-weight: 600; color: var(--accent-success);"><i
-                        class="fa-solid fa-share" style="margin-right: 8px;"></i> Encaminhar Mensagem</h3>
-                <button onclick="closeForwardModal()"
-                    style="background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.2rem;"><i
-                        class="fa-solid fa-xmark"></i></button>
+    <!-- Modal de Encaminhar Mensagem (no jeito do WhatsApp: busca, lista com
+         seleção de até 5 conversas e barra de envio embaixo; cores do tema) -->
+    <style>
+        #modalForwardMessage { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 10000; align-items: center; justify-content: center; }
+        #modalForwardMessage .fwd-box { background: var(--bg-card); color: var(--text-main); border: 1px solid var(--border-color); border-radius: 14px; width: min(440px, 94vw); height: min(640px, 86vh); display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 18px 50px rgba(0,0,0,0.35); }
+        #modalForwardMessage .fwd-head { display: flex; align-items: center; gap: 0.9rem; padding: 1rem 1.1rem 0.75rem; }
+        #modalForwardMessage .fwd-head h3 { margin: 0; font-size: 1.05rem; font-weight: 600; color: var(--text-main); }
+        #modalForwardMessage .fwd-x { background: none; border: 0; color: var(--text-muted); font-size: 1.15rem; cursor: pointer; width: 32px; height: 32px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
+        #modalForwardMessage .fwd-x:hover { background: var(--bg-main); color: var(--text-main); }
+        #modalForwardMessage .fwd-busca { margin: 0 1.1rem 0.6rem; display: flex; align-items: center; gap: 0.6rem; background: var(--bg-main); border: 1px solid var(--border-color); border-radius: 10px; padding: 0 0.8rem; height: 38px; }
+        #modalForwardMessage .fwd-busca:focus-within { border-color: var(--accent-success); }
+        #modalForwardMessage .fwd-busca i { color: var(--text-muted); font-size: 0.85rem; }
+        #modalForwardMessage .fwd-busca input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; color: var(--text-main); font-size: 0.9rem; }
+        #modalForwardMessage .fwd-previa { margin: 0 1.1rem 0.5rem; font-size: 0.8rem; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #modalForwardMessage .fwd-secao { padding: 0.6rem 1.1rem 0.35rem; font-size: 0.78rem; font-weight: 600; color: var(--accent-success); text-transform: none; }
+        #modalForwardMessage .fwd-lista { flex: 1; overflow-y: auto; padding-bottom: 0.4rem; }
+        #modalForwardMessage .fwd-item { display: flex; align-items: center; gap: 0.85rem; padding: 0.55rem 1.1rem; cursor: pointer; user-select: none; }
+        #modalForwardMessage .fwd-item:hover { background: var(--bg-main); }
+        #modalForwardMessage .fwd-item .fwd-txt { flex: 1; min-width: 0; border-bottom: 1px solid var(--border-color); padding-bottom: 0.55rem; margin-bottom: -0.55rem; }
+        #modalForwardMessage .fwd-nome { font-size: 0.95rem; color: var(--text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #modalForwardMessage .fwd-sub { font-size: 0.78rem; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+        #modalForwardMessage .fwd-check { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--text-muted); flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-size: 0.65rem; transition: background .12s, border-color .12s; }
+        #modalForwardMessage .fwd-item.sel .fwd-check { background: var(--accent-success); border-color: var(--accent-success); }
+        #modalForwardMessage .fwd-item.sel .fwd-check::before { content: '\f00c'; font-family: 'Font Awesome 6 Free'; font-weight: 900; }
+        #modalForwardMessage .fwd-vazio { padding: 2rem 1.1rem; text-align: center; color: var(--text-muted); font-size: 0.85rem; }
+        #modalForwardMessage .fwd-rodape { display: none; align-items: center; gap: 0.8rem; padding: 0.75rem 1rem 0.75rem 1.1rem; background: var(--bg-main); border-top: 1px solid var(--border-color); }
+        #modalForwardMessage .fwd-rodape.on { display: flex; }
+        #modalForwardMessage .fwd-escolhidos { flex: 1; min-width: 0; font-size: 0.85rem; color: var(--text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #modalForwardMessage .fwd-enviar { width: 46px; height: 46px; border-radius: 50%; border: 0; background: var(--accent-success); color: #fff; font-size: 1.05rem; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+        #modalForwardMessage .fwd-enviar:disabled { opacity: .6; cursor: default; }
+    </style>
+    <div id="modalForwardMessage" onclick="if (event.target === this) closeForwardModal()">
+        <div class="fwd-box" role="dialog" aria-modal="true" aria-labelledby="fwd-titulo">
+            <div class="fwd-head">
+                <button type="button" class="fwd-x" onclick="closeForwardModal()" aria-label="Fechar"><i class="fa-solid fa-xmark"></i></button>
+                <h3 id="fwd-titulo">Encaminhar mensagem para</h3>
             </div>
-
-            <div
-                style="font-size: 0.85rem; opacity: 0.8; background: rgba(0,0,0,0.2); border-left: 2px solid var(--accent-primary); padding: 0.5rem 0.7rem; border-radius: 4px; margin-bottom: 1.2rem;">
-                <span id="forward-preview-text"
-                    style="display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"></span>
-            </div>
-
-            <div style="margin-bottom: 1.2rem;">
-                <label
-                    style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 0.4rem; color: #a1a1aa;">Selecione
-                    o Contato / Lead:</label>
-                <select id="forward-lead-select" style="
-                    width: 100%;
-                    background: #09090b;
-                    border: 1px solid rgba(255,255,255,0.15);
-                    color: #f4f4f5;
-                    padding: 0.6rem 0.8rem;
-                    border-radius: 8px;
-                    outline: none;
-                    font-size: 0.9rem;
-                ">
-                    <!-- Carregado dinamicamente -->
-                </select>
-            </div>
-
-            <div style="display: flex; justify-content: flex-end; gap: 0.75rem;">
-                <button onclick="closeForwardModal()" class="btn-cancel"
-                    style="padding: 0.5rem 1rem; border-radius: 8px; font-size: 0.85rem;">Cancelar</button>
-                <button onclick="submitForwardMessage()" class="btn-save"
-                    style="padding: 0.5rem 1rem; border-radius: 8px; font-size: 0.85rem; background: var(--accent-success);">Encaminhar</button>
+            <label class="fwd-busca">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                <input type="text" id="forward-busca" placeholder="Pesquisar nome ou número" autocomplete="off" oninput="renderForwardLista(this.value)">
+            </label>
+            <div class="fwd-previa" id="forward-preview-text"></div>
+            <div class="fwd-lista" id="forward-lista"></div>
+            <div class="fwd-rodape" id="forward-rodape">
+                <div class="fwd-escolhidos" id="forward-escolhidos"></div>
+                <button type="button" class="fwd-enviar" id="forward-enviar" onclick="submitForwardMessage()" aria-label="Encaminhar"><i class="fa-solid fa-paper-plane"></i></button>
             </div>
         </div>
     </div>
