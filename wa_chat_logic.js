@@ -2113,6 +2113,7 @@ let selectedChatPhones = new Set();
 function toggleChatSelectMode() {
     chatSelectMode = !chatSelectMode;
     selectedChatPhones.clear();
+    ultimoChatClicado = null;
 
     const bar = document.getElementById('chat-selection-bar');
     if (bar) bar.style.display = chatSelectMode ? 'flex' : 'none';
@@ -2128,9 +2129,23 @@ function toggleChatSelectMode() {
     reapplyChatFilters();
 }
 
-function toggleChatSelection(phone) {
-    if (selectedChatPhones.has(phone)) selectedChatPhones.delete(phone);
+let ultimoChatClicado = null;
+function toggleChatSelection(phone, ev) {
+    const visiveis = (window._lastFilteredChats || []).map(c => c.phone);
+    const de = ultimoChatClicado ? visiveis.indexOf(ultimoChatClicado) : -1;
+    const ate = visiveis.indexOf(phone);
+    if (ev && ev.shiftKey && de >= 0 && ate >= 0 && de !== ate) {
+        // Shift+clique: o intervalo inteiro fica igual ao último clicado
+        // (marcado, ou desmarcado se o último foi pra desmarcar).
+        const marcar = selectedChatPhones.has(ultimoChatClicado);
+        const [a, b] = de < ate ? [de, ate] : [ate, de];
+        for (let i = a; i <= b; i++) {
+            if (marcar) selectedChatPhones.add(visiveis[i]); else selectedChatPhones.delete(visiveis[i]);
+        }
+        try { window.getSelection().removeAllRanges(); } catch (e) {}
+    } else if (selectedChatPhones.has(phone)) selectedChatPhones.delete(phone);
     else selectedChatPhones.add(phone);
+    ultimoChatClicado = phone;
     updateChatSelectionBar();
     reapplyChatFilters();
 }
@@ -2151,10 +2166,76 @@ function updateChatSelectionBar() {
     const arqLabel = document.getElementById('chat-selection-archive-label');
     if (arqLabel) arqLabel.textContent = activeChatFilter === 'archived' ? 'Desarquivar' : 'Arquivar';
 
-    ['chat-selection-read-btn', 'chat-selection-archive-btn', 'chat-selection-delete-btn'].forEach(id => {
+    ['chat-selection-read-btn', 'chat-selection-archive-btn', 'chat-selection-ai-btn', 'chat-selection-delete-btn'].forEach(id => {
         const btn = document.getElementById(id);
         if (btn) btn.disabled = n === 0;
     });
+}
+
+// "Ligar IA" nas conversas selecionadas: devolve todas pra IA de uma vez.
+async function ligarIaSelecionadas() {
+    const phones = Array.from(selectedChatPhones);
+    if (!phones.length) return;
+    const lista = (typeof leads !== 'undefined' && Array.isArray(leads)) ? leads : [];
+    const alvo = [];
+    phones.forEach(p => {
+        const canon = canonicalPhoneBR(p);
+        const lead = lista.find(l => canonicalPhoneBR(l.telefone) === canon) || lista.find(l => isSamePhone(l.telefone, p));
+        if (lead && !alvo.includes(lead)) alvo.push(lead);
+    });
+    const semFicha = phones.length - alvo.length;
+    if (!alvo.length) {
+        showToast('Nenhuma das conversas selecionadas tem ficha no CRM — a IA só atende quem tem.', 'warning');
+        return;
+    }
+    const n = alvo.length;
+    let msg = `Ligar a IA em ${n} conversa${n > 1 ? 's' : ''}? Ela tira o atendente responsável e volta a responder.\n\nQuem está esperando resposta (mandou a última mensagem nas últimas 24h) recebe a resposta da IA aos poucos, nos próximos minutos.`;
+    if (semFicha) msg += `\n\n${semFicha} conversa${semFicha > 1 ? 's' : ''} sem ficha no CRM fica${semFicha > 1 ? 'm' : ''} de fora.`;
+    if (!await customConfirm(msg, 'Ligar IA')) return;
+
+    const btn = document.getElementById('chat-selection-ai-btn');
+    if (btn) btn.disabled = true;
+    try {
+        const res = await fetch('/api/leads/handoff-ai-lote', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ lead_ids: alvo.map(l => l.id) })
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json.success) throw new Error(json.error || 'falha');
+
+        const travadas = new Set((json.travadas || []).map(t => t.id));
+        alvo.forEach(lead => {
+            if (!(json.atualizados || []).includes(lead.id)) return;
+            lead.owner_id = null;
+            lead.ai_enabled = 1;
+            lead.qualificado_em = null;
+            if (!travadas.has(lead.id) && !['col-entrada', 'col-contatado'].includes(lead.column_id || lead.column)) {
+                lead.column_id = 'col-contatado'; lead.column = 'col-contatado';
+            }
+            if (typeof lead.tags === 'string') lead.tags = lead.tags.split(',').map(s => s.trim()).filter(t => t && t !== 'ia-qualificado').join(',');
+        });
+        toggleChatSelectMode();
+        if (typeof renderBoard === 'function') renderBoard();
+        if (window.currentActiveChat) {
+            const ativo = lista.find(l => isSamePhone(l.telefone, window.currentActiveChat.phone));
+            if (ativo && alvo.includes(ativo)) {
+                if (typeof stopLeadLockRenewal === 'function') stopLeadLockRenewal();
+                window.chatLockState = { leadId: ativo.id, locked: false, ownerId: null };
+                applyChatLockUI(false, null);
+                renderLeadInfoPanel(ativo, window.currentActiveChat.phone);
+                renderChatActiveHeaderAiStatus(window.currentActiveChat.phone);
+            }
+        }
+        let txt = `IA ligada em ${json.ligadas} conversa${json.ligadas > 1 ? 's' : ''}.`;
+        if (json.vao_responder) txt += ` ${json.vao_responder} esperando resposta — a IA responde nos próximos minutos.`;
+        if (travadas.size) txt += ` ${travadas.size} em Ganho/Perdido: a IA não atende lá até mover no funil.`;
+        if (json.fila_parada) txt += ' A rotina de minuto está parada: a IA responde na próxima mensagem de cada um.';
+        showToast(txt, travadas.size || json.fila_parada ? 'warning' : 'success');
+    } catch (e) {
+        if (btn) btn.disabled = false;
+        showToast('Não foi possível ligar a IA nas conversas selecionadas.', 'danger');
+    }
 }
 
 async function archiveSelectedConversations() {
@@ -2518,7 +2599,7 @@ function renderContactsList(chats) {
 
         const isSelected = chatSelectMode && selectedChatPhones.has(chat.phone);
         const rowClickHandler = chatSelectMode
-            ? `toggleChatSelection('${chat.phone}')`
+            ? `toggleChatSelection('${chat.phone}', event)`
             : `openChat('${chat.phone}', '${displayName.replace(/'/g, "\\'")}')`;
         const checkboxHTML = chatSelectMode
             ? `<i class="fa-solid ${isSelected ? 'fa-circle-check' : 'fa-circle'}" style="font-size: 1.2rem; color: ${isSelected ? 'var(--accent-primary)' : 'var(--text-muted)'}; flex-shrink: 0;"></i>`

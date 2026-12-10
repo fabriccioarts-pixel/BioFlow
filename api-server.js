@@ -10188,6 +10188,88 @@ app.post('/api/leads/:id/transfer', async (req, res) => {
 // Devolver a conversa para a IA: tira o responsável humano, religa a IA do lead,
 // encerra qualquer fluxo que esteja "segurando" a conversa e, se o lead estiver
 // fora das colunas que a IA atende, traz de volta pra "col-contatado".
+// Devolve um lead pra IA: tira o dono, liga a IA, põe numa etapa em que ela atende
+// e encerra os fluxos do número (senão flowDispatchInbound continua interceptando
+// e a IA nunca responde). Usado pelo "Ligar IA" de uma conversa e pelo de várias.
+async function devolverLeadParaIa(lead, actor) {
+    const id = lead.id;
+    const AI_COLS = ['col-entrada', 'col-contatado'];
+    const LOCKED_COLS = ['col-ganho', 'col-perdido'];
+    let warning = null;
+    let targetCol = lead.column_id;
+    if (!AI_COLS.includes(lead.column_id)) {
+        if (LOCKED_COLS.includes(lead.column_id)) {
+            warning = 'Lead está em "' + lead.column_id + '". A IA não atende nessa coluna — mova pro funil se quiser que ela responda.';
+        } else {
+            targetCol = 'col-contatado';
+        }
+    }
+    const curTags = lead.tags ? String(lead.tags).split(',').map(s => s.trim()).filter(Boolean) : [];
+    const newTags = curTags.filter(t => t !== 'ia-qualificado').join(',');
+    await queryD1(
+        'UPDATE leads SET owner_id = NULL, assigned_at = NULL, ai_enabled = 1, column_id = ?, tags = ?, qualificado_em = NULL WHERE id = ?',
+        [targetCol, newTags, id]
+    );
+    logLeadEvent(id, 'devolvido_para_ia', actor);
+    try {
+        const variants = phoneVariants(lead.telefone || '');
+        if (variants.length) {
+            const ph = variants.map(() => '?').join(', ');
+            await queryD1(
+                `UPDATE crm_flow_runs SET status = 'done', updated_at = CURRENT_TIMESTAMP WHERE phone IN (${ph}) AND status IN ('running','waiting_reply','sleeping')`,
+                variants
+            );
+        }
+    } catch (e) { console.error('handoff-ai: encerrar fluxos falhou:', e.message); }
+    return { targetCol, warning };
+}
+
+// "Ligar IA" em várias conversas selecionadas no chat. Liga na hora; quem está
+// esperando resposta (última mensagem é do paciente, dentro das 24h da Meta)
+// entra na fila de respostas da IA, espaçado, e o /api/flow-tick manda aos poucos
+// — responder dezenas de uma vez estouraria o tempo da requisição.
+app.post('/api/leads/handoff-ai-lote', async (req, res) => {
+    const ids = Array.isArray(req.body && req.body.lead_ids) ? [...new Set(req.body.lead_ids.map(String))].slice(0, 300) : [];
+    if (!ids.length) return res.status(400).json({ error: 'Nenhuma conversa selecionada.' });
+    try {
+        const ph = ids.map(() => '?').join(',');
+        const leadsLote = await queryD1(`SELECT id, column_id, tags, telefone FROM leads WHERE id IN (${ph})`, ids) || [];
+        const filaViva = await rotinaPorMinutoViva();
+        if (filaViva) await iaFilaTabela();
+        let ligadas = 0, naFila = 0;
+        const travadas = [];
+        const limite24h = flowDbTime(-24 * 60 * 60 * 1000);
+        for (const lead of leadsLote) {
+            const { targetCol, warning } = await devolverLeadParaIa(lead, req.user?.username);
+            ligadas++;
+            if (warning) { travadas.push({ id: lead.id, column_id: targetCol }); continue; }
+            if (!filaViva) continue;
+            try {
+                const v = phoneVariants(lead.telefone || '');
+                if (!v.length) continue;
+                const ult = await queryD1(
+                    `SELECT id, direction, timestamp FROM wa_messages WHERE phone IN (${v.map(() => '?').join(',')}) ORDER BY timestamp DESC LIMIT 1`, v);
+                const m = ult && ult[0];
+                if (!m || m.direction !== 'in' || String(m.timestamp) < limite24h) continue;
+                // 20s entre uma e outra: a rotina manda até 8 por minuto.
+                const r = await queryD1Meta(
+                    'INSERT OR IGNORE INTO ia_respostas_atrasadas (wamid, lead_id, phone, trigger_ts, due_at) VALUES (?, ?, ?, ?, ?)',
+                    [m.id, lead.id, lead.telefone, m.timestamp, flowDbTime(naFila * 20 * 1000)]);
+                if (r && r.meta && r.meta.changes) naFila++;
+            } catch (e) { console.error('handoff-ai-lote: fila falhou:', e.message); }
+        }
+        broadcastLeadsUpdate('updated', null);
+        res.json({
+            success: true, ligadas, vao_responder: naFila, travadas,
+            atualizados: leadsLote.map(l => l.id),
+            fila_parada: !filaViva
+        });
+    } catch (e) {
+        console.error('handoff-ai-lote erro:', e);
+        res.status(500).json({ error: 'Erro interno do servidor.' });
+    }
+});
+
 app.post('/api/leads/:id/handoff-ai', async (req, res) => {
     const { id } = req.params;
     try {
@@ -10195,40 +10277,7 @@ app.post('/api/leads/:id/handoff-ai', async (req, res) => {
         const lead = rows && rows[0];
         if (!lead) return res.status(404).json({ error: 'Lead não encontrado.' });
 
-        const AI_COLS = ['col-entrada', 'col-contatado'];
-        const LOCKED_COLS = ['col-ganho', 'col-perdido'];
-        let warning = null;
-        let targetCol = lead.column_id;
-        if (!AI_COLS.includes(lead.column_id)) {
-            if (LOCKED_COLS.includes(lead.column_id)) {
-                warning = 'Lead está em "' + lead.column_id + '". A IA não atende nessa coluna — mova pro funil se quiser que ela responda.';
-            } else {
-                targetCol = 'col-contatado';
-            }
-        }
-
-        // tira a tag de handoff pra não ficar preso em "Qualificados aguardando"
-        const curTags = lead.tags ? String(lead.tags).split(',').map(s => s.trim()).filter(Boolean) : [];
-        const newTags = curTags.filter(t => t !== 'ia-qualificado').join(',');
-
-        await queryD1(
-            'UPDATE leads SET owner_id = NULL, assigned_at = NULL, ai_enabled = 1, column_id = ?, tags = ?, qualificado_em = NULL WHERE id = ?',
-            [targetCol, newTags, id]
-        );
-        logLeadEvent(id, 'devolvido_para_ia', req.user?.username);
-
-        // encerra fluxos ativos desse número (senão flowDispatchInbound continua
-        // interceptando e a IA nunca responde)
-        try {
-            const variants = phoneVariants(lead.telefone || '');
-            if (variants.length) {
-                const ph = variants.map(() => '?').join(', ');
-                await queryD1(
-                    `UPDATE crm_flow_runs SET status = 'done', updated_at = CURRENT_TIMESTAMP WHERE phone IN (${ph}) AND status IN ('running','waiting_reply','sleeping')`,
-                    variants
-                );
-            }
-        } catch (e) { console.error('handoff-ai: encerrar fluxos falhou:', e.message); }
+        const { targetCol, warning } = await devolverLeadParaIa(lead, req.user?.username);
 
         // Se o lead mandou a última mensagem (está esperando resposta), a IA assume
         // agora — responde a pendência lendo o histórico. Se a última foi nossa,
