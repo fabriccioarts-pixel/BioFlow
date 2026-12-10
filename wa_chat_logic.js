@@ -1158,6 +1158,8 @@ function renderChatMessageContent(msgText) {
     if (!msgText) return '';
     if (/^📋 (_Template: |Template enviado: \*)/.test(msgText)) return renderTemplateBubble(msgText);
     if (msgText.startsWith('💠 _Cobrança Pix_')) return renderPixBubble(msgText);
+    if (msgText.startsWith('📊 _Enquete_\n')) return renderEnqueteBubble(msgText);
+    if (msgText.startsWith('📅 _Evento_\n')) return renderEventoBubble(msgText);
     // A API oficial do WhatsApp não entrega alguns tipos (figurinha com som, enquete,
     // visualização única, evento...): só avisa que chegou algo.
     if (msgText.startsWith('[Mensagem do tipo: unsupported]')) {
@@ -1448,6 +1450,10 @@ function getMessagePreviewText(msgText) {
     if (String(msgText).startsWith('[Mensagem do tipo: unsupported]')) {
         return `<i class="fa-regular fa-eye-slash chat-preview-ico"></i> Mensagem para ver no celular`;
     }
+    const enq = String(msgText).match(/^📊 _Enquete_\n(.*)/);
+    if (enq) return `<i class="fa-solid fa-square-poll-horizontal chat-preview-ico"></i> ${escapeHtml(enq[1])}`;
+    const evt = String(msgText).match(/^📅 _Evento_\nTítulo: (.*)/);
+    if (evt) return `<i class="fa-regular fa-calendar-check chat-preview-ico"></i> Evento: ${escapeHtml(evt[1])}`;
     const pix = String(msgText).match(/^💠 _Cobrança Pix_\nValor: (R\$ [\d.,]+)(?:\nItem: (.*))?/);
     if (pix) {
         return `<i class="fa-brands fa-pix chat-preview-ico chat-preview-ico--pix"></i> Pix de ${escapeHtml(pix[1])}${pix[2] ? ' · ' + escapeHtml(pix[2]) : ''}`;
@@ -8125,4 +8131,265 @@ function editarContatoDaFicha() {
     const lead = typeof findLeadFromActiveChat === 'function' ? findLeadFromActiveChat() : null;
     if (lead && typeof openNotesModal === 'function') openNotesModal(lead.id);
     else if (typeof manageLeadFromChat === 'function') manageLeadFromChat();
+}
+
+
+// ============================================================================
+// ENQUETE e EVENTO (menu +). A API do WhatsApp não manda a enquete/evento nativos:
+// enquete vira botões (até 3) ou lista (4 a 10); evento vira cartão com
+// "Adicionar à agenda". O histórico guarda "📊 _Enquete_..." / "📅 _Evento_...".
+// ============================================================================
+const ENQ_MAX_OPCOES = 10;
+const EVT_UNIDADES = {
+    taguatinga: { nome: 'Natuclinic Taguatinga', endereco: 'QNE 1, Lote 17/20, Loja 02, Taguatinga Norte, Brasília-DF' },
+    planaltina: { nome: 'Natuclinic Planaltina-DF', endereco: 'Cond. Estância 1, Módulo C/E, Lt 1, em frente à SkyFit, Planaltina-DF' }
+};
+const EVT_DIAS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+
+function intMsg(id, texto, erro) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = texto || '';
+    el.classList.toggle('is-error', !!erro);
+}
+
+function intErroEnvio(msg) {
+    return /24|window|re-engagement|131047/i.test(msg)
+        ? 'A conversa está fora da janela de 24h. Envie um template para o paciente responder e depois tente de novo.'
+        : 'Não foi enviado: ' + msg;
+}
+
+function renderEnqueteCard({ pergunta, opcoes }) {
+    const botoes = opcoes.length <= 3;
+    const corpo = botoes
+        ? `<div class="wa-int-btns">${opcoes.map(o => `<div class="wa-int-btn"><i class="fa-solid fa-reply"></i><span>${escapeHtml(o)}</span></div>`).join('')}</div>`
+        : `<div class="wa-int-lista">${opcoes.map(o => `<span><i class="fa-regular fa-circle"></i>${escapeHtml(o)}</span>`).join('')}</div>
+           <div class="wa-int-btns"><div class="wa-int-btn"><i class="fa-solid fa-list-ul"></i><span>Ver opções</span></div></div>`;
+    return `
+        <div class="wa-int-card">
+            <div class="wa-int-tag wa-int-tag--enq"><i class="fa-solid fa-square-poll-horizontal"></i> Enquete</div>
+            <div class="wa-int-texto">${formatWhatsAppFormatting(pergunta)}</div>
+            ${corpo}
+        </div>`;
+}
+
+function renderEnqueteBubble(raw) {
+    const linhas = String(raw).split('\n').slice(1);
+    const opcoes = linhas.filter(l => l.startsWith('• ')).map(l => l.slice(2));
+    const pergunta = linhas.filter(l => !l.startsWith('• ')).join('\n');
+    return renderEnqueteCard({ pergunta, opcoes });
+}
+
+function renderEventoCard({ titulo, data, hora, local, endereco, obs, agenda }) {
+    const okAgenda = agenda && /^https:\/\/calendar\.google\.com\//.test(agenda);
+    const btn = okAgenda
+        ? `<a class="wa-int-btn" href="${escapeHtml(agenda)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()"><i class="fa-regular fa-calendar-plus"></i><span>Adicionar à agenda</span></a>`
+        : `<div class="wa-int-btn"><i class="fa-regular fa-calendar-plus"></i><span>Adicionar à agenda</span></div>`;
+    return `
+        <div class="wa-int-card">
+            <div class="wa-int-tag wa-int-tag--evt"><i class="fa-regular fa-calendar-check"></i> Evento</div>
+            <div class="wa-int-titulo">${escapeHtml(titulo)}</div>
+            <div class="wa-int-linhas">
+                <span><i class="fa-regular fa-calendar"></i>${escapeHtml(data)}</span>
+                <span><i class="fa-regular fa-clock"></i>${escapeHtml(hora)}</span>
+                <span><i class="fa-solid fa-location-dot"></i><span>${escapeHtml(local)}${endereco ? `<small>${escapeHtml(endereco)}</small>` : ''}</span></span>
+            </div>
+            ${obs ? `<div class="wa-int-texto">${formatWhatsAppFormatting(obs)}</div>` : ''}
+            <div class="wa-int-btns">${btn}</div>
+        </div>`;
+}
+
+function renderEventoBubble(raw) {
+    const campo = (rot) => {
+        const m = String(raw).match(new RegExp('^' + rot + ': (.*)$', 'm'));
+        return m ? m[1].trim() : '';
+    };
+    const data = campo('Data');
+    return renderEventoCard({
+        titulo: campo('Título'),
+        data: data ? data[0].toUpperCase() + data.slice(1) : '',
+        hora: campo('Horário'),
+        local: campo('Local'),
+        endereco: campo('Endereço'),
+        obs: campo('Obs'),
+        agenda: campo('Agenda')
+    });
+}
+
+// ---- Janela da enquete ----
+function enqLinhaOpcao(valor) {
+    const d = document.createElement('div');
+    d.className = 'enq-opcao';
+    d.innerHTML = '<input type="text" maxlength="24" placeholder="Opção"><button type="button" class="enq-remover" title="Remover opção" aria-label="Remover opção"><i class="fa-solid fa-xmark"></i></button>';
+    const inp = d.querySelector('input');
+    inp.value = valor || '';
+    inp.addEventListener('input', enqPreview);
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); enqAddOpcao(); } });
+    d.querySelector('button').addEventListener('click', () => {
+        if (document.querySelectorAll('#enq-opcoes .enq-opcao').length > 2) d.remove();
+        else inp.value = '';
+        enqPreview();
+    });
+    return d;
+}
+
+function enqOpcoes() {
+    const vistas = new Set();
+    return [...document.querySelectorAll('#enq-opcoes input')]
+        .map(i => i.value.replace(/\s+/g, ' ').trim())
+        .filter(t => t && !vistas.has(t.toLowerCase()) && vistas.add(t.toLowerCase()));
+}
+
+function enqAddOpcao() {
+    const box = document.getElementById('enq-opcoes');
+    if (box.children.length >= ENQ_MAX_OPCOES) return;
+    const linha = enqLinhaOpcao('');
+    box.appendChild(linha);
+    linha.querySelector('input').focus();
+    enqPreview();
+}
+
+function openEnqueteModal() {
+    if (!window.currentActiveChat || !window.currentActiveChat.phone) return;
+    document.getElementById('enq-pergunta').value = '';
+    const box = document.getElementById('enq-opcoes');
+    box.innerHTML = '';
+    box.appendChild(enqLinhaOpcao(''));
+    box.appendChild(enqLinhaOpcao(''));
+    intMsg('enq-msg', '');
+    document.getElementById('enq-send-btn').disabled = false;
+    document.getElementById('modalEnquete').classList.add('active');
+    enqPreview();
+    document.getElementById('enq-pergunta').focus();
+}
+
+function closeEnqueteModal() {
+    document.getElementById('modalEnquete').classList.remove('active');
+}
+
+function enqPreview() {
+    const n = document.querySelectorAll('#enq-opcoes .enq-opcao').length;
+    const ops = enqOpcoes();
+    const botoes = ops.length <= 3;
+    document.querySelectorAll('#enq-opcoes input').forEach(i => { i.maxLength = botoes && n <= 3 ? 20 : 24; });
+    document.getElementById('enq-contador').textContent = botoes
+        ? `· ${ops.length}/${ENQ_MAX_OPCOES}, viram botões (até 20 letras)`
+        : `· ${ops.length}/${ENQ_MAX_OPCOES}, viram lista (até 24 letras)`;
+    document.getElementById('enq-add').hidden = n >= ENQ_MAX_OPCOES;
+    const pergunta = document.getElementById('enq-pergunta').value.trim() || 'Sua pergunta aparece aqui';
+    document.getElementById('enq-preview').innerHTML = renderEnqueteCard({ pergunta, opcoes: ops.length ? ops : ['Opção 1', 'Opção 2'] });
+}
+
+async function sendEnquete() {
+    if (!window.currentActiveChat) return;
+    const pergunta = document.getElementById('enq-pergunta').value.trim();
+    const opcoes = enqOpcoes();
+    if (!pergunta) { intMsg('enq-msg', 'Escreva a pergunta.', true); return; }
+    if (opcoes.length < 2) { intMsg('enq-msg', 'Coloque pelo menos 2 opções.', true); return; }
+    const btn = document.getElementById('enq-send-btn');
+    btn.disabled = true;
+    intMsg('enq-msg', 'Enviando…');
+    try {
+        const res = await fetch('/api/whatsapp/send-enquete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ to: window.currentActiveChat.phone, pergunta, opcoes })
+        });
+        const j = await res.json();
+        if (!res.ok || !j.success) throw new Error(j.error || 'Não consegui enviar a enquete.');
+        closeEnqueteModal();
+        if (typeof showToast === 'function') showToast('Enquete enviada.', 'success');
+        openChat(window.currentActiveChat.phone, window.currentActiveChat.name, true);
+    } catch (e) {
+        intMsg('enq-msg', intErroEnvio(e.message), true);
+        btn.disabled = false;
+    }
+}
+
+// ---- Janela do evento ----
+function evtHojeISO() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function openEventoModal() {
+    if (!window.currentActiveChat || !window.currentActiveChat.phone) return;
+    document.getElementById('evt-titulo').value = '';
+    document.getElementById('evt-data').value = evtHojeISO();
+    document.getElementById('evt-hora').value = '';
+    document.getElementById('evt-duracao').value = '30';
+    document.getElementById('evt-unidade').value = 'taguatinga';
+    document.getElementById('evt-endereco').value = EVT_UNIDADES.taguatinga.endereco;
+    document.getElementById('evt-obs').value = '';
+    intMsg('evt-msg', '');
+    document.getElementById('evt-send-btn').disabled = false;
+    document.getElementById('modalEvento').classList.add('active');
+    evtPreview();
+    document.getElementById('evt-titulo').focus();
+}
+
+function closeEventoModal() {
+    document.getElementById('modalEvento').classList.remove('active');
+}
+
+function evtTrocarUnidade() {
+    const u = EVT_UNIDADES[document.getElementById('evt-unidade').value];
+    document.getElementById('evt-endereco').value = u ? u.endereco : '';
+    evtPreview();
+}
+
+function evtPreview() {
+    const data = document.getElementById('evt-data').value;
+    const hora = document.getElementById('evt-hora').value;
+    const dur = document.getElementById('evt-duracao').value;
+    const u = EVT_UNIDADES[document.getElementById('evt-unidade').value] || { nome: 'Natuclinic' };
+    let dataTxt = 'Escolha a data';
+    const m = data.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (m) {
+        const dia = EVT_DIAS[new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getDay()];
+        dataTxt = `${dia[0].toUpperCase()}${dia.slice(1)}, ${m[3]}/${m[2]}/${m[1]}`;
+    }
+    document.getElementById('evt-preview').innerHTML = renderEventoCard({
+        titulo: document.getElementById('evt-titulo').value.trim() || 'Nome do evento',
+        data: dataTxt,
+        hora: hora ? `${hora} (${dur} min)` : 'Escolha o horário',
+        local: u.nome,
+        endereco: document.getElementById('evt-endereco').value.trim(),
+        obs: document.getElementById('evt-obs').value.trim()
+    });
+}
+
+async function sendEvento() {
+    if (!window.currentActiveChat) return;
+    const corpo = {
+        to: window.currentActiveChat.phone,
+        titulo: document.getElementById('evt-titulo').value.trim(),
+        data: document.getElementById('evt-data').value,
+        hora: document.getElementById('evt-hora').value,
+        duracao: Number(document.getElementById('evt-duracao').value),
+        unidade: document.getElementById('evt-unidade').value,
+        endereco: document.getElementById('evt-endereco').value.trim(),
+        observacao: document.getElementById('evt-obs').value.trim()
+    };
+    if (!corpo.titulo) { intMsg('evt-msg', 'Dê um nome ao evento.', true); return; }
+    if (!corpo.data) { intMsg('evt-msg', 'Escolha a data.', true); return; }
+    if (!corpo.hora) { intMsg('evt-msg', 'Escolha o horário.', true); return; }
+    const btn = document.getElementById('evt-send-btn');
+    btn.disabled = true;
+    intMsg('evt-msg', 'Enviando…');
+    try {
+        const res = await fetch('/api/whatsapp/send-evento', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(corpo)
+        });
+        const j = await res.json();
+        if (!res.ok || !j.success) throw new Error(j.error || 'Não consegui enviar o evento.');
+        closeEventoModal();
+        if (typeof showToast === 'function') showToast('Evento enviado.', 'success');
+        openChat(window.currentActiveChat.phone, window.currentActiveChat.name, true);
+    } catch (e) {
+        intMsg('evt-msg', intErroEnvio(e.message), true);
+        btn.disabled = false;
+    }
 }

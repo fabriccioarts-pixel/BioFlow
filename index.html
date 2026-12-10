@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=62">
+    <link rel="stylesheet" href="style.css?v=63">
     <script src="theme.js?v=7"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -4349,6 +4349,20 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                             <i class="fa-solid fa-bolt-lightning" style="color: #fbbf24; font-size: 1rem;"></i>
                             Respostas Rápidas (/)
                         </div>
+                        <div onclick="toggleAttachMenu(); openEnqueteModal();"
+                            style="padding: 0.75rem 1rem; cursor: pointer; display: flex; align-items: center; gap: 0.7rem; font-size: 0.85rem; color: var(--text-main); font-weight: 500; transition: 0.15s;"
+                            onmouseover="this.style.background='rgba(255,255,255,0.08)'"
+                            onmouseout="this.style.background='transparent'">
+                            <i class="fa-solid fa-square-poll-horizontal" style="color: #f59e0b; font-size: 1rem;"></i>
+                            Enquete
+                        </div>
+                        <div onclick="toggleAttachMenu(); openEventoModal();"
+                            style="padding: 0.75rem 1rem; cursor: pointer; display: flex; align-items: center; gap: 0.7rem; font-size: 0.85rem; color: var(--text-main); font-weight: 500; transition: 0.15s;"
+                            onmouseover="this.style.background='rgba(255,255,255,0.08)'"
+                            onmouseout="this.style.background='transparent'">
+                            <i class="fa-regular fa-calendar-check" style="color: #ec4899; font-size: 1rem;"></i>
+                            Evento
+                        </div>
                         <div onclick="toggleAttachMenu(); openPixModal();"
                             style="padding: 0.75rem 1rem; cursor: pointer; display: flex; align-items: center; gap: 0.7rem; font-size: 0.85rem; color: var(--text-main); font-weight: 500; transition: 0.15s;"
                             onmouseover="this.style.background='rgba(255,255,255,0.08)'"
@@ -4806,6 +4820,87 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                 <button type="button" class="btn-save" id="pixm-send-btn" onclick="sendPixCharge()" disabled>
                     <i class="fa-brands fa-pix"></i> Enviar Pix
                 </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Enquete (botões até 3 opções, lista de 4 a 10) -->
+    <div class="modal-overlay" id="modalEnquete">
+        <div class="modal pixm-modal" role="dialog" aria-modal="true" aria-labelledby="enq-title">
+            <div class="stx-head">
+                <span class="stx-head-icon" style="color:#f59e0b" aria-hidden="true"><i class="fa-solid fa-square-poll-horizontal"></i></span>
+                <div>
+                    <h2 id="enq-title">Enquete</h2>
+                    <p class="stx-sub">Até 3 opções viram botões; de 4 a 10, uma lista. O toque do paciente chega aqui como resposta dele.</p>
+                </div>
+            </div>
+            <div class="pixm-body">
+                <label class="pixm-field">
+                    <span>Pergunta</span>
+                    <textarea id="enq-pergunta" rows="2" maxlength="900" placeholder="Qual período fica melhor pra você?" oninput="enqPreview()"></textarea>
+                </label>
+                <div class="pixm-field">
+                    <span>Opções <em class="enq-contador" id="enq-contador"></em></span>
+                    <div class="enq-opcoes" id="enq-opcoes"></div>
+                    <button type="button" class="pixm-link enq-add" id="enq-add" onclick="enqAddOpcao()"><i class="fa-solid fa-plus"></i> Adicionar opção</button>
+                </div>
+                <div class="pixm-preview-wrap">
+                    <span class="pixm-preview-label">Como o paciente vê</span>
+                    <div class="pixm-preview" id="enq-preview"></div>
+                </div>
+                <p class="pixm-msg" id="enq-msg" role="status"></p>
+            </div>
+            <div class="modal-actions">
+                <button class="btn-cancel" onclick="closeEnqueteModal()">Cancelar</button>
+                <button type="button" class="btn-save" id="enq-send-btn" onclick="sendEnquete()"><i class="fa-solid fa-paper-plane"></i> Enviar enquete</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Evento (cartão com data, hora, local e botão Adicionar à agenda) -->
+    <div class="modal-overlay" id="modalEvento">
+        <div class="modal pixm-modal" role="dialog" aria-modal="true" aria-labelledby="evt-title">
+            <div class="stx-head">
+                <span class="stx-head-icon" style="color:#ec4899" aria-hidden="true"><i class="fa-regular fa-calendar-check"></i></span>
+                <div>
+                    <h2 id="evt-title">Evento</h2>
+                    <p class="stx-sub">O paciente recebe data, hora e endereço, com o botão para salvar na agenda do celular.</p>
+                </div>
+            </div>
+            <div class="pixm-body">
+                <label class="pixm-field">
+                    <span>Nome do evento</span>
+                    <input type="text" id="evt-titulo" maxlength="60" placeholder="Ex.: 1ª aplicação de ADEK" oninput="evtPreview()">
+                </label>
+                <div class="pixm-row">
+                    <label class="pixm-field"><span>Data</span><input type="date" id="evt-data" oninput="evtPreview()"></label>
+                    <label class="pixm-field"><span>Horário</span><input type="time" id="evt-hora" oninput="evtPreview()"></label>
+                    <label class="pixm-field"><span>Duração</span>
+                        <select id="evt-duracao" onchange="evtPreview()">
+                            <option value="15">15 min</option><option value="20">20 min</option><option value="30" selected>30 min</option>
+                            <option value="40">40 min</option><option value="60">1 hora</option><option value="90">1h30</option><option value="120">2 horas</option>
+                        </select>
+                    </label>
+                </div>
+                <label class="pixm-field"><span>Unidade</span>
+                    <select id="evt-unidade" onchange="evtTrocarUnidade()">
+                        <option value="taguatinga">Taguatinga</option>
+                        <option value="planaltina">Planaltina-DF</option>
+                    </select>
+                </label>
+                <label class="pixm-field"><span>Endereço</span><input type="text" id="evt-endereco" maxlength="160" oninput="evtPreview()"></label>
+                <label class="pixm-field"><span>Observação (opcional)</span>
+                    <textarea id="evt-obs" rows="2" maxlength="300" placeholder="Ex.: Venha com roupa confortável" oninput="evtPreview()"></textarea>
+                </label>
+                <div class="pixm-preview-wrap">
+                    <span class="pixm-preview-label">Como o paciente vê</span>
+                    <div class="pixm-preview" id="evt-preview"></div>
+                </div>
+                <p class="pixm-msg" id="evt-msg" role="status"></p>
+            </div>
+            <div class="modal-actions">
+                <button class="btn-cancel" onclick="closeEventoModal()">Cancelar</button>
+                <button type="button" class="btn-save" id="evt-send-btn" onclick="sendEvento()"><i class="fa-solid fa-paper-plane"></i> Enviar evento</button>
             </div>
         </div>
     </div>
@@ -5756,7 +5851,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <!-- Scripts da Aplicação -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
     <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.min.js"></script>
-    <script src="wa_chat_logic.js?v=57"></script>
+    <script src="wa_chat_logic.js?v=58"></script>
     <script src="disparo-lista.js?v=1"></script>
     <script src="app.js?v=58"></script>
     <script src="hoje.js?v=1"></script>

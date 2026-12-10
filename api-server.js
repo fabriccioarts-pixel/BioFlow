@@ -25,6 +25,7 @@ import { pediuExclusaoDeDados, RESPOSTA_PEDIDO_EXCLUSAO } from './pedido-exclusa
 import { decidirEsperaIa, horarioDaResposta, RITMO_IA_PADRAO } from './ia-ritmo.js';
 import { deveReativarPorTemplate } from './reativacao-template.js';
 import { formatoWhatsapp } from './formato-whatsapp.js';
+import { montarPedidoEnquete, textoEnqueteHistorico, montarPedidoEvento, textoEventoHistorico } from './wa-interativo.js';
 import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
 import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade } from './media-match.js';
@@ -5221,6 +5222,64 @@ app.post('/api/whatsapp/send-pix', async (req, res) => {
         res.json({ success: true, ...r });
     } catch (e) {
         console.error('Erro ao enviar Pix:', e.message);
+        res.status(400).json({ error: e.message });
+    }
+});
+
+// Enquete (botões ou lista) e Evento (cartão com "Adicionar à agenda"), do menu + do chat.
+async function sendWhatsappInterativoInternal(to, pedido, historico, sentBy) {
+    const phone_id = await waNumeroPara(to);
+    const token = process.env.META_WA_ACCESS_TOKEN;
+    if (!phone_id || !token) throw new Error('Credenciais do WhatsApp não configuradas no servidor.');
+    const sendRes = await postMetaMessage(phone_id, token, pedido);
+    const resultJson = sendRes.resultJson;
+    if (!sendRes.ok) throw new Error(resultJson.error ? resultJson.error.message : 'Erro desconhecido na Meta API');
+    const finalTo = (resultJson.contacts && resultJson.contacts[0] && resultJson.contacts[0].wa_id) || sendRes.usedTo || to;
+    if (finalTo !== to) await migrateChatPhone(to, finalTo);
+    const msg_id = resultJson.messages ? resultJson.messages[0].id : Date.now().toString();
+    await queryD1(
+        'INSERT INTO wa_messages (id, phone, direction, message, status, sent_by) VALUES (?, ?, ?, ?, ?, ?)',
+        [msg_id, finalTo, 'out', historico, 'sent', sentBy]
+    );
+    await waApplyPendingStatus(msg_id);
+    await waChatsCacheTouch(finalTo, historico, 'out');
+    try {
+        const v = phoneVariants(finalTo);
+        await queryD1(`UPDATE leads SET last_msg_at = CURRENT_TIMESTAMP, last_msg_direction = 'out' WHERE telefone IN (${v.map(() => '?').join(', ')})`, v);
+    } catch (e) {}
+    return { id: msg_id, phone: finalTo };
+}
+
+app.post('/api/whatsapp/send-enquete', async (req, res) => {
+    const { to, pergunta, opcoes } = req.body || {};
+    if (!to) return res.status(400).json({ error: 'Número de destino é obrigatório.' });
+    let pedido, historico;
+    try {
+        pedido = montarPedidoEnquete(String(to), { pergunta, opcoes });
+        historico = textoEnqueteHistorico({ pergunta, opcoes });
+    } catch (e) { return res.status(400).json({ error: e.message }); }
+    try {
+        const r = await sendWhatsappInterativoInternal(String(to), pedido, historico, (req.user && req.user.username) || null);
+        res.json({ success: true, ...r });
+    } catch (e) {
+        console.error('Erro ao enviar enquete:', e.message);
+        res.status(400).json({ error: e.message });
+    }
+});
+
+app.post('/api/whatsapp/send-evento', async (req, res) => {
+    const b = req.body || {};
+    if (!b.to) return res.status(400).json({ error: 'Número de destino é obrigatório.' });
+    let pedido, historico;
+    try {
+        pedido = montarPedidoEvento(String(b.to), b);
+        historico = textoEventoHistorico(b);
+    } catch (e) { return res.status(400).json({ error: e.message }); }
+    try {
+        const r = await sendWhatsappInterativoInternal(String(b.to), pedido, historico, (req.user && req.user.username) || null);
+        res.json({ success: true, ...r });
+    } catch (e) {
+        console.error('Erro ao enviar evento:', e.message);
         res.status(400).json({ error: e.message });
     }
 });
