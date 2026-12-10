@@ -4531,6 +4531,7 @@ function switchTab(tabId) {
             loadDashboardGoal().then(renderDashboard);
         }
         loadDashboardResponseMetrics().then(renderDashboard);
+        loadDashboardRecompra();
         renderDashboard(); // Render charts and metrics
         // Inicia auto-refresh a cada 60s enquanto o dashboard estiver aberto
         // (era 10s, depois 30s — puxava a lista de leads + métricas de resposta,
@@ -7558,6 +7559,60 @@ async function loadDashboardResponseMetrics() {
     }
 }
 
+// === RECOMPRA (agenda do Amigo) ===
+// Atendimentos realizados nos últimos 12 meses, por paciente (ver /api/dashboard/recompra).
+// A primeira carga demora (o servidor lê 12 meses do Amigo), então não segura o
+// painel: carrega em segundo plano e redesenha quando chega.
+let dashboardRecompra = null;
+let dashboardRecompraCarregando = false;
+function loadDashboardRecompra() {
+    if (dashboardRecompraCarregando) return;
+    dashboardRecompraCarregando = true;
+    fetch('/api/dashboard/recompra')
+        .then(r => r.ok ? r.json() : null)
+        .then(json => {
+            if (!json || !json.success || !json.data) return;
+            const d = json.data;
+            // Índice por telefone canônico: o mesmo celular pode ter 2 cadastros no Amigo.
+            const porTel = new Map();
+            (d.pacientes || []).forEach(p => {
+                const k = p.t && typeof canonicalPhoneBR === 'function' ? canonicalPhoneBR(p.t) : '';
+                if (!k) return;
+                if (!porTel.has(k)) porTel.set(k, []);
+                porTel.get(k).push(...p.v);
+            });
+            const naoCompra = new Set((d.procs || []).map((n, i) => /retorno/i.test(n) ? i : -1).filter(i => i >= 0));
+            dashboardRecompra = { ...d, porTel, naoCompra };
+            if (document.getElementById('view-dashboard')?.style.display !== 'none') {
+                window._dashSilentRender = true;
+                try { renderDashboard(); } finally { window._dashSilentRender = false; }
+            }
+        })
+        .catch(() => {})
+        .finally(() => { dashboardRecompraCarregando = false; });
+}
+
+// Resumo de visitas a partir de uma data. v = [["AAAA-MM-DD", idxProcedimento], ...].
+// visitas: dias diferentes atendidos. recomprou: num dia POSTERIOR ao primeiro,
+// fez um procedimento que não fez no primeiro dia (dois procedimentos no mesmo
+// dia não é recompra; voltar pra sessão do mesmo protocolo também não; e
+// "Retorno ..." é acompanhamento, não compra). naoCompra = índices dos retornos.
+function recompraResumo(v, desdeYmd, naoCompra) {
+    const porDia = new Map();
+    for (const [dia, proc] of v) {
+        if (desdeYmd && dia < desdeYmd) continue;
+        if (!porDia.has(dia)) porDia.set(dia, new Set());
+        porDia.get(dia).add(proc);
+    }
+    const dias = [...porDia.keys()].sort();
+    let recomprou = false;
+    if (dias.length >= 2) {
+        const primeiros = porDia.get(dias[0]);
+        recomprou = dias.slice(1).some(d => [...porDia.get(d)].some(p => !primeiros.has(p) && !(naoCompra && naoCompra.has(p))));
+    }
+    return { visitas: dias.length, recomprou };
+}
+
 function formatResponseTime(minutes) {
     if (!Number.isFinite(minutes)) return '--';
     if (minutes < 60) return `${Math.max(1, Math.round(minutes))} min`;
@@ -8777,6 +8832,41 @@ function renderCharts(origemMap = {}, isInPeriod = () => true) {
     });
     const [colEnt, colCont, colOrc, colAgen, colGanho] = funil;
 
+    // Recompra: dos leads do período, quantos foram atendidos no Amigo depois de
+    // entrar no CRM, quantos voltaram outro dia e quantos fizeram outro
+    // procedimento. Liga lead e paciente pelo celular. Sessões do mesmo protocolo
+    // contam em "Voltou"; "Recomprou" exige procedimento diferente.
+    let recAtendido = 0, recVoltou = 0, recRecomprou = 0;
+    const rec = dashboardRecompra;
+    if (rec && rec.porTel) {
+        const vistos = new Set();
+        leads.forEach(l => {
+            if (!isInPeriod(l.created_at)) return;
+            const tel = typeof canonicalPhoneBR === 'function' ? canonicalPhoneBR(l.telefone) : '';
+            if (!tel || vistos.has(tel) || !rec.porTel.has(tel)) return;
+            vistos.add(tel);
+            const criado = (parseSqlDate(String(l.created_at)) || new Date(l.created_at));
+            const desde = isNaN(criado) ? '' : new Date(criado.getTime() - 86400000).toISOString().slice(0, 10);
+            const r = recompraResumo(rec.porTel.get(tel), desde, rec.naoCompra);
+            if (r.visitas >= 1) recAtendido++;
+            if (r.visitas >= 2) recVoltou++;
+            if (r.recomprou) recRecomprou++;
+        });
+    }
+    // Linha da base inteira do Amigo (12 meses), independe do período e do CRM.
+    const baseEl = document.getElementById('dash-recompra-base');
+    if (baseEl) {
+        if (rec && Array.isArray(rec.pacientes) && rec.pacientes.length) {
+            let at = 0, volt = 0, recp = 0;
+            rec.pacientes.forEach(p => { const r = recompraResumo(p.v, '', rec.naoCompra); if (r.visitas) at++; if (r.visitas >= 2) volt++; if (r.recomprou) recp++; });
+            const pct = n => at ? Math.round(n / at * 100) + '%' : '0%';
+            baseEl.textContent = `Base no Amigo (12 meses${rec.unidades && rec.unidades.length ? ', ' + rec.unidades.join(', ') : ''}): ${at.toLocaleString('pt-BR')} pacientes atendidos · ${pct(volt)} voltaram · ${pct(recp)} fizeram outro procedimento`;
+            baseEl.style.display = '';
+        } else {
+            baseEl.style.display = 'none';
+        }
+    }
+
     const funnelContainer = document.getElementById('funnelChart');
     if (funnelContainer) {
         if (funnelChartInst) { funnelChartInst.destroy(); funnelChartInst = null; }
@@ -8791,7 +8881,13 @@ function renderCharts(origemMap = {}, isInPeriod = () => true) {
             { label: 'Contatado', value: colCont },
             { label: 'Orçado', value: colOrc },
             { label: 'Agendado', value: colAgen },
-            { label: 'Ganho', value: colGanho }
+            { label: 'Ganho', value: colGanho },
+            // Só aparecem depois que a agenda do Amigo carregou (senão sairiam 0).
+            ...(rec ? [
+                { label: 'Atendido', value: recAtendido },
+                { label: 'Voltou', value: recVoltou },
+                { label: 'Recomprou', value: recRecomprou }
+            ] : [])
         ];
 
         funnelContainer.setAttribute('role', 'img');
@@ -8802,9 +8898,10 @@ function renderCharts(origemMap = {}, isInPeriod = () => true) {
         const formatValue = (val) => val >= 1000 ? (val/1000).toFixed(1).replace('.0','') + 'k' : val.toString();
         const maxVal = Math.max(...data.map(d => d.value), 1);
 
-        // Mobile / painel estreito: a forma orgânica com rótulos posicionados por
-        // % se sobrepõe. Abaixo de ~560px, mostra barras horizontais empilhadas.
-        const narrow = funnelContainer.clientWidth > 0 && funnelContainer.clientWidth < 560;
+        // Celular: a forma orgânica com rótulos posicionados por % se sobrepõe.
+        // Abaixo de ~400px mostra barras. (O limite era 560px e o cartão do funil
+        // no computador tem ~520px, então o desenho do funil nunca aparecia.)
+        const narrow = funnelContainer.clientWidth > 0 && funnelContainer.clientWidth < (data.length > 5 ? 480 : 400);
         if (narrow) {
             funnelContainer.style.flexDirection = 'column';
             funnelContainer.style.justifyContent = 'center';
