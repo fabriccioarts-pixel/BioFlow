@@ -2745,6 +2745,47 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                 <tbody id="prc-body"></tbody>
             </table>
         </div>
+
+        <style>
+            /* Com a segunda tabela, a página rola inteira: a tabela de preços não encolhe mais até sumir. */
+            #view-procedimentos { overflow-y: auto; }
+            #view-procedimentos .prc-wrap { flex-shrink: 0; max-height: 65vh; }
+            #view-procedimentos .pag-secao { margin-top: 2.5rem; flex-shrink: 0; }
+            #view-procedimentos .pag-secao h3 { color: var(--text-main); font-size: 1.15rem; display: flex; align-items: center; gap: 0.5rem; margin: 0; }
+            #view-procedimentos .pag-sug { color: var(--text-muted); font-size: 0.82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+            #view-procedimentos .pag-sug b { color: var(--text-main); font-weight: 600; font-variant-numeric: tabular-nums; }
+            #view-procedimentos .pag-sem { color: var(--text-muted); opacity: 0.75; }
+            #view-procedimentos .pag-novo { display: inline-block; margin-left: 0.4rem; padding: 0.05rem 0.45rem; border-radius: 999px; font-size: 0.68rem; font-weight: 600; color: var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 12%, transparent); vertical-align: middle; }
+            #view-procedimentos .pag-wrap { border: 1px solid var(--border-color); border-radius: 8px; }
+        </style>
+        <section class="pag-secao" aria-labelledby="pag-titulo">
+            <h3 id="pag-titulo"><i class="fa-solid fa-calendar-check" style="color: var(--accent-primary)" aria-hidden="true"></i> Valor dos procedimentos da agenda</h3>
+            <p class="prc-sub">Quando alguém é agendado direto no Amigo, o card vai sozinho para <strong>Agendado</strong> já com este valor,
+                que entra na <strong>Previsão de Faturamento</strong> e no <strong>Ticket Médio</strong> do painel. Os nomes da agenda são diferentes
+                dos da tabela acima: os que têm o mesmo nome já vêm preenchidos; nos outros, confira a sugestão e clique em <strong>Usar</strong> ou digite o valor.
+                Card que já tem orçamento ou valor recebido não é alterado.</p>
+            <div class="prc-toolbar">
+                <div class="prc-busca">
+                    <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                    <input type="search" id="pag-busca" placeholder="Buscar na agenda…" aria-label="Buscar procedimento da agenda" autocomplete="off">
+                </div>
+                <div class="prc-chips" id="pag-chips" role="group" aria-label="Filtrar">
+                    <button type="button" class="prc-chip" data-filtro="semvalor" aria-pressed="true">Sem valor <b id="pag-n-semvalor">0</b></button>
+                    <button type="button" class="prc-chip" data-filtro="todos" aria-pressed="false">Todos <b id="pag-n-todos">0</b></button>
+                </div>
+                <span class="prc-spacer"></span>
+                <span id="pag-dirty" class="prc-dirty" role="status" aria-live="polite" hidden></span>
+                <button type="button" class="btn-primary prc-btn prc-edit" id="pag-salvar" disabled>
+                    <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Salvar valores da agenda</button>
+            </div>
+            <div class="table-container pag-wrap">
+                <table class="crm-table">
+                    <colgroup><col><col style="width: 160px;"><col style="width: 42%;"></colgroup>
+                    <thead><tr><th>Procedimento na agenda do Amigo</th><th style="text-align: right;">Valor</th><th>Sugestão da tabela de preços</th></tr></thead>
+                    <tbody id="pag-body"></tbody>
+                </table>
+            </div>
+        </section>
     </main>
 
     <!-- ABA: PÓS-VENDA -->
@@ -5710,6 +5751,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="app.js?v=52"></script>
     <script src="hoje.js?v=1"></script>
     <script src="procedimentos.js?v=2"></script>
+    <script src="precos-agenda.js?v=1"></script>
     <script src="personalizacao.js?v=4"></script>
     <script src="flows.js?v=25"></script>
     <script src="agente.js?v=2"></script>

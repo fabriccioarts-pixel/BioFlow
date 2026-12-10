@@ -7003,6 +7003,137 @@ app.get('/api/precos/amigo', async (req, res) => {
     }
 });
 
+// ============================================================================
+// Preço por procedimento da AGENDA do Amigo. Os nomes da agenda ("Trio Metilador")
+// não são os mesmos da tabela de preços ("Trio Metilador Injetável"), e o Amigo não
+// manda valores. Esta lista liga cada nome da agenda a um valor, uma vez; com ela,
+// o lead agendado direto no Amigo já chega no Kanban com o valor do procedimento
+// (e entra na Previsão de Faturamento / Ticket Médio do painel).
+// Ordem do valor: o que foi salvo nesta lista > "Retorno..." = R$ 0 > o mesmo nome
+// exato na tabela de preços > sem valor.
+// ============================================================================
+const PRECOS_AGENDA_KEY = 'precos_agenda';
+const chavePrecoAgenda = (nome) => normalizeProcText(nome).replace(/[^a-z0-9]+/g, ' ').trim();
+let _precosAgendaCache = null;
+
+function limparPrecosAgenda(entrada) {
+    if (!Array.isArray(entrada)) return { ok: false, erro: 'Envie a lista.' };
+    if (entrada.length > 1000) return { ok: false, erro: 'No máximo 1.000 procedimentos.' };
+    const vistos = new Set();
+    const lista = [];
+    for (const r of entrada) {
+        const nome = String((r && r.nome) || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+        if (!nome) continue;
+        const k = chavePrecoAgenda(nome);
+        if (vistos.has(k)) continue;
+        vistos.add(k);
+        let valor = null;
+        if (r.valor !== null && r.valor !== undefined && String(r.valor).trim() !== '') {
+            const s = String(r.valor).trim();
+            valor = Number(s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : s);
+            if (!Number.isFinite(valor) || valor < 0 || valor > 1000000) return { ok: false, erro: `Valor inválido em "${nome}".` };
+            valor = Math.round(valor * 100) / 100;
+        }
+        lista.push({ nome, valor });
+    }
+    return { ok: true, lista };
+}
+
+async function lerPrecosAgenda() {
+    if (_precosAgendaCache && Date.now() - _precosAgendaCache.at < 60000) return _precosAgendaCache.lista;
+    let lista = [];
+    try {
+        const rows = await queryD1('SELECT value FROM crm_settings WHERE key = ?', [PRECOS_AGENDA_KEY]);
+        const r = limparPrecosAgenda(rows && rows[0] && rows[0].value ? JSON.parse(rows[0].value) : []);
+        lista = r.ok ? r.lista : [];
+    } catch (e) { /* sem lista salva */ }
+    _precosAgendaCache = { at: Date.now(), lista };
+    return lista;
+}
+
+async function precoDoProcedimentoAgenda(nome) {
+    const k = chavePrecoAgenda(nome);
+    if (!k) return null;
+    const salvo = (await lerPrecosAgenda()).find(p => chavePrecoAgenda(p.nome) === k);
+    if (salvo) return salvo.valor;
+    if (/\bretorno\b/.test(k)) return 0;
+    const tabela = (await getPrecosIa()).find(p => chavePrecoAgenda(p.nome) === k);
+    return tabela && tabela.valor !== null ? tabela.valor : null;
+}
+
+// Lead em Agendado sem valor nenhum ganha um item de orçamento com o preço do
+// procedimento marcado no Amigo. Nunca mexe em lead que já tem valor (orçamento
+// ou valor recebido): o que a equipe digitou vale mais que a tabela.
+async function preencherValorDaAgenda(lead, at) {
+    if (!lead || !at || !at.procedimento) return false;
+    if (Number(lead.valor_recebido) > 0 || parseOrcamentoArray(lead.orcamento).length) return false;
+    const preco = await precoDoProcedimentoAgenda(at.procedimento);
+    if (!(preco > 0)) return false;
+    const agora = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const item = {
+        id: `orc-agenda-${String(at.key).replace(/[^a-zA-Z0-9_-]/g, '-')}`,
+        procedimento: at.procedimento,
+        valor: preco.toFixed(2),
+        desconto: '',
+        formaPagamento: '',
+        condicoes: 'Valor da tabela (agendado no Amigo)',
+        created_at: agora,
+        created_by: 'agenda'
+    };
+    const upd = await queryD1Meta(
+        "UPDATE leads SET orcamento = ?, data_valor = COALESCE(data_valor, ?) WHERE id = ? AND (orcamento IS NULL OR orcamento IN ('', '[]', '{}')) AND COALESCE(valor_recebido, 0) = 0",
+        [JSON.stringify([item]), agora, lead.id]
+    );
+    if (!upd || !upd.meta || !upd.meta.changes) return false;
+    lead.orcamento = JSON.stringify([item]);
+    logLeadEvent(lead.id, 'orcamento_aberto', 'sistema', `${at.procedimento} · R$ ${preco.toFixed(2).replace('.', ',')} (tabela, agendado no Amigo)`);
+    try { await syncLeadPagamento(lead.id, 'lead-update'); markLeadPagDirty(lead.id); } catch (e) {}
+    return true;
+}
+
+// Lista: o que está salvo + os nomes da agenda do Amigo que ainda não estão nela.
+app.get('/api/precos/agenda', async (req, res) => {
+    try {
+        const salvos = await lerPrecosAgenda();
+        let nomesAgenda = [];
+        let amigoOk = false;
+        if (req.user && req.user.role === 'admin') {
+            const rows = await queryD1("SELECT amigo_api_token FROM crm_unidades WHERE ativo = 1 AND amigo_api_token IS NOT NULL AND amigo_api_token <> ''").catch(() => []);
+            const tokens = [...new Set([...(rows || []).map(r => r.amigo_api_token), process.env.AMIGO_API_TOKEN].filter(Boolean))];
+            await Promise.all(tokens.map(async (token) => {
+                try {
+                    const r = await fetch('https://amigobot-api.amigoapp.com.br/events', { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
+                    if (!r.ok) return;
+                    const j = await r.json();
+                    amigoOk = true;
+                    (j.data || []).forEach(e => { const n = String((e && e.name) || '').replace(/\s+/g, ' ').trim(); if (n) nomesAgenda.push(n); });
+                } catch (e) { /* unidade fora do ar */ }
+            }));
+        }
+        const porChave = new Map(salvos.map(p => [chavePrecoAgenda(p.nome), { nome: p.nome, valor: p.valor, salvo: true }]));
+        for (const n of nomesAgenda) { const k = chavePrecoAgenda(n); if (!porChave.has(k)) porChave.set(k, { nome: n, valor: null, salvo: false }); }
+        const itens = [...porChave.values()].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+        res.json({ itens, amigo_ok: amigoOk });
+    } catch (e) {
+        console.error('Erro ao ler preços da agenda:', e);
+        res.status(500).json({ error: 'Erro interno ao ler os preços da agenda.' });
+    }
+});
+
+app.put('/api/precos/agenda', async (req, res) => {
+    if (!req.user || req.user.role !== 'admin') return res.status(403).json({ error: 'Apenas administradores.' });
+    try {
+        const r = limparPrecosAgenda(req.body && req.body.itens);
+        if (!r.ok) return res.status(400).json({ error: r.erro });
+        await queryD1('INSERT INTO crm_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [PRECOS_AGENDA_KEY, JSON.stringify(r.lista)]);
+        _precosAgendaCache = null;
+        res.json({ success: true, itens: r.lista.map(p => ({ ...p, salvo: true })) });
+    } catch (e) {
+        console.error('Erro ao salvar preços da agenda:', e);
+        res.status(500).json({ error: 'Erro interno ao salvar os preços da agenda.' });
+    }
+});
+
 // Retomada após a janela de 24h (ver handleTemplateButtonClick).
 app.get('/api/settings/retomada', async (req, res) => {
     try {
@@ -14242,6 +14373,24 @@ async function apptDetectLeads(atendimentos) {
     if (!atendimentos.length) return { novos: 0, movidos: 0 };
     const chunk = (arr, n) => { const o = []; for (let i = 0; i < arr.length; i += n) o.push(arr.slice(i, i + n)); return o; };
 
+    // Lead já em Agendado (movido na mão ou numa leitura anterior) e ainda sem
+    // valor: preenche com o preço do procedimento marcado, pela consulta mais próxima.
+    let valoresPreenchidos = 0;
+    try {
+        const semValor = await queryD1("SELECT id, telefone, orcamento, valor_recebido FROM leads WHERE column_id = 'col-agendado' AND COALESCE(valor_recebido, 0) = 0 AND (orcamento IS NULL OR orcamento IN ('', '[]', '{}'))");
+        if (semValor && semValor.length) {
+            const porVariante = new Map();
+            semValor.forEach(l => phoneVariants(l.telefone).forEach(v => { if (!porVariante.has(v)) porVariante.set(v, l); }));
+            const feitos = new Set();
+            for (const at of [...atendimentos].sort((a, b) => a.apptAt - b.apptAt)) {
+                const lead = phoneVariants(at.phone).map(v => porVariante.get(v)).find(Boolean);
+                if (!lead || feitos.has(lead.id)) continue;
+                feitos.add(lead.id);
+                if (await preencherValorDaAgenda(lead, at)) valoresPreenchidos++;
+            }
+        }
+    } catch (e) { console.error('valor pela agenda:', e.message); }
+
     const vistos = new Set();
     for (const bloco of chunk(atendimentos.map(a => a.key), 90)) {
         const rows = await queryD1(`SELECT id FROM crm_appt_detected WHERE id IN (${bloco.map(() => '?').join(',')})`, bloco);
@@ -14249,13 +14398,13 @@ async function apptDetectLeads(atendimentos) {
     }
     // Consulta mais próxima primeiro: se o limite de movimentos cortar, sobra o que é mais longe.
     const novos = atendimentos.filter(a => !vistos.has(a.key)).sort((a, b) => a.apptAt - b.apptAt);
-    if (!novos.length) return { novos: 0, movidos: 0 };
+    if (!novos.length) { if (valoresPreenchidos) broadcastLeadsUpdate('updated'); return { novos: 0, movidos: 0, valoresPreenchidos }; }
 
     const variantesPorKey = new Map(novos.map(a => [a.key, phoneVariants(a.phone)]));
     const todasVariantes = Array.from(new Set([].concat(...variantesPorKey.values())));
     const leadPorFone = new Map();
     for (const bloco of chunk(todasVariantes, 90)) {
-        const rows = await queryD1(`SELECT id, nome, telefone, column_id, pipeline_id FROM leads WHERE telefone IN (${bloco.map(() => '?').join(',')})`, bloco);
+        const rows = await queryD1(`SELECT id, nome, telefone, column_id, pipeline_id, orcamento, valor_recebido FROM leads WHERE telefone IN (${bloco.map(() => '?').join(',')})`, bloco);
         (rows || []).forEach(l => { if (!leadPorFone.has(l.telefone)) leadPorFone.set(l.telefone, l); });
     }
 
@@ -14304,6 +14453,7 @@ async function apptDetectLeads(atendimentos) {
         }
         lead.column_id = 'col-agendado'; // outro atendimento do mesmo lead neste lote vira "ja_agendado"
         movidos++;
+        try { if (await preencherValorDaAgenda(lead, at)) valoresPreenchidos++; } catch (e) { console.error('valor pela agenda:', e.message); }
 
         const v = apptVarsFromRow({ appt_at: followupAtSql(at.apptAt) });
         const quando = `${v.data} às ${v.hora}`;
@@ -14329,8 +14479,8 @@ async function apptDetectLeads(atendimentos) {
             [].concat(...bloco)
         );
     }
-    if (movidos) broadcastLeadsUpdate('updated');
-    return { novos: novos.length, movidos, registrados: registrar.length };
+    if (movidos || valoresPreenchidos) broadcastLeadsUpdate('updated');
+    return { novos: novos.length, movidos, registrados: registrar.length, valoresPreenchidos };
 }
 
 async function apptReminderProcess(cfg, budgetMs = 20000) {
