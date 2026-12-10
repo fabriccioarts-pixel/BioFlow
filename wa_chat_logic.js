@@ -3139,7 +3139,7 @@ function applyLeadPanelCollapsed() {
     const open = isLeadPanelOpen();
     panel.classList.toggle('lp-hidden', !open);
     const btn = panel.querySelector('.chat-lead-collapse');
-    if (btn) btn.title = 'Ocultar ficha do lead';
+    if (btn) btn.title = 'Fechar';
     const hdrBtn = document.getElementById('btn-chat-ficha');
     if (hdrBtn) {
         hdrBtn.classList.toggle('is-on', open);
@@ -3187,7 +3187,7 @@ function renderLeadInfoPanel(lead, phone, lastInteraction) {
     if (identityContainer) {
         const leadName = (lead && lead.nome) || (window.currentActiveChat && window.currentActiveChat.name) || 'Contato';
         const identityAvatarHTML = typeof renderAvatarHTML === 'function'
-            ? renderAvatarHTML(leadName, fotoPerfilUrl((lead && lead.telefone) || phone), null, 44)
+            ? renderAvatarHTML(leadName, fotoPerfilUrl((lead && lead.telefone) || phone), null, 104)
             : '';
         const identityHTML = `
             ${identityAvatarHTML}
@@ -7995,3 +7995,10 @@ function atualizarBotaoEnviarBarra() {
     if (barraGravando) new MutationObserver(atualizarBotaoEnviarBarra).observe(barraGravando, { attributes: true, attributeFilter: ['style'] });
     atualizarBotaoEnviarBarra();
 })();
+
+// Lápis do topo da ficha ("Dados do contato"): edita o lead; sem lead, abre o cadastro.
+function editarContatoDaFicha() {
+    const lead = typeof findLeadFromActiveChat === 'function' ? findLeadFromActiveChat() : null;
+    if (lead && typeof openNotesModal === 'function') openNotesModal(lead.id);
+    else if (typeof manageLeadFromChat === 'function') manageLeadFromChat();
+}
