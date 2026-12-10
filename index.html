@@ -5756,7 +5756,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <!-- Scripts da Aplicação -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
     <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.min.js"></script>
-    <script src="wa_chat_logic.js?v=56"></script>
+    <script src="wa_chat_logic.js?v=57"></script>
     <script src="disparo-lista.js?v=1"></script>
     <script src="app.js?v=58"></script>
     <script src="hoje.js?v=1"></script>
@@ -6036,7 +6036,8 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
         #modalForwardMessage .fwd-busca { margin: 0 1.1rem 0.6rem; display: flex; align-items: center; gap: 0.6rem; background: var(--bg-main); border: 1px solid var(--border-color); border-radius: 10px; padding: 0 0.8rem; height: 38px; }
         #modalForwardMessage .fwd-busca:focus-within { border-color: var(--accent-success); }
         #modalForwardMessage .fwd-busca i { color: var(--text-muted); font-size: 0.85rem; }
-        #modalForwardMessage .fwd-busca input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; color: var(--text-main); font-size: 0.9rem; }
+        /* O estilo global de input (borda, fundo, padding, altura) desenhava uma caixa dentro da caixa. */
+        #modalForwardMessage .fwd-busca input#forward-busca { flex: 1; min-width: 0; width: auto; height: 100%; display: block; margin: 0; padding: 0 !important; background: transparent !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; outline: none !important; color: var(--text-main); font-size: 0.9rem; }
         #modalForwardMessage .fwd-previa { margin: 0 1.1rem 0.5rem; font-size: 0.8rem; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         #modalForwardMessage .fwd-secao { padding: 0.6rem 1.1rem 0.35rem; font-size: 0.78rem; font-weight: 600; color: var(--accent-success); text-transform: none; }
         #modalForwardMessage .fwd-lista { flex: 1; overflow-y: auto; padding-bottom: 0.4rem; }
