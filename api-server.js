@@ -4733,6 +4733,86 @@ function origemDeDisparo(mensagem) {
     return m ? `Disparo: ${m[1].trim()}` : 'Disparo';
 }
 
+// ============================================================================
+// Recompra (funil do painel): atendimentos REALIZADOS no Amigo nos últimos 12
+// meses, agrupados por paciente. O Amigo não manda valores — só quem foi
+// atendido, quando e em qual procedimento — então a recompra é medida em
+// pacientes/visitas, não em reais. A API do Amigo recusa períodos longos
+// (~3 meses no máximo), então busca em blocos de 1 mês, em paralelo, por
+// unidade ativa com token. Cache de 30 min por instância: o painel recarrega
+// toda hora e o histórico quase não muda.
+// ============================================================================
+let recompraCache = { em: 0, dados: null, carregando: null };
+
+function telefoneDoPacienteAmigo(p) {
+    if (!p) return '';
+    let tel = String(p.contact_cellphone || '').replace(/\D/g, '');
+    if (!tel) return '';
+    const ddi = String(p.contact_cellphone_dial_code || '').replace(/\D/g, '');
+    if (ddi && ddi !== '55') return ddi + tel; // estrangeiro: deixa como veio
+    return normalizePhoneBR(tel);
+}
+
+async function carregarRecompraAmigo() {
+    const unidades = await queryD1("SELECT id, nome, amigo_api_token FROM crm_unidades WHERE ativo = 1 AND amigo_api_token IS NOT NULL AND amigo_api_token <> ''").catch(() => []);
+    const hoje = new Date();
+    const ymd = d => d.toISOString().slice(0, 10);
+    const blocos = [];
+    for (let i = 0; i < 12; i++) {
+        const fim = new Date(Date.UTC(hoje.getUTCFullYear(), hoje.getUTCMonth() - i + 1, 0));
+        const ini = new Date(Date.UTC(hoje.getUTCFullYear(), hoje.getUTCMonth() - i, 1));
+        blocos.push([ymd(ini), ymd(fim > hoje ? hoje : fim)]);
+    }
+    const procs = [], procIdx = new Map();
+    const pacientes = new Map(); // chave: unidade:patient_id
+    const falhas = [];
+    await Promise.all((unidades || []).flatMap(u => blocos.map(async ([a, b]) => {
+        try {
+            const r = await fetch(`https://amigobot-api.amigoapp.com.br/attendances?start_date=${a}&end_date=${b}&status=ALL`, { headers: { Authorization: `Bearer ${u.amigo_api_token}` } });
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(j.message || `HTTP ${r.status}`);
+            const rows = Array.isArray(j) ? j : (j.data || []);
+            for (const at of rows) {
+                if (!(at.done || at.status === 'done') || at.canceled) continue;
+                const pid = at.patient_id || (at.patient && at.patient.id);
+                if (!pid || !at.start_date) continue;
+                const nomeProc = String((at.agenda_event && at.agenda_event.name) || 'Atendimento').trim();
+                if (!procIdx.has(nomeProc)) { procIdx.set(nomeProc, procs.length); procs.push(nomeProc); }
+                const chave = `${u.id}:${pid}`;
+                if (!pacientes.has(chave)) pacientes.set(chave, { t: telefoneDoPacienteAmigo(at.patient), v: [] });
+                pacientes.get(chave).v.push([String(at.start_date).slice(0, 10), procIdx.get(nomeProc)]);
+            }
+        } catch (e) { falhas.push(`${u.nome} ${a}: ${e.message}`); }
+    })));
+    if (falhas.length) console.error('Recompra (Amigo):', falhas.slice(0, 5).join(' | '));
+    const lista = [...pacientes.values()].map(p => ({ t: p.t, v: p.v.sort((x, y) => x[0].localeCompare(y[0])) }));
+    return {
+        desde: blocos[blocos.length - 1][0], ate: blocos[0][1],
+        unidades: (unidades || []).map(u => u.nome),
+        incompleto: falhas.length > 0,
+        procs, pacientes: lista
+    };
+}
+
+app.get('/api/dashboard/recompra', async (req, res) => {
+    try {
+        const fresco = recompraCache.dados && (Date.now() - recompraCache.em) < 30 * 60 * 1000;
+        if (!fresco || req.query.atualizar === '1') {
+            if (!recompraCache.carregando) {
+                recompraCache.carregando = carregarRecompraAmigo()
+                    .then(d => { if (!d.incompleto || !recompraCache.dados) recompraCache = { em: Date.now(), dados: d, carregando: null }; else recompraCache.carregando = null; return d; })
+                    .catch(e => { recompraCache.carregando = null; throw e; });
+            }
+            const d = await recompraCache.carregando;
+            return res.json({ success: true, data: recompraCache.dados || d });
+        }
+        res.json({ success: true, data: recompraCache.dados });
+    } catch (e) {
+        console.error('Erro na recompra (Amigo):', e);
+        res.status(500).json({ error: 'Não foi possível ler a agenda do Amigo.' });
+    }
+});
+
 // Métricas de resposta por conversa, usadas pelo dashboard.
 app.get('/api/whatsapp/response-metrics', async (req, res) => {
     try {
