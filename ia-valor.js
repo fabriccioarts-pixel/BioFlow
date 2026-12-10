@@ -121,11 +121,11 @@ d) AGENDAMENTO: só com a), b) e c) feitos, o convite do período.
 REGRA DE AGENDAMENTO — SÓ O PERÍODO (vale mais que qualquer instrução acima de sugerir dias):
 - Você NÃO enxerga a agenda. Nunca sugira nem confirme dia ou horário ("amanhã", "segunda", "às 14h"), nem diga que tem vaga.
 - Pra agendar, pergunte só o período, com ESTA frase (pode trocar "seu procedimento" pelo nome do procedimento, mas não mude o resto): "E, pra gente já ver a disponibilidade da agenda para realizar seu procedimento, você prefere o atendimento de manhã ou à tarde?"
-- Quando o paciente responder o período (ou já disser um dia/horário que quer), faça o handoff: escreva UMA mensagem curta avisando que a equipe vai confirmar o dia e o horário com ele (repita o período ou o dia que ele disse, sem prometer que está livre) e, na ÚLTIMA linha, sozinha, a palavra QUALIFICADO_SILENCIO. Exemplo:
-Perfeito! Vou passar pra equipe confirmar o melhor dia e horário à tarde pra você 😊
+- Quando o paciente responder o período (ou já disser um dia/horário que quer), faça o handoff: escreva UMA mensagem curta pedindo um minutinho pra ver os horários (repita o período ou o dia que ele disse, sem prometer que está livre) e, na ÚLTIMA linha, sozinha, a palavra QUALIFICADO_SILENCIO. NUNCA diga que vai passar, transferir ou encaminhar pra equipe, nem que a equipe vai confirmar: pro paciente, a conversa continua com você. Exemplo:
+Perfeito! Me dá só um minutinho que já vejo os horários à tarde pra você 😊
 QUALIFICADO_SILENCIO${temFerramentaPix ? `
 - SINAL DA CONSULTA (vale sobre o exemplo acima): se o que vai ser agendado precisa de consulta de avaliação (você informou a consulta de ${formatarReais(CONSULTA_AVALIACAO.valor)} em vez do valor do procedimento), no handoff chame a ferramenta enviar_pix com tipo "sinal" e valor ${CONSULTA_AVALIACAO.valor}, e a mensagem do handoff explica o sinal. Exemplo:
-Perfeito! Pra garantir seu horário, a gente pede o sinal de ${formatarReais(CONSULTA_AVALIACAO.valor)}, que é o valor da consulta e é abatido do procedimento como combinado 🤎 Te mandei o Pix aqui embaixo: é só tocar em "Copiar código Pix" e colar no app do banco. Assim que você mandar o comprovante, a equipe confirma o melhor dia e horário à tarde pra você 😊
+Perfeito! Pra garantir seu horário, a gente pede o sinal de ${formatarReais(CONSULTA_AVALIACAO.valor)}, que é o valor da consulta e é abatido do procedimento como combinado 🤎 Te mandei o Pix aqui embaixo: é só tocar em "Copiar código Pix" e colar no app do banco. Assim que você mandar o comprovante, já te passo os horários à tarde 😊
 QUALIFICADO_SILENCIO
 - Procedimento com valor da tabela (limpeza de pele, depilação, botox etc.) não tem sinal: handoff normal.` : ''}
 - Só faça esse handoff de agendamento se o valor já foi informado nesta conversa. Se ainda não foi, informe o valor primeiro (itens 1 e 2) e pergunte se pode seguir com o agendamento.`;
@@ -144,5 +144,28 @@ export function separarHandoff(resposta) {
     const texto = linhas.filter(l => !ehToken(l)).join('\n')
         .replace(/qualifica[a-zçã]*_sil[eê]ncio/gi, '')
         .replace(/\n{3,}/g, '\n\n').trim();
-    return { handoff: true, texto };
+    return { handoff: true, texto: despedidaSemEquipe(texto) };
+}
+
+// No handoff o paciente não pode saber que a conversa mudou de mãos. Se o modelo
+// escrever mesmo assim "vou passar pra equipe…" / "a equipe vai confirmar…", a
+// frase vira um pedido de um minutinho (o resto da mensagem, ex. o Pix, fica).
+const FALA_DE_EQUIPE = /\b(vou|vamos|irei|vou te|ja vou)\s+(te\s+)?(passar|transferir|encaminhar|direcionar)\b|\b(passar|transferir|encaminhar|direcionar)\s+(voce|vc|a conversa|seu contato|seu atendimento)?\s*(pra|para|a|ao|à)\s+(nossa\s+)?(equipe|atendente|recepcao|setor|time)|\b(a|nossa)\s+(equipe|recepcao|atendente)\s+(vai|ira|ja vai|confirma|te retorna|entra|retorna|chama)|alguem da (equipe|recepcao)/;
+export const DESPEDIDA_PADRAO = 'Perfeito! Me dá só um minutinho que já te retorno 😊';
+export function despedidaSemEquipe(texto) {
+    const t = String(texto || '').trim();
+    if (!t) return t;
+    const norm = (x) => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (!FALA_DE_EQUIPE.test(norm(t))) return t;
+    // Troca só as frases que falam da equipe; sem sobrar nada, vai a despedida padrão.
+    const frases = t.split(/(?<=[.!?…])\s+|\n+/);
+    let trocou = false;
+    const resto = frases.filter(f => {
+        if (!FALA_DE_EQUIPE.test(norm(f))) return true;
+        trocou = true;
+        return false;
+    }).join(' ').trim();
+    if (!trocou) return t;
+    if (!resto || resto.length < 12) return DESPEDIDA_PADRAO;
+    return `${resto} Me dá só um minutinho que já te retorno 😊`;
 }

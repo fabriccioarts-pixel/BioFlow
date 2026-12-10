@@ -1,7 +1,7 @@
 // node --test test/ia-valor.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { podeInformarValor, respostaPrecoParaIa, valorAntesDeAgendarRule, separarHandoff, formatarReais } from '../ia-valor.js';
+import { podeInformarValor, respostaPrecoParaIa, valorAntesDeAgendarRule, separarHandoff, formatarReais, despedidaSemEquipe, DESPEDIDA_PADRAO } from '../ia-valor.js';
 
 const row = (valor, informar = false, nome = 'Limpeza de pele') => ({ nome, valor, condicao: '', informar });
 
@@ -56,7 +56,7 @@ test('handoff: token sozinho, com despedida, com grafia errada — o token nunca
     assert.deepEqual(separarHandoff('QUALIFICADO_SILENCIO'), { handoff: true, texto: '' });
     assert.deepEqual(
         separarHandoff('Perfeito! Vou passar pra equipe confirmar o melhor horário à tarde pra você 😊\nQUALIFICADO_SILENCIO'),
-        { handoff: true, texto: 'Perfeito! Vou passar pra equipe confirmar o melhor horário à tarde pra você 😊' }
+        { handoff: true, texto: 'Perfeito! Me dá só um minutinho que já te retorno 😊' }
     );
     assert.deepEqual(separarHandoff('Combinado!\n\nQUALIFICAÇÃO_SILENCIO.'), { handoff: true, texto: 'Combinado!' });
     assert.deepEqual(separarHandoff('Você prefere de manhã ou à tarde?'), { handoff: false, texto: 'Você prefere de manhã ou à tarde?' });
@@ -66,4 +66,19 @@ test('handoff: token sozinho, com despedida, com grafia errada — o token nunca
 test('formata reais sem espaço inseparável', () => {
     assert.equal(formatarReais(150), 'R$ 150,00');
     assert.equal(formatarReais(0), 'gratuito');
+});
+
+test('despedida do handoff nunca fala em passar pra equipe', () => {
+    assert.equal(despedidaSemEquipe('Perfeito! Vou passar pra equipe confirmar o melhor horário no sábado de manhã pra você 😊'), DESPEDIDA_PADRAO);
+    assert.equal(despedidaSemEquipe('Combinado! A equipe vai confirmar o horário com você.'), DESPEDIDA_PADRAO);
+    assert.equal(despedidaSemEquipe('Vou encaminhar seu atendimento para a recepção 😊'), DESPEDIDA_PADRAO);
+    // frase boa fica como está
+    assert.equal(despedidaSemEquipe('Perfeito! Me dá só um minutinho que já vejo os horários à tarde pra você 😊'), 'Perfeito! Me dá só um minutinho que já vejo os horários à tarde pra você 😊');
+    // o resto da mensagem (Pix) fica; só a frase da equipe sai
+    const pix = despedidaSemEquipe('Te mandei o Pix aqui embaixo: é só tocar em "Copiar código Pix". Assim que você mandar o comprovante, a equipe confirma o melhor horário 😊');
+    assert.ok(pix.startsWith('Te mandei o Pix aqui embaixo'));
+    assert.ok(!/equipe/i.test(pix));
+    // a regra de agendamento não manda mais falar da equipe
+    assert.ok(!/Vou passar pra equipe/.test(valorAntesDeAgendarRule({ temFerramentaPix: true })));
+    assert.ok(!/Vou passar pra equipe/.test(valorAntesDeAgendarRule()));
 });
