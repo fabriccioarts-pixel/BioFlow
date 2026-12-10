@@ -1131,10 +1131,9 @@ function renderChatMessageContent(msgText) {
         const src = idx !== -1 ? cleanMsgText.substring(idx) : cleanMsgText;
         const formattedCaption = captionText ? formatWhatsAppFormatting(captionText) : '';
         return `
-            <div style="display: flex; flex-direction: column; gap: 0.4rem; max-width: 280px;">
-                ${customFileName ? `<div style="font-weight: 600; font-size: 0.8rem; opacity: 0.9;"><i class="fa-solid fa-image"></i> ${customFileName}</div>` : ''}
-                <img src="${src}" style="max-width: 100%; max-height: 320px; border-radius: 8px; cursor: pointer; display: block; object-fit: cover;" onclick="window.open(this.src)" title="Clique para expandir" />
-                ${formattedCaption ? `<div style="font-size: 0.9rem; line-height: 1.4; margin-top: 0.2rem; color: inherit;">${formattedCaption}</div>` : ''}
+            <div class="wa-img-msg">
+                <img src="${src}" alt="Imagem" loading="lazy" onclick="window.open(this.src)" title="Clique para expandir" />
+                ${formattedCaption ? `<div class="wa-img-msg__legenda">${formattedCaption}</div>` : ''}
             </div>
         `;
     }
@@ -5613,7 +5612,7 @@ async function sendCustomChatMessage(msgText, filename = '', caption = '', isVoi
 
     msgsContainer.innerHTML += `
         <div style="display: flex; flex-direction: column; align-items: flex-end; margin-bottom: 0.6rem; opacity: 0.7;">
-            <div style="background: #0f766e; border: 1px solid rgba(255,255,255,0.18); box-shadow: none; color: #fff; padding: 0.8rem 1rem; border-radius: 12px; max-width: 80%;">
+            <div style="background: #0f766e; border: 1px solid rgba(255,255,255,0.18); box-shadow: none; color: #fff; padding: ${previewHtml.includes('class="wa-img-msg"') ? '3px' : '0.8rem 1rem'}; border-radius: 12px; max-width: 80%;">
                 ${previewHtml}
             </div>
             <span style="font-size: 0.75rem; color: var(--text-muted); margin-top: 0.2rem;">Enviando...</span>
@@ -5819,6 +5818,7 @@ function buildChatMessagesHTML() {
         const htmlMsg = isDeleted
             ? `<span style="font-style: italic; opacity: 0.65; display: flex; align-items: center; gap: 0.4rem; color: var(--text-muted);"><i class="fa-solid fa-ban" style="font-size: 0.85rem;"></i> Esta mensagem foi apagada</span>`
             : renderChatMessageContent(msg.message);
+        const ehImagem = !isDeleted && htmlMsg.includes('class="wa-img-msg"');
 
         let quotedHTML = '';
         if (msg.quoted_message) {
@@ -5838,7 +5838,7 @@ function buildChatMessagesHTML() {
 
         html += `
             <div class="msg-bubble-container" style="display: flex; flex-direction: column; align-items: ${align}; margin-bottom: 0.85rem; position: relative;">
-                <div id="msg-bubble-${msg.id}" class="${ehFigurinha ? 'msg-figurinha' : ''}${reacoes ? ' tem-reacao' : ''}" style="position: relative; background: ${ehFigurinha ? 'transparent' : bg}; color: ${color}; padding: ${ehFigurinha ? '0' : '0.65rem 1rem'}; border-radius: ${borderRadius}; max-width: 75%; border: ${ehFigurinha ? 'none' : border}; box-shadow: none; font-size: 0.9rem; line-height: 1.5; transition: background 0.3s ease, box-shadow 0.3s ease, transform 0.3s ease;">
+                <div id="msg-bubble-${msg.id}" class="${ehFigurinha ? 'msg-figurinha' : ''}${ehImagem ? ' msg-imagem' : ''}${reacoes ? ' tem-reacao' : ''}" style="position: relative; background: ${ehFigurinha ? 'transparent' : bg}; color: ${color}; padding: ${ehFigurinha ? '0' : (ehImagem ? '3px' : '0.65rem 1rem')}; border-radius: ${borderRadius}; max-width: 75%; border: ${ehFigurinha ? 'none' : border}; box-shadow: none; font-size: 0.9rem; line-height: 1.5; transition: background 0.3s ease, box-shadow 0.3s ease, transform 0.3s ease;">
                     <!-- Botão Dropdown de Ações -->
                     ${isDeleted ? '' : `
                     <button class="msg-dropdown-trigger" onclick="toggleMsgDropdown(event, '${msg.id}')" style="
@@ -6549,7 +6549,7 @@ async function sendActiveChatMessage() {
 
     msgsContainer.innerHTML += `
         <div style="display: flex; flex-direction: column; align-items: flex-end; margin-bottom: 0.65rem; opacity: 0.85;">
-            <div style="background: var(--nc-bubble-out); border: 1px solid transparent; color: var(--nc-bubble-out-text); padding: 0.65rem 1rem; border-radius: 16px 4px 16px 16px; max-width: 75%; box-shadow: none; font-size: 0.9rem; line-height: 1.5;">
+            <div style="background: var(--nc-bubble-out); border: 1px solid transparent; color: var(--nc-bubble-out-text); padding: ${previewHtml.includes('class="wa-img-msg"') ? '3px' : '0.65rem 1rem'}; border-radius: 16px 4px 16px 16px; max-width: 75%; box-shadow: none; font-size: 0.9rem; line-height: 1.5;">
                 ${previewHtml}
             </div>
             <span style="font-size: 0.73rem; color: var(--text-muted); margin-top: 0.25rem;">Enviando...</span>
