@@ -856,6 +856,74 @@ function populateSelects() {
 }
 
 // === RENDERIZAÇÃO DO KANBAN ===
+// === PERÍODO DO KANBAN (um calendário só + "Este mês") ===
+function kfYmd(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+function kfBr(ymd) { const [a, m, d] = String(ymd).split('-'); return `${d}/${m}/${a}`; }
+
+function kfDefinirPeriodo(ini, fim) {
+    const a = document.getElementById('filter-date-start');
+    const b = document.getElementById('filter-date-end');
+    if (a) a.value = ini || '';
+    if (b) b.value = fim || '';
+    if (!ini && !fim && window._kfPeriodoDp) window._kfPeriodoDp.clear({ silent: true });
+    renderBoard();
+}
+
+function kfEsteMes() {
+    const h = new Date();
+    kfDefinirPeriodo(kfYmd(new Date(h.getFullYear(), h.getMonth(), 1)), kfYmd(new Date(h.getFullYear(), h.getMonth() + 1, 0)));
+}
+
+function kfAbrirPeriodo(inputEl) {
+    if (window._kfPeriodoDp) { kfSincronizarCalendario(); window._kfPeriodoDp.show(); return; }
+    if (typeof AirDatepicker === 'undefined') return;
+    window._kfPeriodoDp = new AirDatepicker(inputEl, {
+        locale: typeof airDatepickerLocalePt !== 'undefined' ? airDatepickerLocalePt : undefined,
+        dateFormat: 'dd/MM/yyyy',
+        range: true,
+        multipleDatesSeparator: ' – ',
+        autoClose: true,
+        onSelect({ date }) {
+            if (Array.isArray(date) && date.length === 2) {
+                const x = date[0] <= date[1] ? date[0] : date[1];
+                const y = date[0] <= date[1] ? date[1] : date[0];
+                kfDefinirPeriodo(kfYmd(x), kfYmd(y));
+            }
+        }
+    });
+    kfSincronizarCalendario();
+    window._kfPeriodoDp.show();
+}
+
+// O calendário abre no período que está valendo (ex.: depois do "Este mês").
+function kfSincronizarCalendario() {
+    const dp = window._kfPeriodoDp;
+    if (!dp) return;
+    const ini = document.getElementById('filter-date-start')?.value;
+    const fim = document.getElementById('filter-date-end')?.value;
+    dp.clear({ silent: true });
+    if (ini && fim) {
+        dp.selectDate([new Date(ini + 'T12:00:00'), new Date(fim + 'T12:00:00')], { silent: true });
+        dp.setViewDate(new Date(ini + 'T12:00:00'));
+    } else {
+        dp.setViewDate(new Date());
+    }
+}
+
+// Mostra o período escolhido no campo e acende "Este mês" quando é o mês atual.
+function kfMostrarPeriodo() {
+    const ini = document.getElementById('filter-date-start')?.value || '';
+    const fim = document.getElementById('filter-date-end')?.value || '';
+    const campo = document.getElementById('kf-periodo');
+    if (campo) campo.value = ini && fim ? `${kfBr(ini)} – ${kfBr(fim)}` : ini ? `desde ${kfBr(ini)}` : fim ? `até ${kfBr(fim)}` : '';
+    document.getElementById('kf-periodo-wrap')?.classList.toggle('is-active', !!(ini || fim));
+    const limpar = document.getElementById('kf-periodo-limpar');
+    if (limpar) limpar.hidden = !(ini || fim);
+    const h = new Date();
+    const esteMes = ini === kfYmd(new Date(h.getFullYear(), h.getMonth(), 1)) && fim === kfYmd(new Date(h.getFullYear(), h.getMonth() + 1, 0));
+    document.getElementById('kf-este-mes')?.classList.toggle('is-active', esteMes);
+}
+
 function clearKanbanFilters() {
     const ids = ['filter-search', 'filter-owner', 'filter-origem', 'filter-date-start', 'filter-date-end'];
     ids.forEach(id => {
@@ -864,6 +932,7 @@ function clearKanbanFilters() {
     });
     const chk = document.getElementById('filter-has-schedule');
     if (chk) chk.checked = false;
+    if (window._kfPeriodoDp) window._kfPeriodoDp.clear({ silent: true });
     renderBoard();
 }
 
@@ -2022,6 +2091,7 @@ if (ownerSelect) {
 const searchVal = (document.getElementById('filter-search')?.value || '').toLowerCase();
 const ownerVal = document.getElementById('filter-owner')?.value || '';
 const origemVal = document.getElementById('filter-origem')?.value || '';
+kfMostrarPeriodo();
 const dateStart = document.getElementById('filter-date-start')?.value || '';
 const dateEnd = document.getElementById('filter-date-end')?.value || '';
 const hasSchedule = document.getElementById('filter-has-schedule')?.checked || false;

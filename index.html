@@ -39,7 +39,8 @@
         .kanban-filters > select,
         .kanban-filters > label,
         .kanban-filters > button,
-        .kanban-filters .kf-daterange > div {
+        .kanban-filters .kf-daterange > div,
+        .kanban-filters .kf-daterange > button {
             height: 36px;
             box-sizing: border-box;
         }
@@ -49,6 +50,8 @@
 
         /* No mobile, os ~7 filtros do Kanban empilhados comiam meia tela antes
            de aparecer um lead. Colapsa em busca + botão "Filtros". */
+        #kf-periodo-wrap.is-active { border-color: var(--accent-primary); }
+        #kf-este-mes.is-active { border-color: var(--accent-primary); color: var(--accent-primary); }
         #kf-toggle { display: none; }
         @media (max-width: 768px) {
             .kanban-filters { gap: 0.5rem !important; padding: 0.7rem 1rem !important; }
@@ -61,8 +64,9 @@
             .kanban-filters.kf-open > .kf-daterange,
             .kanban-filters.kf-open > label,
             .kanban-filters.kf-open > button:not(#kf-toggle) { display: flex !important; width: 100% !important; }
-            .kanban-filters.kf-open .kf-daterange { flex-wrap: wrap; }
-            .kanban-filters.kf-open .kf-daterange > div { flex: 1 1 44%; min-width: 0; }
+            .kanban-filters.kf-open .kf-daterange { flex-wrap: nowrap; }
+            .kanban-filters.kf-open .kf-daterange > div { flex: 1 1 auto; min-width: 0; }
+            .kanban-filters.kf-open #kf-periodo { width: 100% !important; }
             .kanban-filters.kf-open #kf-toggle { color: var(--accent-primary); border-color: var(--accent-primary); }
         }
 
@@ -817,26 +821,20 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
                 <option value="activity_desc">🕗 Última atividade</option>
             </select>
 
+            <!-- Período: um calendário só (clique no 1º e no último dia) + atalho "Este mês".
+                 As datas ficam nos campos ocultos filter-date-start/end, que o resto do código já lê. -->
             <div class="kf-daterange" style="display: flex; gap: 0.5rem; align-items: center;">
-                <!-- Card Data Inicial -->
-                <div
-                    style="display: flex; align-items: center; justify-content: center; background: var(--bg-card); border: 1px solid var(--border-color); padding: 0.4rem 0.6rem; border-radius: 6px; min-width: 130px; box-shadow: none;">
-                    <i class="fa-regular fa-calendar"
-                        style="color: var(--text-muted); font-size: 0.85rem; margin-right: 0.4rem;"></i>
-                    <input type="date" id="filter-date-start" onchange="renderBoard()" title="Data Inicial"
-                        style="background: transparent; border: none; color: var(--text-main); font-size: 0.85rem; outline: none; text-align: center; width: 90px; cursor: pointer;">
+                <div id="kf-periodo-wrap" style="display: flex; align-items: center; background: var(--bg-card); border: 1px solid var(--border-color); padding: 0 0.6rem; border-radius: 6px; min-width: 215px;">
+                    <i class="fa-regular fa-calendar" style="color: var(--text-muted); font-size: 0.85rem; margin-right: 0.45rem;"></i>
+                    <input type="text" id="kf-periodo" readonly placeholder="Período" onclick="kfAbrirPeriodo(this)" aria-label="Período (data de entrada do lead)" title="Período (data de entrada do lead)"
+                        style="background: transparent; border: none; color: var(--text-main); font-size: 0.85rem; outline: none; width: 170px; cursor: pointer; height: 100%;">
+                    <button type="button" id="kf-periodo-limpar" onclick="kfDefinirPeriodo('', '')" title="Tirar o período" hidden
+                        style="border: 0; background: transparent; color: var(--text-muted); cursor: pointer; padding: 0 0.15rem; font-size: 0.8rem;"><i class="fa-solid fa-xmark"></i></button>
+                    <input type="hidden" id="filter-date-start">
+                    <input type="hidden" id="filter-date-end">
                 </div>
-
-                <span style="color: var(--text-muted); font-size: 0.85rem; font-weight: 500;">até</span>
-
-                <!-- Card Data Final -->
-                <div
-                    style="display: flex; align-items: center; justify-content: center; background: var(--bg-card); border: 1px solid var(--border-color); padding: 0.4rem 0.6rem; border-radius: 6px; min-width: 130px; box-shadow: none;">
-                    <i class="fa-regular fa-calendar"
-                        style="color: var(--text-muted); font-size: 0.85rem; margin-right: 0.4rem;"></i>
-                    <input type="date" id="filter-date-end" onchange="renderBoard()" title="Data Final"
-                        style="background: transparent; border: none; color: var(--text-main); font-size: 0.85rem; outline: none; text-align: center; width: 90px; cursor: pointer;">
-                </div>
+                <button type="button" id="kf-este-mes" class="btn-secondary" onclick="kfEsteMes()" title="Do dia 1 ao último dia deste mês"
+                    style="padding: 0 0.8rem; font-size: 0.85rem; height: 36px; white-space: nowrap;">Este mês</button>
             </div>
 
             <label
@@ -5758,7 +5756,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.min.js"></script>
     <script src="wa_chat_logic.js?v=54"></script>
     <script src="disparo-lista.js?v=1"></script>
-    <script src="app.js?v=56"></script>
+    <script src="app.js?v=57"></script>
     <script src="hoje.js?v=1"></script>
     <script src="procedimentos.js?v=2"></script>
     <script src="precos-agenda.js?v=1"></script>
