@@ -4395,6 +4395,78 @@ async function buildWaChatsList() {
     `);
 }
 
+// ---- Busca do chat em TODAS as conversas (a lista só traz as 500 mais recentes) ----
+// Acha por número (qualquer formato, com ou sem o 9, parcial), pelo nome do lead e
+// pelo que foi falado em qualquer mensagem. Devolve linhas no formato da lista,
+// com o trecho da mensagem achada em busca_trecho.
+function buscaChatPedacosNumero(digits) {
+    const d = String(digits || '').replace(/\D/g, '');
+    if (d.length < 4) return [];
+    const out = new Set([d]);
+    let local = d.startsWith('55') && d.length >= 12 ? d.slice(2) : d;
+    if (local.length === 11 && local[2] === '9') out.add(local.slice(0, 2) + local.slice(3)); // DDD + sem o 9
+    if (local.length === 10) out.add(local.slice(0, 2) + '9' + local.slice(2));                // DDD + com o 9
+    if (local.length === 9 && local[0] === '9') out.add(local.slice(1));                       // celular sem DDD, sem o 9
+    if (local.length === 11 || local.length === 10) out.add(local);
+    return [...out];
+}
+
+app.get('/api/whatsapp/busca', async (req, res) => {
+    try {
+        const q = String(req.query.q || '').trim().slice(0, 80);
+        if (q.length < 2) return res.json({ success: true, data: [] });
+        const like = (s) => '%' + String(s).replace(/[\\%_]/g, (c) => '\\' + c) + '%';
+        const achados = new Map(); // phone -> { tipo, trecho }
+        const marca = (phone, tipo, trecho = null) => {
+            if (!phone) return;
+            const atual = achados.get(phone);
+            if (!atual) achados.set(phone, { tipo, trecho });
+            else if (trecho && !atual.trecho) atual.trecho = trecho;
+        };
+
+        const digits = q.replace(/\D/g, '');
+        const ehNumero = digits.length >= 4 && digits.length >= q.replace(/[\s()+\-.]/g, '').length * 0.8;
+        if (ehNumero) {
+            const pedacos = buscaChatPedacosNumero(digits);
+            const cond = pedacos.map(() => "REPLACE(phone, '+', '') LIKE ? ESCAPE '\\'").join(' OR ');
+            const rows = await queryD1(`SELECT phone, MAX(timestamp) t FROM wa_messages WHERE ${cond} GROUP BY phone ORDER BY t DESC LIMIT 30`, pedacos.map(like));
+            (rows || []).forEach(r => marca(r.phone, 'numero'));
+            const condL = pedacos.map(() => "REPLACE(telefone, '+', '') LIKE ? ESCAPE '\\'").join(' OR ');
+            const ls = await queryD1(`SELECT telefone FROM leads WHERE ${condL} LIMIT 20`, pedacos.map(like));
+            (ls || []).forEach(l => marca(l.telefone, 'numero'));
+        } else {
+            const ls = await queryD1("SELECT telefone FROM leads WHERE nome LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 20", [like(q)]);
+            (ls || []).forEach(l => marca(l.telefone, 'nome'));
+            if (q.length >= 3) {
+                const ms = await queryD1(`SELECT m.phone, MAX(m.timestamp) t,
+                        (SELECT x.message FROM wa_messages x WHERE x.phone = m.phone AND x.message LIKE ? ESCAPE '\\' ORDER BY x.timestamp DESC LIMIT 1) AS trecho
+                    FROM wa_messages m WHERE m.message LIKE ? ESCAPE '\\'
+                    GROUP BY m.phone ORDER BY t DESC LIMIT 30`, [like(q), like(q)]);
+                (ms || []).forEach(r => marca(r.phone, 'mensagem', r.trecho));
+            }
+        }
+
+        const phones = [...achados.keys()].slice(0, 40);
+        if (!phones.length) return res.json({ success: true, data: [] });
+        const ultimas = await queryD1(`
+            SELECT m.phone, MAX(m.timestamp) AS last_interaction,
+                   (SELECT x.message   FROM wa_messages x WHERE x.phone = m.phone ORDER BY x.timestamp DESC, x.rowid DESC LIMIT 1) AS message,
+                   (SELECT x.direction FROM wa_messages x WHERE x.phone = m.phone ORDER BY x.timestamp DESC, x.rowid DESC LIMIT 1) AS direction,
+                   (SELECT x.status    FROM wa_messages x WHERE x.phone = m.phone ORDER BY x.timestamp DESC, x.rowid DESC LIMIT 1) AS status
+            FROM wa_messages m WHERE m.phone IN (${phones.map(() => '?').join(',')}) GROUP BY m.phone`, phones);
+        const porPhone = new Map((ultimas || []).map(r => [r.phone, r]));
+        const data = phones.map(p => {
+            const u = porPhone.get(p) || { phone: p, message: '', direction: null, status: null, last_interaction: null };
+            const a = achados.get(p);
+            return { ...u, unread_count: 0, busca_tipo: a.tipo, busca_trecho: a.trecho ? String(a.trecho).slice(0, 160) : null };
+        });
+        res.json({ success: true, data });
+    } catch (e) {
+        console.error('Erro na busca do chat:', e);
+        res.status(500).json({ error: 'Erro interno do servidor.' });
+    }
+});
+
 // ---- Lista de conversas = foto (reconstruída a cada poucos min) + eventos ----
 // Cada mensagem nova (entrando/saindo) e cada "marcar como lida" vira UMA linha
 // em wa_chat_events. A lista servida é a foto do cache com os eventos posteriores

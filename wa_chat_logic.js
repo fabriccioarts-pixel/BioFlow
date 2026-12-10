@@ -1963,6 +1963,27 @@ function normalizeChatSearch(s) {
     return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 }
 
+// Consulta /api/whatsapp/busca com atraso (só depois que a pessoa para de digitar)
+// e redesenha a lista quando volta, se a busca ainda for a mesma.
+let _chatBuscaTimer = null, _chatBuscaPedida = '';
+function buscaChatNoServidor(q) {
+    if (!q || q.length < 2) { window._chatBuscaServidor = null; _chatBuscaPedida = ''; return; }
+    if (q === _chatBuscaPedida) return;
+    _chatBuscaPedida = q;
+    clearTimeout(_chatBuscaTimer);
+    _chatBuscaTimer = setTimeout(async () => {
+        try {
+            const res = await fetch('/api/whatsapp/busca?q=' + encodeURIComponent(q));
+            const json = await res.json();
+            if (!res.ok || !json.success) return;
+            const atual = normalizeChatSearch((document.getElementById('chat-search-input') || {}).value || '').trim();
+            if (atual !== q) return;
+            window._chatBuscaServidor = { q, rows: json.data || [] };
+            filterChatContacts(atual);
+        } catch (e) { /* sem rede: fica a busca local */ }
+    }, 350);
+}
+
 function filterChatContacts(query) {
     const q = normalizeChatSearch(query).trim();
     if (!allChatsList) return;
@@ -1979,6 +2000,7 @@ function filterChatContacts(query) {
         filtered = filtered.filter(chat => isChatHandledByAI(chat));
     }
 
+    const baseDaCaixa = filtered; // já separado por Humano/IA, antes da busca
     if (q) {
         // Número de telefone com/sem o "9" transicional, ou com/sem DDI, nunca
         // batem num includes() de texto puro (ex.: número salvo sem o 9, tipo
@@ -1988,12 +2010,18 @@ function filterChatContacts(query) {
         // aplicável) — usa a mesma normalização dos dois lados da comparação.
         const qDigits = q.replace(/\D/g, '');
         const qCanon = qDigits.length >= 8 ? canonicalPhoneBR(qDigits) : null;
+        // Celular sem DDD digitado com o 9 ("99991-6794"): o número salvo pode estar sem ele.
+        const qSem9 = (qDigits.length === 9 && qDigits[0] === '9') ? qDigits.slice(1) : null;
 
         filtered = filtered.filter(chat => {
             const name = normalizeChatSearch(chat.nome);
             const phone = (chat.phone || '').toLowerCase();
             const msg = normalizeChatSearch(chat.message);
-            const phoneMatch = phone.includes(q) || (qCanon && canonicalPhoneBR(chat.phone).includes(qCanon));
+            const phoneDigits = String(chat.phone || '').replace(/\D/g, '');
+            const phoneMatch = phone.includes(q)
+                || (qDigits.length >= 4 && phoneDigits.includes(qDigits))
+                || (qCanon && canonicalPhoneBR(chat.phone).includes(qCanon))
+                || (qSem9 && canonicalPhoneBR(chat.phone).includes(qSem9));
 
             let tagNames = '';
             if (typeof leads !== 'undefined' && Array.isArray(leads)) {
@@ -2009,6 +2037,35 @@ function filterChatContacts(query) {
             }
 
             return name.includes(q) || phoneMatch || msg.includes(q) || tagNames.includes(q);
+        });
+
+        // Busca no servidor: todas as conversas (a lista só tem as 500 mais
+        // recentes), o nome do lead e o que foi falado em QUALQUER mensagem.
+        // Junta o que voltou: conversa da lista ganha o trecho achado; conversa
+        // fora da lista entra montada a partir do resultado.
+        buscaChatNoServidor(q);
+        const doServidor = (window._chatBuscaServidor && window._chatBuscaServidor.q === q) ? window._chatBuscaServidor.rows : [];
+        doServidor.forEach(r => {
+            const trecho = r.busca_trecho ? '🔎 ' + String(r.busca_trecho).replace(/\s+/g, ' ') : null;
+            const i = filtered.findIndex(c => isSamePhone(c.phone, r.phone));
+            if (i >= 0) {
+                if (trecho && !normalizeChatSearch(filtered[i].message).includes(q)) filtered[i] = { ...filtered[i], message: trecho };
+                return;
+            }
+            const naCaixa = baseDaCaixa.find(c => isSamePhone(c.phone, r.phone));
+            if (naCaixa) { filtered.push(trecho ? { ...naCaixa, message: trecho } : naCaixa); return; }
+            if (allChatsList.some(c => isSamePhone(c.phone, r.phone))) return; // está noutra caixa (Humano/IA)
+            const lead = (typeof leads !== 'undefined' && Array.isArray(leads)) ? leads.find(l => isSamePhone(l.telefone, r.phone)) : null;
+            filtered.push({
+                phone: r.phone,
+                nome: (lead && lead.nome) || r.nome || '',
+                message: trecho || r.message || (r.last_interaction ? '' : 'Sem mensagens ainda'),
+                direction: r.direction || 'in',
+                last_direction: r.direction || 'in',
+                status: r.status,
+                last_interaction: r.last_interaction,
+                unread_count: 0,
+            });
         });
     }
 
