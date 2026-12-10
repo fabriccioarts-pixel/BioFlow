@@ -22,6 +22,7 @@ import { ehPedidoDeSoro, ehPedidoDeInjetavel, respostaSoroterapiaParaIa, foraDeL
 import { iaRelClassificar, iaRelTs, IA_REL_ORDEM } from './ia-relatorio.js';
 import { pediuParaParar } from './followup-optout.js';
 import { pediuExclusaoDeDados, RESPOSTA_PEDIDO_EXCLUSAO } from './pedido-exclusao.js';
+import { decidirEsperaIa, horarioDaResposta, RITMO_IA_PADRAO } from './ia-ritmo.js';
 import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
 import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade } from './media-match.js';
@@ -641,7 +642,7 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                         console.error('Erro no motor de fluxo:', e);
                     }
                     if (!handledByFlow) {
-                        await handleWhatsappAiAutoReply(resolvedLeadId, from, msg_id, msgTimestamp).catch(e => console.error('Erro no agente de IA:', e));
+                        await responderOuAgendarIa(resolvedLeadId, from, msg_id, msgTimestamp).catch(e => console.error('Erro no agente de IA:', e));
                     }
                 }
 
@@ -3886,6 +3887,103 @@ async function aiRecentlySentMedia(phone, mediaLibId) {
     } catch (e) {
         return false; // na dúvida, deixa mandar: perder a foto é pior que um raro repeteco
     }
+}
+
+// ==========================================
+// RITMO DA NATI: às vezes demora, de noite demora mais (ver ia-ritmo.js)
+// ==========================================
+// A resposta "demorada" não espera dentro do webhook (a função tem limite de
+// tempo e a Meta reentrega se ela não responder): vai pra fila
+// ia_respostas_atrasadas e sai pelo /api/flow-tick, que roda a cada minuto.
+// Na hora de sair, handleWhatsappAiAutoReply gera a resposta já lendo tudo o
+// que o paciente mandou nesse meio-tempo, e desiste sozinho se a equipe
+// respondeu ou se chegou mensagem mais nova (que tem a vez dela).
+let iaFilaPronta = null;
+function iaFilaTabela() {
+    if (!iaFilaPronta) {
+        iaFilaPronta = queryD1(`CREATE TABLE IF NOT EXISTS ia_respostas_atrasadas (
+            wamid TEXT PRIMARY KEY,
+            lead_id TEXT,
+            phone TEXT,
+            trigger_ts TEXT,
+            due_at TEXT,
+            status TEXT DEFAULT 'pendente',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )`).catch(e => { iaFilaPronta = null; throw e; });
+    }
+    return iaFilaPronta;
+}
+
+async function getRitmoIaConfig() {
+    try {
+        const rows = await queryD1("SELECT value FROM crm_settings WHERE key = 'whatsapp_ai_ritmo'");
+        if (rows && rows[0] && rows[0].value) return Object.assign({}, RITMO_IA_PADRAO, JSON.parse(rows[0].value));
+    } catch (e) {}
+    return Object.assign({}, RITMO_IA_PADRAO);
+}
+
+// A fila só anda se o pinger do /api/flow-tick estiver vivo. Parado (já
+// aconteceu por dias), responder na hora é melhor que deixar o paciente sem nada.
+async function rotinaPorMinutoViva() {
+    try {
+        const r = await queryD1("SELECT value FROM crm_settings WHERE key = 'flow_tick_last_run'");
+        const t = r && r[0] && followupParseTs(r[0].value);
+        return !!t && (Date.now() - t.getTime()) < 3 * 60 * 1000;
+    } catch (e) { return false; }
+}
+
+async function responderOuAgendarIa(leadId, phone, incomingWamid, triggerTs = null) {
+    let espera = 0;
+    try {
+        const cfg = await getRitmoIaConfig();
+        if (cfg.ativo) {
+            const v = phoneVariants(phone);
+            const recente = await queryD1(
+                `SELECT 1 FROM wa_messages WHERE phone IN (${v.map(() => '?').join(',')}) AND direction = 'out' AND timestamp >= ? LIMIT 1`,
+                [...v, flowDbTime(-cfg.andamento_min * 60 * 1000)]);
+            espera = decidirEsperaIa({ conversaEmAndamento: !!(recente && recente.length), cfg });
+        }
+    } catch (e) { espera = 0; }
+
+    if (espera > 0 && incomingWamid && await rotinaPorMinutoViva()) {
+        try {
+            await iaFilaTabela();
+            const pend = await queryD1(
+                "SELECT due_at FROM ia_respostas_atrasadas WHERE phone = ? AND status = 'pendente' ORDER BY due_at ASC LIMIT 1", [phone]);
+            const pendMs = pend && pend[0] ? followupParseTs(pend[0].due_at)?.getTime() : null;
+            const quando = horarioDaResposta(Date.now(), espera, pendMs);
+            await queryD1(
+                "INSERT OR IGNORE INTO ia_respostas_atrasadas (wamid, lead_id, phone, trigger_ts, due_at) VALUES (?, ?, ?, ?, ?)",
+                [incomingWamid, leadId, phone, triggerTs, flowDbTime(quando - Date.now())]);
+            console.log(`IA: resposta pra ${phone} marcada pra daqui a ~${Math.round((quando - Date.now()) / 1000)}s`);
+            return;
+        } catch (e) {
+            console.error('IA: fila de resposta falhou, respondendo agora:', e.message);
+        }
+    }
+    return handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs);
+}
+
+// Chamado em todo /api/flow-tick: manda as respostas cuja hora chegou.
+async function iaRespostasAtrasadasTick() {
+    await iaFilaTabela();
+    const vencidas = await queryD1(
+        "SELECT * FROM ia_respostas_atrasadas WHERE status = 'pendente' AND due_at <= ? ORDER BY due_at ASC LIMIT 8", [flowDbTime()]);
+    if (!vencidas || !vencidas.length) return { enviadas: 0 };
+    const minhas = [];
+    for (const r of vencidas) {
+        const c = await queryD1Meta("UPDATE ia_respostas_atrasadas SET status = 'enviando' WHERE wamid = ? AND status = 'pendente'", [r.wamid]);
+        if (c && c.meta && c.meta.changes) minhas.push(r);
+    }
+    await Promise.all(minhas.map(async (r) => {
+        let st = 'feito';
+        try { await handleWhatsappAiAutoReply(r.lead_id, r.phone, r.wamid, r.trigger_ts); }
+        catch (e) { st = 'erro'; console.error('IA: resposta atrasada falhou:', e.message); }
+        await queryD1('UPDATE ia_respostas_atrasadas SET status = ? WHERE wamid = ?', [st, r.wamid]).catch(() => {});
+    }));
+    // Limpeza: o que já saiu há mais de 3 dias.
+    queryD1("DELETE FROM ia_respostas_atrasadas WHERE status != 'pendente' AND due_at < datetime('now', '-3 days')").catch(() => {});
+    return { enviadas: minhas.length };
 }
 
 async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs = null) {
@@ -12809,6 +12907,10 @@ app.all('/api/flow-tick', async (req, res) => {
             processed++;
         }
 
+        // Respostas da Nati que esperavam a hora certa (ritmo variável / noite).
+        let iaAtrasadas = { skipped: 'erro' };
+        try { iaAtrasadas = await iaRespostasAtrasadasTick(); } catch (e) { console.error('Erro nas respostas atrasadas da IA:', e); }
+
         let followup = { opened: 0, processed: 0 };
         try { followup = await followupTick(); } catch (e) { console.error('Erro no follow-up tick:', e); }
 
@@ -12861,7 +12963,7 @@ app.all('/api/flow-tick', async (req, res) => {
         let hoje = { skipped: 'erro' };
         try { hoje = await hojeTick(); } catch (e) { console.error('Erro no resumo do dia:', e); }
 
-        res.json({ processed, followup, programadas, lembretes, opps, insights, marketing, leadAds, kanbanRegras, waChats, gestor, hoje, perfis, prev_run: prevRun, prev_run_ago_sec: prevRunAgoSec, followup_ativo: (await followupGetConfig()).ativo });
+        res.json({ processed, iaAtrasadas, followup, programadas, lembretes, opps, insights, marketing, leadAds, kanbanRegras, waChats, gestor, hoje, perfis, prev_run: prevRun, prev_run_ago_sec: prevRunAgoSec, followup_ativo: (await followupGetConfig()).ativo });
     } catch (e) { console.error('Erro no tick de fluxos:', e); res.status(500).json({ error: 'Erro interno.' }); }
 });
 
