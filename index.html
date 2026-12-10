@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=58">
+    <link rel="stylesheet" href="style.css?v=59">
     <script src="theme.js?v=7"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -4248,8 +4248,8 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
             <div id="chat-scheduled-strip" class="sched-strip" style="display: none;"></div>
 
             <!-- Input Footer -->
-            <div id="chat-active-input"
-                style="display: none; padding: 1.2rem 1.5rem; background: var(--bg-card); border-top: 1px solid var(--border-color); align-items: flex-end; gap: 0.8rem;">
+            <div id="chat-active-input" class="wa-barra-area"
+                style="display: none;">
 
                 <!-- Inputs de Arquivos Ocultos -->
                 <input type="file" id="attach-image-input" multiple accept="image/*" style="display: none;"
@@ -4257,10 +4257,13 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                 <input type="file" id="attach-doc-input" multiple accept=".pdf,.doc,.docx,.xlsx,.txt" style="display: none;"
                     onchange="handleChatFileUpload(this, 'document')">
 
+                <!-- Barra única estilo WhatsApp: + e figurinhas à esquerda, texto no meio, ações à direita -->
+                <div class="wa-barra">
+
                 <!-- Botão Mais (+) à Esquerda com Menu Flutuante -->
                 <div style="position: relative; flex-shrink: 0;">
                     <button id="btn-chat-attach" onclick="toggleAttachMenu(event)" class="chat-input-icon-btn" title="Anexar Imagem ou Documento">
-                        <i class="fa-solid fa-paperclip"></i>
+                        <i class="fa-solid fa-plus"></i>
                     </button>
 
                     <!-- Menu Flutuante de Anexo -->
@@ -4312,6 +4315,10 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                     </div>
                 </div>
 
+                <button id="btn-chat-sticker" title="Figurinhas" onclick="abrirFigurinhas()" class="chat-input-icon-btn">
+                    <i class="fa-regular fa-face-smile"></i>
+                </button>
+
                 <!-- Textarea Central Expansível -->
                 <div style="flex: 1; min-width: 0; position: relative; display: flex; flex-direction: column;">
                     <!-- Preview de Resposta (Mencionando Mensagem) -->
@@ -4336,14 +4343,14 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                             style="display: none; position: absolute; bottom: 100%; left: 0; right: 0; background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 10px; box-shadow: none; max-height: 220px; overflow-y: auto; z-index: 1000; margin-bottom: 8px;">
                         </div>
                         <textarea id="chat-input-text" rows="1"
-                            placeholder="Mensagem"
+                            placeholder="Digite uma mensagem"
                             oninput="autoExpandChatInput(this); if(typeof handleQuickReplyInput==='function') handleQuickReplyInput(this); else if(typeof handleQuickRepliesInput==='function') handleQuickRepliesInput(this); if(typeof saveChatDraftFromInput==='function') saveChatDraftFromInput();"
                             onkeydown="handleChatInputKeyDown(event)"
-                            style="width: 100%; background: var(--bg-main); border: 1px solid var(--border-color); color: var(--text-main); padding: 0.75rem 1.2rem; border-radius: 22px; outline: none; resize: none; min-height: 44px; max-height: 140px; font-family: inherit; font-size: 0.95rem; line-height: 1.4; box-sizing: border-box;"></textarea>
+                            style="width: 100%; background: transparent; border: none; color: var(--text-main); padding: 0.7rem 0.5rem; border-radius: 0; outline: none; resize: none; min-height: 44px; max-height: 140px; font-family: inherit; font-size: 0.95rem; line-height: 1.4; box-sizing: border-box;"></textarea>
 
                         <!-- Barra de Gravação de Áudio (substitui a textarea enquanto grava) -->
                         <div id="chat-recording-bar"
-                            style="display: none; align-items: center; gap: 0.7rem; width: 100%; height: 44px; background: var(--bg-main); border: 1px solid rgba(239, 68, 68, 0.4); border-radius: 22px; padding: 0 1rem; box-sizing: border-box;">
+                            style="display: none; align-items: center; gap: 0.7rem; width: 100%; height: 44px; background: transparent; border: none; border-radius: 0; padding: 0 0.5rem; box-sizing: border-box;">
                             <button type="button" onclick="cancelVoiceRecording()" title="Cancelar gravação"
                                 style="background: none; border: none; color: var(--accent-danger); cursor: pointer; font-size: 1rem; padding: 0; display: flex; align-items: center;">
                                 <i class="fa-solid fa-trash"></i>
@@ -4358,11 +4365,8 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                 </div>
 
                 <!-- Botões Redondos de Ação à Direita -->
-                <div style="display: flex; gap: 0.5rem; flex-shrink: 0; align-items: center;">
+                <div class="wa-barra-acoes" style="display: flex; gap: 0.1rem; flex-shrink: 0; align-items: center;">
 
-                    <button id="btn-chat-sticker" title="Figurinhas" onclick="abrirFigurinhas()" class="chat-input-icon-btn">
-                        <i class="fa-regular fa-face-smile"></i>
-                    </button>
                     <button id="btn-chat-schedule" title="Programar mensagem" onclick="openScheduleMsgModal()" class="chat-input-icon-btn">
                         <i class="fa-regular fa-clock"></i>
                     </button>
@@ -4376,6 +4380,8 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                         <i class="fa-solid fa-paper-plane"></i>
                     </button>
                 </div>
+
+                </div><!-- /.wa-barra -->
 
             </div>
 
@@ -5699,7 +5705,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <!-- Scripts da Aplicação -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
     <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.min.js"></script>
-    <script src="wa_chat_logic.js?v=50"></script>
+    <script src="wa_chat_logic.js?v=51"></script>
     <script src="disparo-lista.js?v=1"></script>
     <script src="app.js?v=46"></script>
     <script src="hoje.js?v=1"></script>

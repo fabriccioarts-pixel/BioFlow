@@ -7967,3 +7967,31 @@ document.addEventListener('paste', function (ev) {
     });
     adicionarAnexos(renomeadas);
 });
+
+// Barra estilo WhatsApp: microfone com o campo vazio, Enviar com texto. O valor
+// do campo também é trocado por código (rascunho, resposta rápida, IA, envio),
+// então o próprio setter do campo avisa a barra, além do evento de digitação.
+function atualizarBotaoEnviarBarra() {
+    const area = document.getElementById('chat-active-input');
+    const campo = document.getElementById('chat-input-text');
+    if (!area || !campo) return;
+    area.classList.toggle('tem-texto', campo.value.trim().length > 0);
+    const barraGravando = document.getElementById('chat-recording-bar');
+    area.classList.toggle('gravando', !!(barraGravando && barraGravando.style.display === 'flex'));
+}
+(function ligarBarraWhatsapp() {
+    const campo = document.getElementById('chat-input-text');
+    if (!campo) return;
+    const desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+    if (desc && desc.set) {
+        Object.defineProperty(campo, 'value', {
+            configurable: true,
+            get() { return desc.get.call(this); },
+            set(v) { desc.set.call(this, v); atualizarBotaoEnviarBarra(); }
+        });
+    }
+    campo.addEventListener('input', atualizarBotaoEnviarBarra);
+    const barraGravando = document.getElementById('chat-recording-bar');
+    if (barraGravando) new MutationObserver(atualizarBotaoEnviarBarra).observe(barraGravando, { attributes: true, attributeFilter: ['style'] });
+    atualizarBotaoEnviarBarra();
+})();
