@@ -848,15 +848,6 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
                 📅 Apenas Agendados
             </label>
 
-            <label title="Só quem confirmou a consulta na agenda do Amigo (consulta de hoje em diante). Confira e mova para Ganho."
-                style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; color: var(--text-main); cursor: pointer; background: var(--bg-card); border: 1px solid var(--border-color); padding: 0.4rem 0.8rem; border-radius: 6px;">
-                <span class="ui-switch">
-                    <input type="checkbox" id="filter-confirmados" onchange="renderBoard()">
-                    <span class="ui-switch-track"></span>
-                </span>
-                <i class="fa-solid fa-check" style="color: #2dd4bf;" aria-hidden="true"></i> Confirmados <b id="filter-confirmados-n" style="font-variant-numeric: tabular-nums; color: var(--text-muted); font-weight: 600;"></b>
-            </label>
-
             <button onclick="clearKanbanFilters()" class="btn-secondary"
                 style="padding: 0.4rem 0.8rem; font-size: 0.85rem;" title="Limpar Filtros"><i
                     class="fa-solid fa-eraser"></i> Limpar</button>
@@ -5767,7 +5758,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.min.js"></script>
     <script src="wa_chat_logic.js?v=54"></script>
     <script src="disparo-lista.js?v=1"></script>
-    <script src="app.js?v=54"></script>
+    <script src="app.js?v=56"></script>
     <script src="hoje.js?v=1"></script>
     <script src="procedimentos.js?v=2"></script>
     <script src="precos-agenda.js?v=1"></script>

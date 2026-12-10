@@ -864,8 +864,6 @@ function clearKanbanFilters() {
     });
     const chk = document.getElementById('filter-has-schedule');
     if (chk) chk.checked = false;
-    const conf = document.getElementById('filter-confirmados');
-    if (conf) conf.checked = false;
     renderBoard();
 }
 
@@ -2027,10 +2025,6 @@ const origemVal = document.getElementById('filter-origem')?.value || '';
 const dateStart = document.getElementById('filter-date-start')?.value || '';
 const dateEnd = document.getElementById('filter-date-end')?.value || '';
 const hasSchedule = document.getElementById('filter-has-schedule')?.checked || false;
-const soConfirmados = document.getElementById('filter-confirmados')?.checked || false;
-// Quantos confirmados existem agora (mostra no próprio filtro, mesmo desligado).
-const nConfEl = document.getElementById('filter-confirmados-n');
-if (nConfEl) { const n = (Array.isArray(leads) ? leads : []).filter(leadConfirmadoNaAgenda).length; nConfEl.textContent = n ? String(n) : ''; }
 
 const activePipelineId = getCurrentPipeline().id;
 const filteredLeads = leads.filter(lead => {
@@ -2051,8 +2045,6 @@ if (origemVal) {
 }
 // Apenas Agendados (checa se está na coluna Agendado ou tem agendamento)
 if (hasSchedule && lead.column !== 'col-agendado' && !lead.agendamento) return false;
-// Confirmados na agenda do Amigo (selo "Confirmado", consulta de hoje em diante)
-if (soConfirmados && !leadConfirmadoNaAgenda(lead)) return false;
 // Filtro de data (data de criação do lead)
 if (dateStart || dateEnd) {
 const rawDate = (lead.created_at || '');
@@ -2239,8 +2231,10 @@ document.querySelectorAll('#kanban-board .card-list').forEach(col => {
     }
 });
 
-// Contadores e soma de oportunidades por etapa — só os leads deste funil.
-const pipelineLeads = leads.filter(l => leadPipelineId(l) === activePipelineId);
+// Contadores e soma de oportunidades por etapa: os mesmos leads que os filtros
+// deixam na tela (funil, período, responsável, origem, busca), contando também
+// os cards ainda não carregados no "ver mais" da coluna.
+const pipelineLeads = filteredLeads;
 getCurrentPipeline().stages.forEach(stage => {
 const suffix = stage.id.replace(/^col-/, '');
 const columnLeads = pipelineLeads.filter(l => l.column === stage.id);
@@ -2976,15 +2970,6 @@ const AGENDA_SELO = {
     faltou:     { txt: 'Faltou',     icone: 'fa-solid fa-user-xmark',     cor: '#f97316', fundo: 'rgba(249,115,22,0.12)' },
     cancelou:   { txt: 'Cancelou',   icone: 'fa-solid fa-ban',            cor: '#ef4444', fundo: 'rgba(239,68,68,0.12)' }
 };
-// Confirmou a consulta no Amigo e ela ainda não passou (vale o dia todo de hoje).
-function leadConfirmadoNaAgenda(lead) {
-    if (!lead || lead.agenda_status !== 'confirmado' || !lead.agenda_em) return false;
-    const em = parseSqlDate(String(lead.agenda_em));
-    if (!em || isNaN(em)) return false;
-    const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
-    return em >= hoje;
-}
-
 function agendaSeloHTML(lead) {
     const meta = lead && AGENDA_SELO[lead.agenda_status];
     if (!meta || !lead.agenda_em) return '';
