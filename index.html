@@ -4252,9 +4252,9 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                 style="display: none; padding: 1.2rem 1.5rem; background: var(--bg-card); border-top: 1px solid var(--border-color); align-items: flex-end; gap: 0.8rem;">
 
                 <!-- Inputs de Arquivos Ocultos -->
-                <input type="file" id="attach-image-input" accept="image/*" style="display: none;"
+                <input type="file" id="attach-image-input" multiple accept="image/*" style="display: none;"
                     onchange="handleChatFileUpload(this, 'image')">
-                <input type="file" id="attach-doc-input" accept=".pdf,.doc,.docx,.xlsx,.txt" style="display: none;"
+                <input type="file" id="attach-doc-input" multiple accept=".pdf,.doc,.docx,.xlsx,.txt" style="display: none;"
                     onchange="handleChatFileUpload(this, 'document')">
 
                 <!-- Botão Mais (+) à Esquerda com Menu Flutuante -->
@@ -4377,6 +4377,27 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                     </button>
                 </div>
 
+            </div>
+
+            <!-- PRÉVIA DE ANEXOS ESTILO WHATSAPP (cobre a área do chat) -->
+            <div id="wa-anexo-previa" class="wap" style="display: none;" role="dialog" aria-label="Prévia dos anexos">
+                <div class="wap-topo">
+                    <button type="button" class="wap-icone" onclick="fecharPreviaAnexos()" title="Fechar (Esc)" aria-label="Fechar"><i class="fa-solid fa-xmark"></i></button>
+                    <span class="wap-nome" id="wap-nome"></span>
+                    <span class="wap-icone-vazio"></span>
+                </div>
+                <div class="wap-palco" id="wap-palco"></div>
+                <div class="wap-legenda">
+                    <input type="text" id="wap-legenda-input" placeholder="Adicione uma legenda" autocomplete="off"
+                        oninput="legendaAnexoMudou(this.value)" onkeydown="teclaLegendaAnexo(event)">
+                </div>
+                <div class="wap-rodape">
+                    <span class="wap-espaco"></span>
+                    <div class="wap-miniaturas" id="wap-miniaturas"></div>
+                    <button type="button" class="wap-enviar" id="wap-enviar" onclick="enviarAnexosPendentes()" title="Enviar" aria-label="Enviar"><i class="fa-solid fa-paper-plane"></i></button>
+                </div>
+                <input type="file" id="wap-mais-input" multiple accept="image/*,.pdf,.doc,.docx,.xlsx,.txt" style="display: none;"
+                    onchange="adicionarAnexos(this.files); this.value='';">
             </div>
 
             <!-- MODAL PREVIEW DE ENVIAR IMAGEM COM LEGENDA (DENTRO DA ÁREA DO CHAT, SEM BACKDROP BLUR) -->

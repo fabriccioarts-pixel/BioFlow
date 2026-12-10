@@ -4450,30 +4450,187 @@ async function saveLibraryRecording() {
 }
 
 function handleChatFileUpload(input, type) {
-    const file = input.files && input.files[0];
-    if (!file || !window.currentActiveChat) return;
-
-    const reader = new FileReader();
-    reader.onload = async function(e) {
-        let fileData = e.target.result;
-
-        const isImage = type === 'image' || (file.type && file.type.startsWith('image/'));
-        if (isImage) {
-            pendingImageFile = { fileData, fileName: file.name };
-            openImagePreviewModal(fileData);
-            input.value = '';
-            return;
-        }
-
-        let payload = fileData;
-        if (file.name) {
-            payload = `[FILE:${file.name}]\n` + fileData;
-        }
-        await sendCustomChatMessage(payload, file.name);
-        input.value = '';
-    };
-    reader.readAsDataURL(file);
+    const files = Array.from((input && input.files) || []);
+    if (input) input.value = '';
+    if (!files.length || !window.currentActiveChat) return;
+    adicionarAnexos(files);
 }
+
+// ==========================================
+// PRÉVIA DE ANEXOS ESTILO WHATSAPP
+// Anexar imagem/documento ou colar (Ctrl+V) abre uma tela que cobre o chat:
+// prévia grande, legenda por arquivo, miniaturas com "+" pra juntar mais e o
+// botão de enviar (manda todos, um por mensagem, na ordem).
+// ==========================================
+const ANEXOS_MAX = 10;
+let anexosPendentes = [];   // [{ id, nome, tipo: 'image'|'document', dataUrl, tamanho, legenda }]
+let anexoAtual = 0;
+let anexosTelefone = null;  // conversa em que a prévia foi aberta
+let anexosEnviando = false;
+
+function previaAnexosAberta() {
+    const el = document.getElementById('wa-anexo-previa');
+    return !!(el && el.style.display !== 'none');
+}
+
+function lerArquivoComoDataUrl(file) {
+    return new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+        r.readAsDataURL(file);
+    });
+}
+
+function tamanhoLegivel(bytes) {
+    if (!bytes && bytes !== 0) return '';
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(1).replace('.', ',') + ' MB';
+}
+
+async function adicionarAnexos(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length || !window.currentActiveChat) return;
+    if (!previaAnexosAberta()) {
+        anexosPendentes = [];
+        anexoAtual = 0;
+        anexosTelefone = window.currentActiveChat.phone;
+    }
+    const livres = ANEXOS_MAX - anexosPendentes.length;
+    if (livres <= 0) { showToast(`No máximo ${ANEXOS_MAX} arquivos por vez.`, 'error'); return; }
+    if (files.length > livres) showToast(`Só entraram ${livres} — o limite é ${ANEXOS_MAX} arquivos por vez.`, 'error');
+
+    const primeiroNovo = anexosPendentes.length;
+    for (const file of files.slice(0, livres)) {
+        try {
+            const dataUrl = await lerArquivoComoDataUrl(file);
+            anexosPendentes.push({
+                id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+                nome: file.name || 'arquivo',
+                tipo: (file.type || '').startsWith('image/') ? 'image' : 'document',
+                dataUrl,
+                tamanho: file.size,
+                legenda: ''
+            });
+        } catch (e) {
+            showToast(`Não consegui ler o arquivo ${file.name || ''}.`, 'error');
+        }
+    }
+    if (anexosPendentes.length === 0) return;
+    anexoAtual = Math.min(primeiroNovo, anexosPendentes.length - 1);
+    const el = document.getElementById('wa-anexo-previa');
+    if (el) el.style.display = 'flex';
+    renderPreviaAnexos();
+    const leg = document.getElementById('wap-legenda-input');
+    if (leg) leg.focus();
+}
+
+function renderPreviaAnexos() {
+    const atual = anexosPendentes[anexoAtual];
+    if (!atual) { fecharPreviaAnexos(); return; }
+    const palco = document.getElementById('wap-palco');
+    const nome = document.getElementById('wap-nome');
+    const leg = document.getElementById('wap-legenda-input');
+    const minis = document.getElementById('wap-miniaturas');
+    const enviar = document.getElementById('wap-enviar');
+
+    if (nome) nome.textContent = atual.nome;
+    if (palco) {
+        palco.innerHTML = atual.tipo === 'image'
+            ? `<img src="${atual.dataUrl}" alt="${escapeHtml(atual.nome)}">`
+            : `<div class="wap-doc"><i class="fa-solid fa-file-lines"></i><strong>${escapeHtml(atual.nome)}</strong><span>${escapeHtml(tamanhoLegivel(atual.tamanho))}</span></div>`;
+    }
+    if (leg && leg.value !== atual.legenda) leg.value = atual.legenda;
+    if (minis) {
+        minis.innerHTML = anexosPendentes.map((a, i) => `
+            <div class="wap-mini${i === anexoAtual ? ' ativo' : ''}" role="button" tabindex="0" title="${escapeHtml(a.nome)}"
+                onclick="selecionarAnexo(${i})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selecionarAnexo(${i});}">
+                ${a.tipo === 'image' ? `<img src="${a.dataUrl}" alt="">` : '<i class="fa-solid fa-file-lines"></i>'}
+                <button type="button" class="wap-mini-x" title="Remover" aria-label="Remover ${escapeHtml(a.nome)}"
+                    onclick="event.stopPropagation(); removerAnexo(${i})"><i class="fa-solid fa-xmark"></i></button>
+            </div>`).join('') +
+            (anexosPendentes.length < ANEXOS_MAX
+                ? `<button type="button" class="wap-mais" title="Adicionar arquivo" aria-label="Adicionar arquivo" onclick="document.getElementById('wap-mais-input').click()"><i class="fa-solid fa-plus"></i></button>`
+                : '');
+    }
+    if (enviar) {
+        const n = anexosPendentes.length;
+        enviar.innerHTML = '<i class="fa-solid fa-paper-plane"></i>' + (n > 1 ? `<span class="wap-contador">${n}</span>` : '');
+        enviar.disabled = anexosEnviando;
+    }
+}
+
+function selecionarAnexo(i) {
+    if (i < 0 || i >= anexosPendentes.length) return;
+    anexoAtual = i;
+    renderPreviaAnexos();
+    const leg = document.getElementById('wap-legenda-input');
+    if (leg) leg.focus();
+}
+
+function removerAnexo(i) {
+    anexosPendentes.splice(i, 1);
+    if (!anexosPendentes.length) { fecharPreviaAnexos(); return; }
+    if (anexoAtual >= anexosPendentes.length) anexoAtual = anexosPendentes.length - 1;
+    else if (i < anexoAtual) anexoAtual--;
+    renderPreviaAnexos();
+}
+
+function legendaAnexoMudou(valor) {
+    const a = anexosPendentes[anexoAtual];
+    if (a) a.legenda = valor;
+}
+
+function teclaLegendaAnexo(ev) {
+    if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); enviarAnexosPendentes(); }
+}
+
+function fecharPreviaAnexos() {
+    const el = document.getElementById('wa-anexo-previa');
+    if (el) el.style.display = 'none';
+    anexosPendentes = [];
+    anexoAtual = 0;
+    anexosTelefone = null;
+    const campo = document.getElementById('chat-input-text');
+    if (campo && campo.offsetParent) campo.focus();
+}
+
+async function enviarAnexosPendentes() {
+    if (anexosEnviando || !anexosPendentes.length) return;
+    if (!window.currentActiveChat || window.currentActiveChat.phone !== anexosTelefone) {
+        fecharPreviaAnexos();
+        showToast('A conversa mudou — os anexos não foram enviados.', 'error');
+        return;
+    }
+    const fila = anexosPendentes.slice();
+    anexosEnviando = true;
+    fecharPreviaAnexos();
+    try {
+        for (const a of fila) {
+            if (!window.currentActiveChat) break;
+            const texto = (a.legenda || '').trim();
+            // Mesma regra de antes: imagem leva a assinatura mesmo sem legenda;
+            // documento só leva legenda (com assinatura) se alguém escreveu.
+            let caption = '';
+            if (texto) caption = appendAttendantSignature(texto);
+            else if (a.tipo === 'image') caption = getAttendantSignature();
+            const payload = (caption ? `[CAPTION:${caption}]\n` : '') + `[FILE:${a.nome}]\n` + a.dataUrl;
+            await sendCustomChatMessage(payload, a.nome, caption);
+        }
+    } finally {
+        anexosEnviando = false;
+    }
+}
+
+// Esc fecha a prévia (antes do Esc que fecha a conversa).
+document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && previaAnexosAberta()) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        fecharPreviaAnexos();
+    }
+}, true);
 
 function getAttendantStorageKey(key) {
     let u = (typeof loggedUser !== 'undefined' && loggedUser && loggedUser.username) ? loggedUser.username : null;
@@ -5556,7 +5713,7 @@ document.addEventListener('keydown', (e) => {
 
     const floatingOverlaySelectors = [
         '#quick-replies-popup', '#attach-menu-popup', '#tags-menu-popup',
-        '#stage-menu-popup', '#transfer-menu-popup', '#modal-image-preview',
+        '#stage-menu-popup', '#transfer-menu-popup', '#modal-image-preview', '#wa-anexo-previa',
         '.modal-overlay.active'
     ];
     const hasOpenOverlay = floatingOverlaySelectors.some(sel => {
@@ -5798,6 +5955,8 @@ async function loadOlderChatMessages() {
 }
 
 async function openChat(phone, name, silent = false) {
+    // Trocou de conversa com a prévia de anexos aberta: descarta, pra nada ir pro paciente errado.
+    if (previaAnexosAberta() && anexosTelefone && anexosTelefone !== phone) fecharPreviaAnexos();
     // Normaliza o número: remove não-dígitos e adiciona 55 se não tiver
     let normalizedPhone = String(phone).replace(/\D/g, '');
     if (normalizedPhone.length >= 10 && !normalizedPhone.startsWith('55')) {
@@ -7771,39 +7930,40 @@ async function waConectarNumero() {
     });
 }
 
-// Colar imagem (Ctrl+V) no chat: a imagem da área de transferência abre a mesma
-// prévia com legenda do botão de anexar imagem. Vale com o foco no campo de
-// mensagem ou fora de qualquer campo de texto, com uma conversa aberta.
-function imagemDaAreaDeTransferencia(ev) {
+// Colar imagem (Ctrl+V) no chat: as imagens da área de transferência abrem a
+// prévia de anexos (ou entram nela, se já estiver aberta). Vale com o foco no
+// campo de mensagem, na legenda da prévia ou fora de qualquer campo de texto.
+function imagensDaAreaDeTransferencia(ev) {
     const itens = (ev.clipboardData && ev.clipboardData.items) || [];
+    const out = [];
     for (const item of itens) {
         if (item.kind === 'file' && item.type && item.type.startsWith('image/')) {
             const f = item.getAsFile();
-            if (f) return f;
+            if (f) out.push(f);
         }
     }
-    return null;
+    return out;
 }
 
 document.addEventListener('paste', function (ev) {
     if (!window.currentActiveChat) return;
     const campo = document.getElementById('chat-input-text');
+    const legenda = document.getElementById('wap-legenda-input');
     if (!campo || !campo.offsetParent) return; // tela do chat fechada
     const alvo = ev.target;
-    const emOutroCampo = alvo && alvo !== campo && (alvo.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(alvo.tagName));
+    const emOutroCampo = alvo && alvo !== campo && alvo !== legenda && (alvo.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(alvo.tagName));
     if (emOutroCampo) return;
-    const modal = document.getElementById('modal-image-preview');
-    if (modal && modal.style.display === 'flex') return;
 
-    const arquivo = imagemDaAreaDeTransferencia(ev);
-    if (!arquivo) return; // texto: colagem normal
+    const imagens = imagensDaAreaDeTransferencia(ev);
+    if (!imagens.length) return; // texto: colagem normal
     ev.preventDefault();
 
-    const ext = (arquivo.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
     const agora = new Date();
     const dois = (n) => String(n).padStart(2, '0');
-    const nome = `imagem-${agora.getFullYear()}${dois(agora.getMonth() + 1)}${dois(agora.getDate())}-${dois(agora.getHours())}${dois(agora.getMinutes())}${dois(agora.getSeconds())}.${ext}`;
-    const renomeado = new File([arquivo], nome, { type: arquivo.type });
-    handleChatFileUpload({ files: [renomeado], value: '' }, 'image');
-
+    const base = `imagem-${agora.getFullYear()}${dois(agora.getMonth() + 1)}${dois(agora.getDate())}-${dois(agora.getHours())}${dois(agora.getMinutes())}${dois(agora.getSeconds())}`;
+    const renomeadas = imagens.map((f, i) => {
+        const ext = (f.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+        return new File([f], `${base}${imagens.length > 1 ? '-' + (i + 1) : ''}.${ext}`, { type: f.type });
+    });
+    adicionarAnexos(renomeadas);
 });
