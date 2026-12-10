@@ -2047,11 +2047,11 @@ function filterChatContacts(query) {
                 }
                 return true;
             });
-            // Quem está esperando resposta há mais tempo no topo.
+            // Mensagem mais recente no topo, como no resto da lista e no WhatsApp.
             filtered = [...filtered].sort((a, b) => {
                 const ta = parseD1TimestampMs(a.last_timestamp || a.timestamp || a.last_interaction) || 0;
                 const tb = parseD1TimestampMs(b.last_timestamp || b.timestamp || b.last_interaction) || 0;
-                return ta - tb;
+                return tb - ta;
             });
         } else if (activeChatFilter === 'quente') {
             // Leads que a IA marcou como qualificados e que ainda ninguém atendeu
