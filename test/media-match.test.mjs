@@ -41,3 +41,22 @@ test('idade da foto e pontos de idade: queixa pesa mais que idade', async () => 
     assert.equal(pontosIdade(40, null), 0);
     assert.ok(pontosIdade(32, 33) < 10);                     // nunca vence uma palavra da queixa
 });
+
+import { regiaoIncompativel } from '../media-match.js';
+
+test('preenchimento de glúteo não casa com foto de lábio nem com foto sem região', () => {
+    assert.equal(regiaoIncompativel(['gluteo'], ['preenchimento', 'labial', 'labios']), true);
+    assert.equal(regiaoIncompativel(['gluteo'], ['preenchimento', '113', 'png']), true);
+    assert.equal(regiaoIncompativel(['bumbum'], ['harmonizacao', 'gluteos']), false);
+});
+
+test('região de rosto: barra outra região, aceita foto sem região', () => {
+    assert.equal(regiaoIncompativel(['queixo'], ['preenchimento', 'labios']), true);
+    assert.equal(regiaoIncompativel(['queixo'], ['perfiloplastia', 'mento']), false);
+    assert.equal(regiaoIncompativel(['testa', 'rugas'], ['botox', '113', 'png']), false);
+    assert.equal(regiaoIncompativel(['boca'], ['preenchimento', 'labial', 'labio']), false);
+});
+
+test('sem região no pedido, nada é barrado', () => {
+    assert.equal(regiaoIncompativel(['rugas', 'rosto'], ['preenchimento', 'labios']), false);
+});
