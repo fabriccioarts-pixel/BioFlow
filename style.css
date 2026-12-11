@@ -12246,3 +12246,18 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 @keyframes iaDigRespira { 0%, 100% { opacity: 0.25; } 50% { opacity: 0.7; } }
 @keyframes iaDigCheck { from { transform: scale(0); } to { transform: scale(1); } }
 @keyframes iaDigRobo { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-8deg); } 75% { transform: rotate(8deg); } }
+
+/* ===== Bloqueio na agenda (atendimento "BLOQUEIO"/"NÃO ESTARÁ", ver app.js ehBloqueioAgenda) ===== */
+.agenda-block.agenda-bloqueio {
+    background:
+        repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--text-muted) 14%, transparent) 7px 8px),
+        color-mix(in srgb, var(--bg-card) 88%, var(--text-muted)) !important;
+    border: 1px solid color-mix(in srgb, var(--text-muted) 45%, transparent) !important;
+    border-left: 4px solid color-mix(in srgb, var(--text-muted) 70%, transparent) !important;
+    color: var(--text-muted) !important;
+    cursor: pointer;
+}
+.agenda-bloqueio .agenda-bloqueio-tempo { display: flex; align-items: center; gap: 5px; font-size: 0.68rem; }
+.agenda-bloqueio .agenda-bloqueio-tempo i { font-size: 0.7rem; }
+.agenda-bloqueio strong { display: block; font-size: 0.78rem; color: var(--text-main); margin-top: 1px; }
+.agenda-bloqueio .agenda-bloqueio-motivo { display: block; font-size: 0.68rem; opacity: 0.85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
