@@ -5986,11 +5986,18 @@ function buildChatMessagesHTML() {
     });
     window.currentReactionsMap = reactionsMap;
 
+    // Como no WhatsApp: só a primeira mensagem de uma sequência do mesmo lado
+    // tem o bico, e as seguintes ficam coladinhas (2px) umas nas outras.
+    let ladoAnterior = null;
     nonReactionMessages.forEach(msg => {
         const currentDateStr = formatFullChatDate(msg.timestamp);
+        const lado = msg.direction === 'out' ? 'out' : 'in';
+        let primeiraDoGrupo = lado !== ladoAnterior;
+        ladoAnterior = lado;
 
         // Exibe a data no início da conversa e na mudança de dia (sem fundo, apenas ícone e texto)
         if (currentDateStr && currentDateStr !== lastDateStr) {
+            primeiraDoGrupo = true;
             lastDateStr = currentDateStr;
             html += `
                 <div style="align-self: center; margin: 0.8rem 0 0.4rem 0; padding: 0.2rem 0.6rem; color: var(--text-muted); font-size: 0.78rem; font-weight: 600; user-select: none;">
@@ -6061,9 +6068,19 @@ function buildChatMessagesHTML() {
             </div>`;
         })() : '';
 
+        // Hora e status DENTRO do balão, no canto de baixo, como no WhatsApp. Uma
+        // cópia invisível da hora vai no fim do texto e reserva o espaço: se cabe
+        // na última linha, a hora fica nela; se não, o balão ganha uma linha.
+        const metaConteudo = `${msg.sent_by === 'celular' ? `<i class="fa-solid fa-mobile-screen wa-meta-celular" title="Enviada pelo app do WhatsApp no celular"></i>` : ''}<span class="wa-meta-hora">${timeString}</span>${statusIcon}`;
+        const imagemSemLegenda = ehImagem && !htmlMsg.includes('wa-img-msg__legenda');
+        const metaDentro = ehFigurinha ? '' : `
+                    ${imagemSemLegenda ? '' : `<span class="wa-meta wa-meta-fantasma" aria-hidden="true">${metaConteudo}</span>`}
+                    <span class="wa-meta${imagemSemLegenda ? ' sobre-imagem' : ''}">${metaConteudo}</span>`;
+        const classeBalao = ehFigurinha ? '' : ` wa-balao ${isOut ? 'is-out' : 'is-in'}${primeiraDoGrupo ? ' com-bico' : ''}`;
+
         html += `
-            <div class="msg-bubble-container" style="display: flex; flex-direction: column; align-items: ${align}; margin-bottom: 0.85rem; position: relative;">
-                <div id="msg-bubble-${msg.id}" class="${ehFigurinha ? 'msg-figurinha' : ''}${ehImagem ? ' msg-imagem' : ''}${reacoes ? ' tem-reacao' : ''}" style="position: relative; background: ${ehFigurinha ? 'transparent' : bg}; color: ${color}; padding: ${ehFigurinha ? '0' : (ehImagem ? '3px' : '0.65rem 1rem')}; border-radius: ${borderRadius}; max-width: 75%; border: ${ehFigurinha ? 'none' : border}; box-shadow: none; font-size: 0.9rem; line-height: 1.5; transition: background 0.3s ease, box-shadow 0.3s ease, transform 0.3s ease;">
+            <div class="msg-bubble-container${primeiraDoGrupo ? ' inicio-grupo' : ''}" style="display: flex; flex-direction: column; align-items: ${align}; position: relative;">
+                <div id="msg-bubble-${msg.id}" class="${ehFigurinha ? 'msg-figurinha' : ''}${ehImagem ? ' msg-imagem' : ''}${reacoes ? ' tem-reacao' : ''}${classeBalao}" style="position: relative; background: ${ehFigurinha ? 'transparent' : bg}; color: ${color}; padding: ${ehFigurinha ? '0' : (ehImagem ? '3px' : '6px 7px 8px 9px')}; max-width: 75%; ${ehFigurinha ? 'border: none;' : ''} font-size: 0.9rem; transition: background 0.3s ease, box-shadow 0.3s ease, transform 0.3s ease;">
                     <!-- Botão Dropdown de Ações -->
                     ${isDeleted ? '' : `
                     <button class="msg-dropdown-trigger" onclick="toggleMsgDropdown(event, '${msg.id}')" style="
@@ -6092,14 +6109,10 @@ function buildChatMessagesHTML() {
 
                     ${referralHTML}
                     ${quotedHTML}
-                    ${htmlMsg}
+                    ${htmlMsg}${metaDentro}
                     ${reactionBadge}
                 </div>
-                <div style="display: flex; align-items: center; gap: 0.4rem; margin-top: 0.25rem; padding: 0 0.2rem;">
-                    ${msg.sent_by === 'celular' ? `<span class="wa-pelo-celular" title="Enviada pelo app do WhatsApp no celular"><i class="fa-solid fa-mobile-screen"></i> pelo celular</span>` : ''}
-                    <span style="font-size: 0.73rem; color: var(--text-muted);">${timeString}</span>
-                    ${statusIcon}
-                </div>
+                ${ehFigurinha ? `<div class="wa-meta-figurinha">${metaConteudo}</div>` : ''}
                 ${(isOut && msg.status === 'failed') ? `
                 <div style="display: flex; align-items: flex-start; gap: 0.35rem; margin-top: 0.2rem; padding: 0 0.2rem; max-width: 75%;">
                     <i class="fa-solid fa-triangle-exclamation" style="color: var(--accent-danger); font-size: 0.7rem; margin-top: 0.15rem;"></i>
