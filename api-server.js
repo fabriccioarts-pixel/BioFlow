@@ -4042,6 +4042,21 @@ async function iaRespostasAtrasadasTick() {
 
 async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs = null) {
     try {
+        const globalSetting = await queryD1("SELECT value FROM crm_settings WHERE key = 'whatsapp_ai_enabled'");
+        const globalEnabled = globalSetting && globalSetting[0] ? globalSetting[0].value === '1' : true;
+        if (!globalEnabled) return;
+
+        const leadRows = await queryD1('SELECT ai_enabled, column_id FROM leads WHERE id = ?', [leadId]);
+        const lead = leadRows && leadRows[0];
+        if (!lead || Number(lead.ai_enabled) !== 1) return;
+        if (!['col-entrada', 'col-contatado'].includes(lead.column_id)) return;
+
+        // A trava vem DEPOIS das checagens acima: o webhook chama esta função
+        // mesmo com a IA desligada no lead. Antes, a mensagem que chegava com a
+        // IA desligada já ficava "travada"; quando alguém ligava a IA depois
+        // (botão do topo ou "Transferir para a IA"), a resposta a ela era pulada
+        // como se fosse reentrega, e o paciente ficava sem resposta.
+        //
         // Trava atômica ANTES de qualquer trabalho pesado (chamada ao Gemini +
         // simulação de digitação, que juntos podem levar bem mais que os ~20s de
         // timeout do webhook da Meta). Sem isso, uma reentrega do MESMO webhook
@@ -4066,15 +4081,6 @@ async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs
                 return;
             }
         }
-
-        const globalSetting = await queryD1("SELECT value FROM crm_settings WHERE key = 'whatsapp_ai_enabled'");
-        const globalEnabled = globalSetting && globalSetting[0] ? globalSetting[0].value === '1' : true;
-        if (!globalEnabled) return;
-
-        const leadRows = await queryD1('SELECT ai_enabled, column_id FROM leads WHERE id = ?', [leadId]);
-        const lead = leadRows && leadRows[0];
-        if (!lead || Number(lead.ai_enabled) !== 1) return;
-        if (!['col-entrada', 'col-contatado'].includes(lead.column_id)) return;
 
         // Checagem de entrada: se por acaso essa invocação só rodou depois que
         // uma mensagem mais nova do lead já chegou (fila do event loop, retry da

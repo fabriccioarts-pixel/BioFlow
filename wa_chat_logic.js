@@ -3911,7 +3911,11 @@ function toggleChatToolsMenu(e) {
         const run = () => {
             closeChatToolsMenu();
             const act = el.getAttribute('data-act');
-            if (act === 'ai-on' || act === 'ai-off') {
+            if (act === 'ai-on' && window.currentActiveChat && typeof handOverChatToAi === 'function') {
+                // Mesmo caminho do botão do topo: devolve pra IA e ela já responde
+                // o que o paciente deixou pendente.
+                handOverChatToAi(window.currentActiveChat.phone);
+            } else if (act === 'ai-on' || act === 'ai-off') {
                 if (typeof toggleChatAiEnabled === 'function') toggleChatAiEnabled(act === 'ai-on');
                 const t = document.getElementById('chat-ai-toggle'); if (t) t.checked = (act === 'ai-on');
                 if (lead && typeof renderLeadInfoPanel === 'function' && window.currentActiveChat) renderLeadInfoPanel(lead, window.currentActiveChat.phone);
