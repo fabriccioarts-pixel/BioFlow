@@ -15,6 +15,7 @@ import path from 'path';
 import { Readable } from 'stream';
 import webpush from 'web-push';
 import { WHATSAPP_AI_NAO_REPETIR_RULE, perguntaPendenteRule } from './ia-anti-repeticao.js';
+import { WHATSAPP_AI_FATOS_RULE } from './ia-fatos.js';
 import { montarPrompt as perfilMontarPrompt, validarPerfil, perfilSemResposta, resumirPerfis, ESQUEMA_RESPOSTA as PERFIL_ESQUEMA, SITUACOES as PERFIL_SITUACOES } from './perfil-lead.js';
 import { AGENTES, ETAPAS, ETAPAS_QUE_O_AGENTE_MOVE, TELAS, FERRAMENTAS as AGENTE_FERRAMENTAS, limparFiltros, leadPassaFiltro, descreverFiltros, validarTemplate, componentesDoTemplate, parseTags as agenteParseTags, promptDoAgente } from './agente-gestor.js';
 import { respostaPrecoParaIa, valorAntesDeAgendarRule, separarHandoff, formatarReais, podeInformarValor, CONSULTA_AVALIACAO } from './ia-valor.js';
@@ -2959,7 +2960,9 @@ async function callGeminiForWhatsappReply(phone) {
     // DDD depois das regras de valor: vale sobre o "você é de Brasília ou região?" do contexto.
     const pixRule = pixAtivo ? whatsappAiPixRule({ sinalValor: CONSULTA_AVALIACAO.valor, abatimento: CONSULTA_AVALIACAO.abatimento }) : '';
     const systemPrompt = context + nowContext + adContext + brainRule + behaviorRule + mediaRule + precoRule + pixRule + valorRule + regraDddParaIa(phone) + WHATSAPP_AI_RETORNO_RULE + WHATSAPP_AI_FORMAT_RULE
-        + WHATSAPP_AI_NAO_REPETIR_RULE + perguntaPendenteRule(historyMeta.rows);
+        + WHATSAPP_AI_NAO_REPETIR_RULE + perguntaPendenteRule(historyMeta.rows)
+        // Fatos: no fim, pra pesar mais que os exemplos do contexto (ver ia-fatos.js).
+        + WHATSAPP_AI_FATOS_RULE;
 
     const body = {
         systemInstruction: { parts: [{ text: systemPrompt }] },
