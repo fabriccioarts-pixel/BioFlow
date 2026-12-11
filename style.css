@@ -12193,3 +12193,57 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 }
 /* Bloco (documento, áudio, cartão) no fim: a hora vai numa linha própria abaixo. */
 .wa-balao > div + .wa-meta-fantasma { display: flex; width: max-content; margin-left: auto; }
+
+/* ===== "Nati recebeu" / "Nati está digitando…" no fim da conversa ===== */
+#ia-digitando {
+    display: flex; flex-direction: column; align-items: flex-end;
+    margin-top: 12px; padding-right: 2px;
+    animation: iaDigEntra 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+#ia-digitando.saindo { animation: iaDigSai 0.24s ease forwards; }
+.ia-dig-balao {
+    position: relative;
+    background: var(--nc-bubble-out);
+    color: var(--nc-bubble-out-text);
+    border-radius: 7.5px 0 7.5px 7.5px;
+    padding: 11px 14px;
+    box-shadow: 0 1px 0.5px rgba(11, 20, 26, 0.13);
+}
+.ia-dig-balao::before {
+    content: ''; position: absolute; top: 0; right: -8px; width: 8px; height: 13px;
+    background: inherit; clip-path: polygon(0 0, 100% 0, 0 100%);
+}
+.ia-dig-pontos { display: inline-flex; gap: 4px; align-items: center; height: 10px; }
+.ia-dig-pontos i {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: currentColor; opacity: 0.35;
+    animation: iaDigPulo 1.2s infinite ease-in-out;
+}
+.ia-dig-pontos i:nth-child(2) { animation-delay: 0.15s; }
+.ia-dig-pontos i:nth-child(3) { animation-delay: 0.3s; }
+/* Recebeu, ainda não começou: pontos respirando devagar, sem pular. */
+#ia-digitando[data-estado="na_fila"] .ia-dig-pontos i { animation: iaDigRespira 1.8s infinite ease-in-out; }
+.ia-dig-rotulo {
+    display: inline-flex; align-items: center; gap: 5px;
+    margin-top: 4px; font-size: 11px; color: var(--text-muted);
+}
+.ia-dig-robo { font-size: 10px; color: var(--accent-success, #34d399); }
+.ia-dig-check {
+    display: none; width: 14px; height: 14px; border-radius: 50%;
+    align-items: center; justify-content: center;
+    background: var(--accent-success, #34d399); color: #fff; font-size: 8px;
+}
+#ia-digitando[data-estado="na_fila"] .ia-dig-check { display: inline-flex; animation: iaDigCheck 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+#ia-digitando[data-estado="na_fila"] .ia-dig-robo { display: none; }
+#ia-digitando[data-estado="escrevendo"] .ia-dig-robo { animation: iaDigRobo 1.2s infinite ease-in-out; }
+
+@keyframes iaDigEntra { from { opacity: 0; transform: translateY(8px) scale(0.92); } to { opacity: 1; transform: none; } }
+@keyframes iaDigSai { to { opacity: 0; transform: translateY(4px) scale(0.96); } }
+@keyframes iaDigPulo { 0%, 60%, 100% { transform: translateY(0); opacity: 0.35; } 30% { transform: translateY(-4px); opacity: 0.9; } }
+@keyframes iaDigRespira { 0%, 100% { opacity: 0.25; } 50% { opacity: 0.7; } }
+@keyframes iaDigCheck { from { transform: scale(0); } to { transform: scale(1); } }
+@keyframes iaDigRobo { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-8deg); } 75% { transform: rotate(8deg); } }
+@media (prefers-reduced-motion: reduce) {
+    #ia-digitando, .ia-dig-pontos i, .ia-dig-check, .ia-dig-robo { animation: none !important; }
+    .ia-dig-pontos i { opacity: 0.6; }
+}

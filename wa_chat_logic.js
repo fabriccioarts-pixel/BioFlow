@@ -6394,7 +6394,9 @@ async function openChat(phone, name, silent = false) {
             }
             syncSidebarWithOpenChat(phone, json.data.length ? json.data[json.data.length - 1] : null);
 
+            window.chatIaEstado = json.ia_estado || null;
             if (messagesUnchanged) {
+                renderIaIndicador(phone);
                 if (!silent) loadChats(true);
                 return;
             }
@@ -6413,6 +6415,7 @@ async function openChat(phone, name, silent = false) {
 
             msgsContainer.innerHTML = html;
             window.lastRenderedMessagesSignature = newMessagesSignature;
+            renderIaIndicador(phone);
 
             if(!silent || isScrolledToBottom) {
                 msgsContainer.scrollTop = msgsContainer.scrollHeight;
@@ -6422,6 +6425,68 @@ async function openChat(phone, name, silent = false) {
         }
     } catch(e) {
         if(!silent) document.getElementById('chat-active-messages').innerHTML = '<div style="text-align: center; padding: 2rem; color: var(--accent-danger);">Erro ao carregar mensagens.</div>';
+    }
+}
+
+// "Nati recebeu" / "Nati está digitando…": balão animado no fim da conversa,
+// do lado da clínica, enquanto a IA trata a última mensagem do paciente. O
+// estado vem junto com as mensagens (ia_estado em /api/whatsapp/chat). Fica
+// FORA do HTML das mensagens: aparecer/sumir não reconstrói a conversa.
+// Enquanto ele está na tela, ou logo depois de uma mensagem do paciente com a
+// IA ligada, a conversa é relida a cada 3s (o normal é 10s) pra ele aparecer e
+// sumir junto com a resposta.
+let iaIndicadorTimer = null;
+function renderIaIndicador(phone) {
+    const box = document.getElementById('chat-active-messages');
+    if (!box) return;
+    const estado = window.chatIaEstado;
+    let el = document.getElementById('ia-digitando');
+    if (!estado) {
+        if (el) {
+            el.classList.add('saindo');
+            setTimeout(() => { if (el.parentNode && el.classList.contains('saindo')) el.remove(); }, 260);
+        }
+    } else {
+        const pertoDoFim = box.scrollHeight - box.clientHeight <= box.scrollTop + 80;
+        const novo = !el || el.classList.contains('saindo');
+        if (!el || el.parentNode !== box) {
+            if (el) el.remove();
+            el = document.createElement('div');
+            el.id = 'ia-digitando';
+            el.setAttribute('role', 'status');
+            el.setAttribute('aria-live', 'polite');
+        }
+        el.classList.remove('saindo');
+        const rotulo = estado === 'escrevendo' ? 'Nati está digitando…' : 'Nati recebeu · já vai responder';
+        if (el.dataset.estado !== estado) {
+            el.dataset.estado = estado;
+            el.innerHTML = `
+                <div class="ia-dig-balao">
+                    <span class="ia-dig-pontos" aria-hidden="true"><i></i><i></i><i></i></span>
+                </div>
+                <div class="ia-dig-rotulo">
+                    <span class="ia-dig-check" aria-hidden="true"><i class="fa-solid fa-check"></i></span>
+                    <i class="fa-solid fa-robot ia-dig-robo" aria-hidden="true"></i>
+                    <span>${rotulo}</span>
+                </div>`;
+        }
+        box.appendChild(el); // sempre o último item da conversa
+        if (novo && pertoDoFim) box.scrollTop = box.scrollHeight;
+    }
+
+    // Ritmo de releitura: rápido só enquanto faz sentido.
+    clearTimeout(iaIndicadorTimer);
+    const msgs = window.activeChatMessages || [];
+    const ult = msgs[msgs.length - 1];
+    const lead = (typeof leads !== 'undefined' && Array.isArray(leads)) ? leads.find(l => isSamePhone(l.telefone, phone)) : null;
+    const ultMs = ult ? Date.parse(String(ult.timestamp).replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(String(ult.timestamp)) ? '' : 'Z')) : 0;
+    const esperandoIa = ult && ult.direction === 'in' && lead && Number(lead.ai_enabled) === 1 && (Date.now() - ultMs) < 2 * 60 * 1000;
+    if (estado || esperandoIa) {
+        iaIndicadorTimer = setTimeout(() => {
+            if (window.currentActiveChat && isSamePhone(window.currentActiveChat.phone, phone) && !document.hidden) {
+                openChat(window.currentActiveChat.phone, window.currentActiveChat.name, true);
+            }
+        }, 3000);
     }
 }
 
