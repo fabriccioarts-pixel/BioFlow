@@ -12127,3 +12127,69 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 }
 
 .wa-bin-link { display: inline-flex; align-items: center; gap: 0.4rem; color: inherit; text-decoration: underline; word-break: break-word; }
+
+/* ===== Balões no jeito do WhatsApp: bico na primeira mensagem do grupo,
+   hora e status dentro do balão no canto de baixo ===== */
+#chat-active-messages .msg-bubble-container { margin-top: 2px; }
+#chat-active-messages .msg-bubble-container.inicio-grupo { margin-top: 12px; }
+.wa-balao {
+    border: none !important;
+    border-radius: 7.5px;
+    line-height: 19px;
+    font-size: 14.2px !important;
+    box-shadow: 0 1px 0.5px rgba(11, 20, 26, 0.13) !important;
+    word-wrap: break-word;
+    overflow-wrap: anywhere;
+}
+.wa-balao.com-bico.is-in { border-top-left-radius: 0; }
+.wa-balao.com-bico.is-out { border-top-right-radius: 0; }
+.wa-balao.com-bico::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    width: 8px;
+    height: 13px;
+    background: inherit;
+}
+.wa-balao.com-bico.is-in::before { left: -8px; clip-path: polygon(0 0, 100% 0, 100% 100%); }
+.wa-balao.com-bico.is-out::before { right: -8px; clip-path: polygon(0 0, 100% 0, 0 100%); }
+.wa-balao.msg-imagem { border-radius: 7.5px; }
+.wa-balao .wa-img-msg img { border-radius: 6px; }
+
+.wa-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 11px;
+    line-height: 15px;
+    white-space: nowrap;
+    color: color-mix(in srgb, currentColor 55%, transparent);
+    position: absolute;
+    right: 7px;
+    bottom: 3px;
+    pointer-events: none;
+}
+.wa-meta i { font-size: 11px !important; pointer-events: auto; }
+.wa-meta-celular { font-size: 10px !important; opacity: 0.85; }
+.wa-meta-fantasma {
+    position: static;
+    visibility: hidden;
+    display: inline-flex;
+    vertical-align: bottom;
+    margin-left: 8px;
+    height: 10px;
+}
+.wa-meta.sobre-imagem {
+    right: 9px;
+    bottom: 7px;
+    color: #fff;
+    text-shadow: 0 1px 1px rgba(0, 0, 0, 0.55);
+}
+.wa-meta.sobre-imagem i { color: #fff !important; }
+.wa-meta-figurinha {
+    display: inline-flex; align-items: center; gap: 3px;
+    margin-top: 2px; padding: 1px 6px; border-radius: 8px;
+    font-size: 11px; color: var(--text-muted); background: var(--bg-card);
+}
+/* Bloco (documento, áudio, cartão) no fim: a hora vai numa linha própria abaixo. */
+.wa-balao > div + .wa-meta-fantasma { display: flex; width: max-content; margin-left: auto; }
