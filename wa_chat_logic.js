@@ -1192,6 +1192,21 @@ function renderChatMessageContent(msgText) {
         return `<img class="wa-figurinha" src="${src.replace(/"/g, '&quot;')}" alt="Figurinha" loading="lazy">`;
     }
 
+    // Mídia gravada sem extensão conhecida (".bin": nome sem extensão, ex. foto da
+    // biblioteca). Tenta como foto; se não for imagem, vira link do arquivo.
+    const binMatch = cleanMsgText.match(/\/api\/whatsapp\/media\/\d+\.bin\b/);
+    if (binMatch) {
+        const src = binMatch[0];
+        const nomeArq = customFileName || 'Arquivo';
+        const formattedCaption = captionText ? formatWhatsAppFormatting(captionText) : '';
+        return `
+            <div class="wa-img-msg">
+                <img src="${src}" alt="${nomeArq}" data-nome="${nomeArq}" loading="lazy" onclick="window.open(this.src)" title="Clique para expandir" onerror="waMidiaBinFallback(this)" />
+                ${formattedCaption ? `<div class="wa-img-msg__legenda">${formattedCaption}</div>` : ''}
+            </div>
+        `;
+    }
+
     if (cleanMsgText.includes('data:image/') || cleanMsgText.startsWith('data:image/') || cleanMsgText.includes('.jpg') || cleanMsgText.includes('.jpeg') || cleanMsgText.includes('.png') || cleanMsgText.includes('.gif') || cleanMsgText.includes('.webp')) {
         const idx = cleanMsgText.indexOf('data:image/');
         const src = idx !== -1 ? cleanMsgText.substring(idx) : cleanMsgText;
@@ -2802,6 +2817,20 @@ function getNotificationAudioContext() {
         document.addEventListener(evt, unlock, { once: true, passive: true });
     });
     return _notificationAudioCtx;
+}
+
+// Mídia ".bin" que não abriu como foto: troca pelo link do arquivo.
+function waMidiaBinFallback(img) {
+    const box = img && img.parentElement;
+    if (!box) return;
+    const a = document.createElement("a");
+    a.className = "wa-bin-link";
+    a.href = img.getAttribute("src");
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.innerHTML = "<i class=\"fa-solid fa-paperclip\"></i> ";
+    a.appendChild(document.createTextNode(img.dataset.nome || "Arquivo"));
+    box.replaceWith(a);
 }
 
 // ==========================================

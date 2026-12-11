@@ -12111,3 +12111,5 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
     .wa-hdr-btn { width: 36px; height: 36px; }
     .wa-hdr-acoes { gap: 0.1rem; }
 }
+
+.wa-bin-link { display: inline-flex; align-items: center; gap: 0.4rem; color: inherit; text-decoration: underline; word-break: break-word; }
