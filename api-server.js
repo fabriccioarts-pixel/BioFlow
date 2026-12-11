@@ -725,6 +725,17 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
 });
 
 // 2.5 Proxy Media Requests from Meta
+// "image/jpeg" -> "jpg", "audio/ogg" -> "ogg"... (extensão que o chat usa pra saber o que mostrar)
+function extDoMime(mime) {
+    const m = String(mime || '').toLowerCase().split(';')[0].trim();
+    const mapa = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
+        'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/amr': 'amr', 'audio/webm': 'webm',
+        'video/mp4': 'mp4', 'video/3gpp': '3gpp', 'video/quicktime': 'mov', 'video/webm': 'webm', 'application/pdf': 'pdf' };
+    if (mapa[m]) return mapa[m];
+    const sub = (m.split('/')[1] || '').replace(/[^a-z0-9]/g, '');
+    return sub && sub.length <= 5 ? sub : '';
+}
+
 app.get('/api/whatsapp/media/:mediaFile', async (req, res) => {
     const token = process.env.META_WA_ACCESS_TOKEN;
     if (!token) {
@@ -1291,6 +1302,10 @@ app.post('/api/whatsapp/send', async (req, res) => {
         let mediaType = ""; // "image", "audio", "video", "document"
         let mediaId = "";
         let fileName = "";
+        // Extensão real do arquivo (do mime ou do caminho), pra quando o nome não
+        // tem extensão — ex.: foto da biblioteca "perfiloplastia caso 20 anos".
+        // Sem isso o histórico gravava ".bin" e o chat mostrava o link, não a foto.
+        let mediaExt = "";
         let captionText = "";
 
         if (message && (message.startsWith("[FILE:") || message.includes("[FILE:"))) {
@@ -1312,10 +1327,12 @@ app.post('/api/whatsapp/send', async (req, res) => {
             let cleanData = message.replace(/\[FILE:.*?\]\n?/, '').replace(/\[CAPTION:.*?\]\n?/, '').trim();
             
             // Se for um encaminhamento de mídia (já possui um caminho local da API)
-            const mediaPathMatch = cleanData.match(/\/api\/whatsapp\/media\/([^\./?#]+)/);
+            const mediaPathMatch = cleanData.match(/\/api\/whatsapp\/media\/([^\./?#]+)(?:\.([a-z0-9]+))?/i);
             if (mediaPathMatch) {
                 mediaId = mediaPathMatch[1];
-                const ext = fileName.includes('.') ? fileName.split('.').pop().toLowerCase() : 'bin';
+                const extDoCaminho = (mediaPathMatch[2] || '').toLowerCase();
+                if (extDoCaminho && extDoCaminho !== 'bin') mediaExt = extDoCaminho;
+                const ext = fileName.includes('.') ? fileName.split('.').pop().toLowerCase() : (mediaExt || 'bin');
                 if (['jpg', 'jpeg', 'png', 'webp'].includes(ext)) mediaType = "image";
                 else if (['mp3', 'ogg', 'wav', 'm4a', 'opus', 'aac'].includes(ext)) mediaType = "audio";
                 else if (['mp4', 'mov', 'avi', 'webm', '3gpp'].includes(ext)) mediaType = "video";
@@ -1358,6 +1375,7 @@ app.post('/api/whatsapp/send', async (req, res) => {
                     // parâmetros de codec no mime (ex.: "audio/ogg; codecs=opus").
                     // O codec real vai no próprio arquivo — aqui fica só o tipo base.
                     const uploadMime = mimeType.split(';')[0].trim();
+                    mediaExt = extDoMime(uploadMime);
 
                     // Faz o upload para a Meta
                     console.log(`Fazendo upload de mídia (${mediaType}, ${uploadMime}) para a Meta...`);
@@ -1445,7 +1463,7 @@ app.post('/api/whatsapp/send', async (req, res) => {
                 }
                 
                 // Formatamos como a mensagem será salva no DB local
-                const ext = fileName.includes('.') ? fileName.split('.').pop() : 'bin';
+                const ext = fileName.includes('.') ? fileName.split('.').pop() : (mediaExt || 'bin');
                 db_message_body = `[FILE:${fileName}]/api/whatsapp/media/${mediaId}.${ext}${captionText ? `[CAPTION:${captionText}]` : ''}`;
             } else {
                 // A assinatura do atendente já é adicionada pelo front-end (getAttendantSignature())
