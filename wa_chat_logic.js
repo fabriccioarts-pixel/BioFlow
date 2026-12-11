@@ -7286,8 +7286,11 @@ function iaGerandoMostrar(input) {
         + '<span class="ia-gerando__txt">Escrevendo resposta</span>'
         + '<span class="ia-gerando__pontos"><i></i><i></i><i></i></span>';
     caixa.appendChild(aviso);
+    // O anel vai na barra arredondada inteira (.wa-barra); sem ela, no próprio campo.
+    const barra = input.closest('.wa-barra');
     input.classList.add('ia-gerando-ativo');
-    return () => { aviso.remove(); input.classList.remove('ia-gerando-ativo'); };
+    if (barra) barra.classList.add('ia-gerando-ativo');
+    return () => { aviso.remove(); input.classList.remove('ia-gerando-ativo'); if (barra) barra.classList.remove('ia-gerando-ativo'); };
 }
 
 // Coloca a resposta na caixa como se estivesse sendo digitada (rápido: no
