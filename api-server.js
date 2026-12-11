@@ -30,6 +30,7 @@ import { montarPedidoEnquete, textoEnqueteHistorico, montarPedidoEvento, textoEv
 import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
 import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade, regiaoIncompativel, mesmaRegiaoDoCorpo } from './media-match.js';
+import { bloqueioNoHorario, horaTexto } from './agenda-bloqueio.js';
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
@@ -11030,9 +11031,33 @@ app.post('/api/agendar', async (req, res) => {
     if (payload.patient_id) {
         amigoPayload.patient.id = parseInt(payload.patient_id);
     }
-    
+
+    // O Amigo aceita agendamento por cima do bloqueio dele (testado em 11/12/2026) e
+    // nem mostra esse bloqueio na API. Combinado com a equipe: ausência é marcada como
+    // atendimento "BLOQUEIO"/"NÃO ESTARÁ" (ver agenda-bloqueio.js) e aqui não passa.
+    // Se a consulta ao Amigo falhar, segue (não trava a recepção por erro de rede).
+    if (!payload.forcar_bloqueio && payload.appointment_date && payload.appointment_time) {
+        try {
+            const dia = String(payload.appointment_date).slice(0, 10);
+            const r = await fetch(`https://amigobot-api.amigoapp.com.br/attendances?start_date=${dia}&end_date=${dia}&status=ALL`,
+                { headers: { 'Authorization': `Bearer ${AMIGO_API_TOKEN}` } });
+            const lista = r.ok ? ((await r.json()).data || []) : [];
+            const bloq = bloqueioNoHorario(lista.filter(a => String(a.id) !== String(payload.attendance_id || '')), {
+                userId: amigoPayload.user_id, data: dia, hora: String(payload.appointment_time).slice(0, 5),
+                duracaoMin: parseInt(payload.duration || payload.duracao_min) || 20
+            });
+            if (bloq) {
+                const quem = bloq.user?.name || 'esse profissional';
+                return res.status(409).json({
+                    error: `Horário bloqueado na agenda de ${quem}: ${bloq.patient?.name || 'BLOQUEIO'} das ${horaTexto(bloq.start_date)} às ${horaTexto(bloq.end_date)}. Escolha outro horário.`,
+                    bloqueio: { id: bloq.id, inicio: horaTexto(bloq.start_date), fim: horaTexto(bloq.end_date), profissional: quem }
+                });
+            }
+        } catch (e) { console.error('agendar: checagem de bloqueio falhou, seguindo:', e.message); }
+    }
+
     try {
-        const endpoint = payload.attendance_id 
+        const endpoint = payload.attendance_id
             ? `https://amigobot-api.amigoapp.com.br/attendances/${payload.attendance_id}`
             : 'https://amigobot-api.amigoapp.com.br/attendances';
         const method = payload.attendance_id ? 'PUT' : 'POST';

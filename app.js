@@ -5901,6 +5901,15 @@ function jumpToDate(dateString) {
     renderAgendaGrid();
 }
 
+// Ausência combinada com a equipe: atendimento com "BLOQUEIO", "NÃO ESTARÁ", "FOLGA"
+// ou "AUSENTE" no nome do paciente ou do tipo. O bloqueio do próprio Amigo não chega
+// pela API. Mesma expressão de agenda-bloqueio.js (o servidor recusa agendar por cima).
+function ehBloqueioAgenda(att) {
+    if (!att || att.canceled || att.status === 'canceled') return false;
+    const texto = `${att.patient?.name || ''} ${att.agenda_event?.name || att.event?.name || ''}`;
+    return /\bbloque|\bn[aã]o\s+estar|\bfolga\b|\bausente\b|\bausencia\b|\bausência\b/i.test(texto);
+}
+
 async function renderAgendaGrid() {
     const gridLayout = document.getElementById('agenda-grid-layout');
     const gridBody = document.getElementById('agenda-grid-body');
@@ -6103,7 +6112,8 @@ async function renderAgendaGrid() {
                     ];
                     
                     let colorVar = paletteVars[0].var;
-                    if (title.toLowerCase().includes('bloqueio')) {
+                    const ehBloq = ehBloqueioAgenda(att);
+                    if (ehBloq) {
                         colorVar = 'block'; // Usar variáveis de bloqueio
                     } else {
                         let hash = 0;
@@ -6156,7 +6166,14 @@ async function renderAgendaGrid() {
                     
                     const inlineStyle = `grid-column: ${col}; grid-row: ${rowStart} / ${rowEnd}; width: calc(${widthPct}% - 4px); margin-left: ${leftPct}%; z-index: ${zIndex}; box-shadow: none; ${extraStyles}`;
                     
-                    const html = `
+                    // Bloqueio: cinza hachurado, cadeado e "Bloqueado" (como no Amigo), sem selo de situação.
+                    const html = ehBloq ? `
+                        <div class="agenda-block agenda-bloqueio" style="${inlineStyle} position: relative;" data-tooltip="Bloqueado · ${subtitle}" onclick="openPatientDetailsModal('${att.id}', event)">
+                            <span class="agenda-bloqueio-tempo"><i class="fa-solid fa-lock"></i> ${timeText}</span>
+                            <strong>Bloqueado</strong>
+                            <span class="agenda-bloqueio-motivo">${subtitle}</span>
+                        </div>
+                    ` : `
                         <div class="agenda-block" style="${inlineStyle} position: relative;" data-tooltip="${title} - ${subtitle} · ${sitTxt}" onclick="openPatientDetailsModal('${att.id}', event)">
                             ${sitHTML}
                             <strong>${statusIcon} ${timeText} | ${title}</strong>
