@@ -11988,3 +11988,41 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 #modalEnquete .stx-sub, #modalEvento .stx-sub { margin: 0.15rem 0 0; font-size: 0.82rem; line-height: 1.45; color: var(--text-muted); }
 #modalEnquete .pixm-field select, #modalEvento .pixm-field select,
 #modalEnquete .pixm-field input, #modalEvento .pixm-field input { height: auto; min-height: 2.5rem; line-height: 1.3; margin: 0; }
+
+/* Cabeçalho da lista de conversas no jeito do WhatsApp: ⋮ solto e + num círculo
+   com as cores invertidas do tema (branco no escuro, escuro no claro). */
+.wa-head-kebab,
+.wa-head-novo {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    flex-shrink: 0;
+    transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+.wa-head-kebab {
+    background: transparent;
+    color: var(--text-main);
+    font-size: 1.1rem;
+}
+.wa-head-kebab:hover {
+    background: color-mix(in srgb, var(--text-main) 10%, transparent);
+}
+.wa-head-novo {
+    background: var(--text-main);
+    color: var(--bg-card);
+    font-size: 1.05rem;
+}
+.wa-head-novo:hover { opacity: 0.85; }
+.wa-head-novo svg { display: block; }
+.wa-head-kebab:focus-visible,
+.wa-head-novo:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+}
