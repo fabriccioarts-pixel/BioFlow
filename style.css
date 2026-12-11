@@ -12051,3 +12051,63 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 .nsom-volume input { flex: 1; accent-color: var(--accent-primary); cursor: pointer; }
 .nsom-volume input:disabled { opacity: 0.45; cursor: not-allowed; }
 #nsom-volume-valor { font-size: 0.85rem; color: var(--text-main); min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ===== Topo da conversa no jeito do WhatsApp =====
+   Faixa baixa, nome + uma linha de estado, e à direita só ícones redondos sem borda. */
+.wa-hdr {
+    padding: 0.55rem 1rem;
+    min-height: 60px;
+    border-bottom: 1px solid var(--border-color);
+    background: var(--bg-card);
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+}
+.wa-hdr > div:first-child { display: flex; align-items: center; gap: 0.8rem; min-width: 0; flex: 1; }
+.wa-hdr-info { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.wa-hdr-nome {
+    font-size: 1rem; font-weight: 600; line-height: 1.3; margin: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-main);
+}
+.wa-hdr-sub {
+    margin: 0; font-size: 0.8rem; line-height: 1.3; color: var(--text-muted);
+    display: flex; align-items: center; gap: 0.4rem; min-width: 0;
+    white-space: nowrap; overflow: hidden;
+}
+.wa-hdr-sub > * { flex-shrink: 0; }
+.wa-hdr-estado { display: inline-flex; align-items: center; gap: 0.4rem; min-width: 0; flex-shrink: 1; overflow: hidden; }
+.wa-hdr-estado:not(:empty)::before { content: "·"; color: var(--text-muted); }
+.wa-hdr-ia { display: inline-flex; align-items: center; gap: 0.35rem; }
+.wa-hdr-ia.is-on { color: var(--accent-success); font-weight: 500; }
+.wa-hdr-ia-dot {
+    width: 7px; height: 7px; border-radius: 50%; background: currentColor;
+    animation: waHdrPulse 2s ease-in-out infinite;
+}
+@keyframes waHdrPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .wa-hdr-ia-dot { animation: none; } }
+.wa-hdr-qual { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--accent-warning); font-weight: 500; }
+
+.wa-hdr-acoes { display: flex; align-items: center; gap: 0.25rem; flex-shrink: 0; }
+.wa-hdr-btn {
+    width: 40px; height: 40px; border-radius: 50%; border: none; padding: 0;
+    background: transparent; color: var(--text-muted);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 1.05rem; cursor: pointer; flex-shrink: 0; position: relative;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+.wa-hdr-btn:hover { background: color-mix(in srgb, var(--text-main) 10%, transparent); color: var(--text-main); }
+.wa-hdr-btn:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 1px; }
+.wa-hdr-btn:disabled { opacity: 0.45; cursor: default; }
+.wa-hdr-btn.is-on { background: color-mix(in srgb, var(--text-main) 12%, transparent); color: var(--text-main); }
+.wa-hdr-btn.is-ai { color: var(--accent-success); }
+.wa-hdr-btn.is-ai::after {
+    content: ""; position: absolute; top: 8px; right: 8px; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--accent-success); box-shadow: 0 0 0 2px var(--bg-card);
+}
+.wa-hdr-btn--ok:hover { color: var(--accent-success); }
+.wa-hdr-btn.chat-mobile-ficha { display: none; }
+#chat-active-header .chat-mobile-back { border: none; border-radius: 50%; }
+@container (max-width: 520px) {
+    .wa-hdr-btn { width: 36px; height: 36px; }
+    .wa-hdr-acoes { gap: 0.1rem; }
+}

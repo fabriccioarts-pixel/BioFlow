@@ -1817,7 +1817,7 @@ function updateInboxTabCounts(chats) {
 function renderChatActiveHeaderAiStatus(phone) {
     const container = document.getElementById('chat-active-ai-status-container');
     if (!container) return;
-    if (!phone) { container.innerHTML = ''; return; }
+    if (!phone) { container.innerHTML = ''; const b0 = document.getElementById('btn-chat-ia'); if (b0) b0.style.display = 'none'; return; }
 
     let lead = null;
     if (typeof leads !== 'undefined' && Array.isArray(leads)) {
@@ -1832,44 +1832,25 @@ function renderChatActiveHeaderAiStatus(phone) {
     const isIA = isChatHandledByAI(targetChat);
     const isQualified = lead && (lead.qualificado_em || (lead.tags && String(lead.tags).includes('ia-qualificado')));
 
-    let qualBadgeHTML = '';
-    if (isQualified) {
-        qualBadgeHTML = `<span class="chat-header-qual-badge" title="Lead qualificado pela IA — pronto para agendar ou fechar!"><i class="fa-solid fa-fire"></i> Pronto p/ fechar</span>`;
-    }
+    // Linha de estado embaixo do nome (como o "online" do WhatsApp) + botão da IA
+    // como ícone no grupo da direita.
+    const qual = isQualified
+        ? `<span class="wa-hdr-qual" title="Lead qualificado pela IA — pronto para agendar ou fechar!"><i class="fa-solid fa-fire"></i> pronto p/ fechar</span>`
+        : '';
+    container.innerHTML = (isIA
+        ? `<span class="wa-hdr-ia is-on" title="A IA do WhatsApp está respondendo este contato"><span class="wa-hdr-ia-dot"></span>IA respondendo</span>`
+        : `<span class="wa-hdr-ia" title="Atendimento conduzido por atendente humano">atendimento humano</span>`) + qual;
 
-    if (isIA) {
-        container.innerHTML = `
-            <div class="chat-agent-switch-wrap">
-                <div class="chat-agent-switch" role="group" aria-label="Responsável pelo atendimento">
-                    <button type="button" class="chat-agent-switch-btn" onclick="takeOverChatFromAi('${phone}')" title="Clique para assumir este atendimento (pausa a IA)">
-                        <i class="fa-solid fa-user"></i>
-                        <span>Assumir</span>
-                    </button>
-                    <button type="button" class="chat-agent-switch-btn active is-ai" title="A IA do WhatsApp está respondendo automaticamente este contato">
-                        <span class="chat-agent-ai-dot"></span>
-                        <i class="fa-solid fa-robot"></i>
-                        <span>IA Ativa</span>
-                    </button>
-                </div>
-                ${qualBadgeHTML}
-            </div>
-        `;
-    } else {
-        container.innerHTML = `
-            <div class="chat-agent-switch-wrap">
-                <div class="chat-agent-switch" role="group" aria-label="Responsável pelo atendimento">
-                    <button type="button" class="chat-agent-switch-btn active is-human" title="Atendimento conduzido por atendente humano">
-                        <i class="fa-solid fa-user-check"></i>
-                        <span>Humano</span>
-                    </button>
-                    <button type="button" class="chat-agent-switch-btn" onclick="handOverChatToAi('${phone}')" title="Clique para passar esta conversa para a IA responder automaticamente">
-                        <i class="fa-solid fa-robot"></i>
-                        <span>Ligar IA</span>
-                    </button>
-                </div>
-                ${qualBadgeHTML}
-            </div>
-        `;
+    const btn = document.getElementById('btn-chat-ia');
+    if (btn) {
+        btn.style.display = '';
+        btn.classList.toggle('is-ai', !!isIA);
+        const rotulo = isIA ? 'Assumir atendimento (pausa a IA)' : 'Ligar IA nesta conversa';
+        btn.title = rotulo;
+        btn.setAttribute('aria-label', rotulo);
+        btn.setAttribute('aria-pressed', isIA ? 'true' : 'false');
+
+        btn.onclick = () => (isIA ? takeOverChatFromAi(phone) : handOverChatToAi(phone));
     }
 }
 
