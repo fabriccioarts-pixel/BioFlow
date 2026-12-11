@@ -11379,13 +11379,27 @@ header { border-right: 1px solid hsl(16 28% 14%); }
 
 /* ===== IA escrevendo a resposta (caixa de mensagem) ===== */
 @property --ia-giro { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
-#chat-input-text.ia-gerando-ativo {
-    border-color: transparent !important;
-    background:
-        linear-gradient(var(--bg-main), var(--bg-main)) padding-box,
-        conic-gradient(from var(--ia-giro), color-mix(in srgb, var(--accent-primary) 25%, transparent), var(--accent-primary), #e8a7a0, color-mix(in srgb, var(--accent-primary) 25%, transparent)) border-box !important;
+/* O anel gira na BORDA da barra arredondada (.wa-barra), desenhado num ::before
+   recortado por máscara: não depende do fundo da caixa de texto. Antes ele era o
+   fundo do próprio textarea; com a barra no estilo WhatsApp o textarea ficou sem
+   borda e o gradiente vazava pela caixa toda. */
+#chat-input-text.ia-gerando-ativo { cursor: progress; }
+.wa-barra #chat-input-text.ia-gerando-ativo::placeholder, #chat-input-text.ia-gerando-ativo::placeholder { color: transparent; }
+.wa-barra.ia-gerando-ativo { position: relative; border-color: transparent !important; }
+.wa-barra.ia-gerando-ativo::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    padding: 2px;
+    border-radius: inherit;
+    background: conic-gradient(from var(--ia-giro), color-mix(in srgb, var(--accent-primary) 25%, transparent), var(--accent-primary), #e8a7a0, color-mix(in srgb, var(--accent-primary) 25%, transparent));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
     animation: ia-giro 2.4s linear infinite;
-    cursor: progress;
+    pointer-events: none;
+    z-index: 1;
 }
 @keyframes ia-giro { to { --ia-giro: 360deg; } }
 .ia-gerando {
@@ -11424,7 +11438,7 @@ header { border-right: 1px solid hsl(16 28% 14%); }
 /* A regra geral de "menos movimento" (topo do arquivo) zera todas as animações;
    esta é pequena e foi pedida, então continua rodando. */
 @media (prefers-reduced-motion: reduce) {
-    #chat-input-text.ia-gerando-ativo { animation-duration: 2.4s !important; animation-iteration-count: infinite !important; }
+    .wa-barra.ia-gerando-ativo::before { animation-duration: 2.4s !important; animation-iteration-count: infinite !important; }
     .ia-gerando .ia-gerando__txt { animation-duration: 1.8s !important; animation-iteration-count: infinite !important; }
     .ia-gerando .ia-gerando__ico { animation-duration: 1.6s !important; animation-iteration-count: infinite !important; }
     .ia-gerando .ia-gerando__pontos i { animation-duration: 1.2s !important; animation-iteration-count: infinite !important; }
