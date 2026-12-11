@@ -12026,3 +12026,28 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
     outline: 2px solid var(--accent-primary);
     outline-offset: 2px;
 }
+/* Som das notificações */
+.nsom-lista { display: flex; flex-direction: column; gap: 0.35rem; margin: 0.75rem 0 1rem; max-height: 46vh; overflow-y: auto; }
+.nsom-opcao {
+    display: flex; align-items: center; gap: 0.75rem;
+    padding: 0.6rem 0.75rem; border: 1px solid var(--border-color); border-radius: 10px;
+    cursor: pointer; transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.nsom-opcao:hover { background: color-mix(in srgb, var(--text-main) 5%, transparent); }
+.nsom-opcao:has(input:checked) { border-color: var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 10%, transparent); }
+.nsom-opcao input { accent-color: var(--accent-primary); width: 16px; height: 16px; margin: 0; flex-shrink: 0; }
+.nsom-texto { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.25; }
+.nsom-texto strong { font-size: 0.92rem; color: var(--text-main); }
+.nsom-texto small { font-size: 0.78rem; color: var(--text-muted); }
+.nsom-ouvir {
+    width: 32px; height: 32px; border-radius: 50%; border: none; flex-shrink: 0;
+    background: color-mix(in srgb, var(--text-main) 8%, transparent); color: var(--text-main);
+    cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 0.75rem;
+}
+.nsom-ouvir:hover { background: color-mix(in srgb, var(--text-main) 16%, transparent); }
+.nsom-ouvir i { margin-left: 2px; }
+.nsom-volume { display: flex; align-items: center; gap: 0.75rem; }
+.nsom-volume label { font-size: 0.85rem; color: var(--text-muted); white-space: nowrap; display: flex; align-items: center; gap: 0.4rem; margin: 0; }
+.nsom-volume input { flex: 1; accent-color: var(--accent-primary); cursor: pointer; }
+.nsom-volume input:disabled { opacity: 0.45; cursor: not-allowed; }
+#nsom-volume-valor { font-size: 0.85rem; color: var(--text-main); min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; }
