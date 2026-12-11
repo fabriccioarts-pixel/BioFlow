@@ -29,7 +29,7 @@ import { formatoWhatsapp } from './formato-whatsapp.js';
 import { montarPedidoEnquete, textoEnqueteHistorico, montarPedidoEvento, textoEventoHistorico } from './wa-interativo.js';
 import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
 import { separarEsperando } from './conversas-esperando.js';
-import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade } from './media-match.js';
+import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade, regiaoIncompativel, mesmaRegiaoDoCorpo } from './media-match.js';
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
@@ -2022,11 +2022,13 @@ Você tem a ferramenta buscar_imagem_resultado, que busca uma foto de exemplo/re
 - Só use depois que o paciente já demonstrou interesse CONCRETO num procedimento específico (não na primeira ou segunda mensagem, não só por ele ter perguntado "o que vocês fazem"). O melhor momento é logo antes de informar o valor: a foto mostra o resultado e o valor vem em seguida.
 - Ao usar, em "procedimento" vai SÓ o nome do procedimento que está sendo conversado (ex.: "limpeza de pele") e em "detalhes" a região/queixa que o paciente deu (ex.: "queixo, cravos") — os detalhes ajudam a escolher a imagem certa entre várias do mesmo procedimento.
 - Perfiloplastia e procedimentos de rosto (harmonização, preenchimento, botox): ANTES de mandar foto de resultado você precisa saber a QUEIXA (o que ele quer melhorar) e a IDADE do paciente, pra mostrar o resultado de alguém parecido com ele, dentro da realidade dele. Se ainda não sabe a queixa, pergunte a queixa primeiro (não mande foto). Se sabe a queixa e não a idade, pergunte com leveza, sem comentar a idade depois. Ex.: "Pra eu te mostrar um resultado de alguém com o perfil parecido com o seu, você tem quantos anos?". Com as duas, use a ferramenta com a queixa em "detalhes" e a idade em "idade". Ao mandar, diga que é de alguém com queixa parecida (não cite a idade da pessoa da foto).
+- Glúteos (preenchimento ou harmonização glútea): "preenchimento de glúteo" ainda não é a queixa. ANTES de foto, unidade e valor, entenda o que ela quer melhorar no glúteo, numa pergunta só e leve, com opções: "Me conta, o que você gostaria de melhorar no bumbum? Mais volume, mais empinado, alguma área específica, ou aquele afundadinho na lateral do quadril (hip dips)?". Se ela responder vago, faça no máximo mais uma pergunta curta pra entender. Com a queixa clara, acolha com as palavras dela, use a ferramenta de foto com a queixa dela em "detalhes" e mande o resultado ligado ao que ela quer; só DEPOIS explique a consulta de avaliação e o valor.
 - A imagem tem que ser DO MESMO procedimento da conversa. Nunca busque nem mande foto de outro procedimento só porque a região do corpo é parecida (ex.: cravos no queixo é limpeza de pele, não perfiloplastia).
 - Se a busca não encontrar nada (encontrada: false), NÃO invente nem diga que vai mandar uma imagem — só continue a conversa normalmente, sem mencionar a tentativa.
 - Se a busca devolver ja_enviada: true, o paciente já recebeu todas as fotos que existem desse procedimento: NÃO prometa outra foto nem "outro resultado". Siga o aviso que ela devolve.
 - Não use a ferramenta de novo para o mesmo procedimento por iniciativa sua. Só use de novo se o paciente pedir outro exemplo, ou se ele perguntar por outro procedimento diferente.
-- Não descreva a imagem em texto nem coloque um placeholder tipo "[imagem]" na sua resposta — o sistema anexa a foto de verdade logo depois da sua mensagem. Só fale naturalmente que vai mandar um exemplo.`;
+- Não descreva a imagem em texto nem coloque um placeholder tipo "[imagem]" na sua resposta — o sistema anexa a foto de verdade logo depois da sua mensagem. Só fale naturalmente que vai mandar um exemplo.
+- DEPOIS DA FOTO: quando mandar uma foto de resultado, termine essa mesma resposta perguntando, sobre a foto, se esse resultado faz sentido pro que ele quer (ex.: "Faz sentido pra você um resultado assim? 😊"). Essa é a única pergunta da mensagem: não junte com pergunta de período, unidade ou nome. Espere a resposta antes de seguir pra consulta, valor ou agenda. Se o paciente já tinha perguntado o valor e ainda não recebeu, o valor vai junto nessa resposta (antes da pergunta), mas a mensagem ainda termina com a pergunta sobre a foto.`;
 
 async function getWhatsappAiContext() {
     try {
@@ -2502,7 +2504,7 @@ const MEDIA_MATCH_REGION_WORDS = new Set([
     'pele', 'rosto', 'face', 'facial', 'corpo', 'corporal', 'regiao', 'area', 'lado', 'perfil',
     'queixo', 'mento', 'papada', 'nariz', 'boca', 'labio', 'labios', 'testa', 'olho', 'olhos', 'olheira', 'olheiras',
     'bochecha', 'bochechas', 'mandibula', 'pescoco', 'colo', 'axila', 'axilas', 'virilha', 'perna', 'pernas',
-    'coxa', 'coxas', 'gluteo', 'gluteos', 'bumbum', 'barriga', 'abdomen', 'costas', 'braco', 'bracos',
+    'coxa', 'coxas', 'gluteo', 'gluteos', 'glutea', 'gluteas', 'bumbum', 'labial', 'barriga', 'abdomen', 'costas', 'braco', 'bracos',
     'mao', 'maos', 'pe', 'pes', 'intima', 'buco'
 ]);
 
@@ -2545,8 +2547,11 @@ async function matchMediaForProcedure(procedimentoPedido, detalhes = '', nomesJa
     for (const m of candidatos) {
         const refTokens = new Set(tokenizeProcText(`${m.nome || ''} ${m.legenda_padrao || ''} ${pastaCaminho(pastas, m.folder_id)}`));
         const refLista = [...refTokens];
-        const nomeHits = nomeTokens.filter(t => refTokens.has(t) || refLista.some(r => quaseIgual(t, r))).length;
+        const corpoIgual = mesmaRegiaoDoCorpo(detalheTokens, refTokens);
+        const nomeHits = Math.max(nomeTokens.filter(t => refTokens.has(t) || refLista.some(r => quaseIgual(t, r))).length, corpoIgual ? minimoNome : 0);
         if (nomeHits < minimoNome) continue;
+        // Foto de outra região não vai (glúteo pedido, foto de lábio): ver media-match.js.
+        if (regiaoIncompativel(detalheTokens, refTokens)) continue;
         // queixa (10 por palavra) > idade parecida (0 a 9): ver pontosIdade em media-match.js
         const score = nomeHits * 100 + detalheTokens.filter(t => refTokens.has(t)).length * 10
             + pontosIdade(idadeDaFoto(`${m.nome || ''} ${m.legenda_padrao || ''}`), idadePaciente);

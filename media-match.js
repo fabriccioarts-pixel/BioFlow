@@ -64,3 +64,41 @@ export function pontosIdade(idadeFoto, idadePaciente) {
     if (idadeFoto == null || !Number.isFinite(p) || p <= 0) return 0;
     return Math.max(0, 9 - Math.floor(Math.abs(idadeFoto - p) / 3));
 }
+
+// Região pedida x região da foto. Aconteceu em 11/12/2026: paciente pediu
+// preenchimento de GLÚTEO, "gluteo" é palavra de região (não conta como nome),
+// sobrou só "preenchimento" e a busca mandou uma foto de preenchimento LABIAL.
+// Cada grupo é uma região; palavras genéricas (pele, rosto, corpo...) não entram.
+const GRUPOS_REGIAO = [
+    ['gluteo', 'gluteos', 'glutea', 'gluteas', 'bumbum'], ['boca', 'labio', 'labios', 'labial', 'buco'], ['queixo', 'mento'],
+    ['olho', 'olhos', 'olheira', 'olheiras'], ['nariz'], ['testa'], ['papada'], ['bochecha', 'bochechas'],
+    ['mandibula'], ['pescoco'], ['colo'], ['axila', 'axilas'], ['virilha'], ['perna', 'pernas', 'coxa', 'coxas'],
+    ['barriga', 'abdomen'], ['costas'], ['braco', 'bracos'], ['mao', 'maos'], ['pe', 'pes'], ['intima']
+];
+const GRUPO_DA_PALAVRA = new Map(GRUPOS_REGIAO.flatMap((g, i) => g.map(p => [p, i])));
+// Regiões do corpo: as fotos da clínica sem região no nome são quase todas de rosto,
+// então pra essas a foto TEM que dizer a região.
+const GRUPOS_CORPO = new Set(['gluteo', 'axila', 'virilha', 'perna', 'barriga', 'costas', 'braco', 'mao', 'pe', 'intima'].map(p => GRUPO_DA_PALAVRA.get(p)));
+
+export function gruposDeRegiao(tokens) {
+    return new Set([...tokens].map(t => GRUPO_DA_PALAVRA.get(t)).filter(g => g !== undefined));
+}
+
+// true = a foto é de outra região e não pode ir. pedidoTokens: região do
+// procedimento + palavras da queixa; fotoTokens: nome, legenda e pastas da foto.
+export function regiaoIncompativel(pedidoTokens, fotoTokens) {
+    const pedido = gruposDeRegiao(pedidoTokens);
+    if (!pedido.size) return false;
+    const foto = gruposDeRegiao(fotoTokens);
+    if ([...pedido].some(g => foto.has(g))) return false;
+    if (foto.size) return true; // foto de outra região
+    return [...pedido].some(g => GRUPOS_CORPO.has(g)); // pediu corpo, foto sem região
+}
+
+// Região do CORPO em comum entre pedido e foto vale como nome: "preenchimento
+// glúteo" tem que achar as fotos da pasta "Harmonização glútea", que não dizem
+// "preenchimento".
+export function mesmaRegiaoDoCorpo(pedidoTokens, fotoTokens) {
+    const foto = gruposDeRegiao(fotoTokens);
+    return [...gruposDeRegiao(pedidoTokens)].some(g => GRUPOS_CORPO.has(g) && foto.has(g));
+}
