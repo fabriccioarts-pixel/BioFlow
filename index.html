@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=64">
+    <link rel="stylesheet" href="style.css?v=65">
     <script src="theme.js?v=7"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -684,6 +684,9 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
                 </div>
                 <button class="user-flyout-item" onclick="openMeuPerfilModal(); closeUserMenu();">
                     <i class="fa-regular fa-circle-user"></i> Meu Perfil
+                </button>
+                <button class="user-flyout-item" onclick="abrirSomNotificacoes()">
+                    <i class="fa-solid fa-bell"></i> Som das notificações
                 </button>
                 <button id="flyout-gestao-acessos" class="user-flyout-item" onclick="openUsuariosModal(); closeUserMenu();" style="display: none;">
                     <i class="fa-solid fa-lock"></i> Gestão de Acessos
@@ -4756,6 +4759,25 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
         </div>
     </div>
 
+    <!-- Som das notificações (por atendente, salvo neste computador) -->
+    <div class="modal-overlay" id="modalSomNotif">
+        <div class="modal nsom-modal" role="dialog" aria-modal="true" aria-labelledby="nsom-title" style="max-width: 440px; width: 92%;">
+            <h2 id="nsom-title"><i class="fa-solid fa-bell" style="color: var(--accent-primary)"></i> Som das notificações</h2>
+            <p class="modal-subtitle">Toca quando chega mensagem nova. Clique num som para ouvir. A escolha vale só para este computador.</p>
+            <div id="nsom-lista" class="nsom-lista" role="radiogroup" aria-label="Sons"></div>
+            <div class="nsom-volume">
+                <label for="nsom-volume"><i class="fa-solid fa-volume-high"></i> Volume</label>
+                <input type="range" id="nsom-volume" min="10" max="100" step="5" oninput="nsomAtualizarVolume()" onchange="nsomOuvir(_notifSomRascunho.id)">
+                <span id="nsom-volume-valor">70%</span>
+            </div>
+            <div class="modal-separator"></div>
+            <div class="modal-actions">
+                <button class="btn-cancel" onclick="nsomFechar()">Cancelar</button>
+                <button class="btn-save" onclick="nsomSalvar()"><i class="fa-solid fa-check"></i> Salvar</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Modal Cobrar com Pix -->
     <div class="modal-overlay" id="modalSendPix">
         <div class="modal pixm-modal" role="dialog" aria-modal="true" aria-labelledby="pixm-title">
@@ -5849,7 +5871,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <!-- Scripts da Aplicação -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
     <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.min.js"></script>
-    <script src="wa_chat_logic.js?v=58"></script>
+    <script src="wa_chat_logic.js?v=59"></script>
     <script src="disparo-lista.js?v=1"></script>
     <script src="app.js?v=58"></script>
     <script src="hoje.js?v=1"></script>

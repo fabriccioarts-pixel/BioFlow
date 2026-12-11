@@ -2823,38 +2823,119 @@ function getNotificationAudioContext() {
     return _notificationAudioCtx;
 }
 
-function playNotificationSound() {
+// ==========================================
+// SOM DAS NOTIFICAÇÕES — cada atendente escolhe o seu (fica salvo neste computador)
+// ==========================================
+// Todos os toques são sintetizados (Web Audio), sem arquivo pra baixar.
+const NOTIF_SONS = [
+    { id: 'padrao',   nome: 'Padrão',      desc: 'Dois toques subindo' },
+    { id: 'gota',     nome: 'Gota',        desc: 'Curto, como uma gota' },
+    { id: 'pop',      nome: 'Pop',         desc: 'Estalo rápido e discreto' },
+    { id: 'sino',     nome: 'Sino',        desc: 'Badalada que ressoa' },
+    { id: 'duplo',    nome: 'Toque duplo', desc: 'Dois bipes iguais' },
+    { id: 'harpa',    nome: 'Harpa',       desc: 'Três notas em sequência' },
+    { id: 'suave',    nome: 'Suave',       desc: 'Grave e baixinho' },
+    { id: 'alerta',   nome: 'Alerta',      desc: 'Mais forte, difícil de perder' },
+    { id: 'nenhum',   nome: 'Sem som',     desc: 'Só o aviso na tela' },
+];
+const NOTIF_SOM_KEY = 'crm_notif_som';
+
+function notifSomConfig() {
     try {
-        const ctx = getNotificationAudioContext();
-        if (!ctx) return;
-        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+        const c = JSON.parse(localStorage.getItem(NOTIF_SOM_KEY) || 'null');
+        if (c && NOTIF_SONS.some(s => s.id === c.id)) return { id: c.id, volume: Math.min(100, Math.max(0, Number(c.volume) || 0)) };
+    } catch (e) {}
+    return { id: 'padrao', volume: 70 };
+}
 
-        const now = ctx.currentTime;
-        
-        // Tom 1 (E5 - 659.25 Hz)
-        const osc1 = ctx.createOscillator();
-        const gain1 = ctx.createGain();
-        osc1.type = 'sine';
-        osc1.frequency.setValueAtTime(659.25, now);
-        gain1.gain.setValueAtTime(0.18, now);
-        gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
-        osc1.connect(gain1);
-        gain1.connect(ctx.destination);
-        osc1.start(now);
-        osc1.stop(now + 0.25);
+// Um tom com ataque curto e queda exponencial. f2 = frequência final (glissando).
+function notifTom(ctx, out, { f, f2 = null, t = 0, dur = 0.3, tipo = 'sine', pico = 0.2 }) {
+    const t0 = ctx.currentTime + t;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = tipo;
+    o.frequency.setValueAtTime(f, t0);
+    if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + dur * 0.8);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(pico, t0 + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g); g.connect(out);
+    o.start(t0); o.stop(t0 + dur + 0.02);
+}
 
-        // Tom 2 (A5 - 880 Hz)
-        const osc2 = ctx.createOscillator();
-        const gain2 = ctx.createGain();
-        osc2.type = 'sine';
-        osc2.frequency.setValueAtTime(880, now + 0.12);
-        gain2.gain.setValueAtTime(0.22, now + 0.12);
-        gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
-        osc2.connect(gain2);
-        gain2.connect(ctx.destination);
-        osc2.start(now + 0.12);
-        osc2.stop(now + 0.5);
-    } catch(e) {}
+function notifTocarSom(id, volume) {
+    if (id === 'nenhum') return;
+    const ctx = getNotificationAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    const out = ctx.createGain();
+    out.gain.value = Math.pow((volume ?? 70) / 100, 1.6) * 1.6; // curva perceptiva; 70% ≈ volume antigo
+    out.connect(ctx.destination);
+    const T = (o) => notifTom(ctx, out, o);
+    switch (id) {
+        case 'gota':
+            T({ f: 1400, f2: 520, dur: 0.18, pico: 0.28 });
+            break;
+        case 'pop':
+            T({ f: 900, f2: 300, dur: 0.07, tipo: 'triangle', pico: 0.35 });
+            break;
+        case 'sino':
+            T({ f: 1046.5, dur: 1.4, pico: 0.16 });
+            T({ f: 2093, dur: 0.9, pico: 0.06 });
+            T({ f: 2637, dur: 0.6, pico: 0.035 });
+            break;
+        case 'duplo':
+            T({ f: 1318.5, dur: 0.09, tipo: 'triangle', pico: 0.22 });
+            T({ f: 1318.5, t: 0.14, dur: 0.09, tipo: 'triangle', pico: 0.22 });
+            break;
+        case 'harpa':
+            [523.25, 659.25, 783.99].forEach((f, i) => T({ f, t: i * 0.09, dur: 0.6, tipo: 'triangle', pico: 0.17 }));
+            break;
+        case 'suave':
+            T({ f: 392, dur: 0.7, pico: 0.22 });
+            T({ f: 523.25, t: 0.16, dur: 0.8, pico: 0.16 });
+            break;
+        case 'alerta':
+            [0, 0.16, 0.32].forEach(t => T({ f: 987.77, t, dur: 0.12, tipo: 'square', pico: 0.09 }));
+            break;
+        default: // padrao: os dois toques de sempre (E5 → A5)
+            T({ f: 659.25, dur: 0.25, pico: 0.18 });
+            T({ f: 880, t: 0.12, dur: 0.38, pico: 0.22 });
+    }
+}
+
+function playNotificationSound() {
+    try { const c = notifSomConfig(); notifTocarSom(c.id, c.volume); } catch (e) {}
+}
+
+let _notifSomRascunho = null;
+function abrirSomNotificacoes() {
+    if (typeof closeUserMenu === 'function') closeUserMenu();
+    _notifSomRascunho = notifSomConfig();
+    const lista = document.getElementById('nsom-lista');
+    lista.innerHTML = NOTIF_SONS.map(s => `
+        <label class="nsom-opcao" data-id="${s.id}">
+            <input type="radio" name="nsom" value="${s.id}" ${s.id === _notifSomRascunho.id ? 'checked' : ''} onchange="nsomEscolher('${s.id}')">
+            <span class="nsom-texto"><strong>${s.nome}</strong><small>${s.desc}</small></span>
+            ${s.id === 'nenhum' ? '' : `<button type="button" class="nsom-ouvir" title="Ouvir ${s.nome}" aria-label="Ouvir ${s.nome}" onclick="event.preventDefault(); nsomOuvir('${s.id}')"><i class="fa-solid fa-play"></i></button>`}
+        </label>`).join('');
+    const vol = document.getElementById('nsom-volume');
+    vol.value = _notifSomRascunho.volume;
+    nsomAtualizarVolume();
+    document.getElementById('modalSomNotif').classList.add('active');
+}
+function nsomOuvir(id) { notifTocarSom(id, _notifSomRascunho ? _notifSomRascunho.volume : 70); }
+function nsomEscolher(id) { _notifSomRascunho.id = id; nsomOuvir(id); nsomAtualizarVolume(); }
+function nsomAtualizarVolume() {
+    const vol = document.getElementById('nsom-volume');
+    _notifSomRascunho.volume = Number(vol.value);
+    document.getElementById('nsom-volume-valor').textContent = vol.value + '%';
+    vol.disabled = _notifSomRascunho.id === 'nenhum';
+}
+function nsomFechar() { document.getElementById('modalSomNotif').classList.remove('active'); }
+function nsomSalvar() {
+    try { localStorage.setItem(NOTIF_SOM_KEY, JSON.stringify(_notifSomRascunho)); } catch (e) {}
+    nsomFechar();
+    if (typeof showToast === 'function') showToast('Som das notificações salvo.', 'success');
 }
 
 function showChatNotificationDot() {
