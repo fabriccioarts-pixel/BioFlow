@@ -2022,7 +2022,13 @@ Você tem a ferramenta buscar_imagem_resultado, que busca uma foto de exemplo/re
 - Só use depois que o paciente já demonstrou interesse CONCRETO num procedimento específico (não na primeira ou segunda mensagem, não só por ele ter perguntado "o que vocês fazem"). O melhor momento é logo antes de informar o valor: a foto mostra o resultado e o valor vem em seguida.
 - Ao usar, em "procedimento" vai SÓ o nome do procedimento que está sendo conversado (ex.: "limpeza de pele") e em "detalhes" a região/queixa que o paciente deu (ex.: "queixo, cravos") — os detalhes ajudam a escolher a imagem certa entre várias do mesmo procedimento.
 - Perfiloplastia e procedimentos de rosto (harmonização, preenchimento, botox): ANTES de mandar foto de resultado você precisa saber a QUEIXA (o que ele quer melhorar) e a IDADE do paciente, pra mostrar o resultado de alguém parecido com ele, dentro da realidade dele. Se ainda não sabe a queixa, pergunte a queixa primeiro (não mande foto). Se sabe a queixa e não a idade, pergunte com leveza, sem comentar a idade depois. Ex.: "Pra eu te mostrar um resultado de alguém com o perfil parecido com o seu, você tem quantos anos?". Com as duas, use a ferramenta com a queixa em "detalhes" e a idade em "idade". Ao mandar, diga que é de alguém com queixa parecida (não cite a idade da pessoa da foto).
-- Glúteos (preenchimento ou harmonização glútea): "preenchimento de glúteo" ainda não é a queixa. ANTES de foto, unidade e valor, entenda o que ela quer melhorar no glúteo, numa pergunta só e leve, com opções: "Me conta, o que você gostaria de melhorar no bumbum? Mais volume, mais empinado, alguma área específica, ou aquele afundadinho na lateral do quadril (hip dips)?". Se ela responder vago, faça no máximo mais uma pergunta curta pra entender. Com a queixa clara, acolha com as palavras dela, use a ferramenta de foto com a queixa dela em "detalhes" e mande o resultado ligado ao que ela quer; só DEPOIS explique a consulta de avaliação e o valor.
+- SONDAR A QUEIXA (todo procedimento estético): o nome do procedimento ("botox", "preenchimento labial", "preenchimento de glúteo", "harmonização") ainda não é a queixa. ANTES de foto, unidade e valor da consulta, entenda o que o paciente quer melhorar, numa pergunta só e leve, com 3 ou 4 opções concretas daquele procedimento, por exemplo:
+  - glúteo: "Me conta, o que você gostaria de melhorar no bumbum? Mais volume, mais empinado, alguma área específica, ou aquele afundadinho na lateral do quadril (hip dips)?";
+  - lábios: "O que você gostaria de melhorar nos lábios? Mais volume, contorno mais desenhado, simetria, ou hidratação e um ar mais natural?";
+  - botox: "Quais linhas mais te incomodam? Testa, entre as sobrancelhas, pés de galinha, ou o rosto todo?";
+  - perfil/queixo/mandíbula: "O que mais te incomoda no perfil? Queixo pra trás, mandíbula pouco marcada, papada?";
+  - em outros procedimentos, faça a mesma pergunta com opções que façam sentido pra ele.
+  Se ele responder vago, faça no máximo mais uma pergunta curta. Se ele já disse a queixa com detalhe, não pergunte de novo. Com a queixa clara, a PRÓXIMA resposta já é o resultado: acolha com as palavras dele, use a ferramenta de foto com a queixa dele em "detalhes" e mande o resultado ligado ao que ele quer. NÃO pergunte a unidade (Taguatinga ou Planaltina) entre a queixa e a foto: a unidade vem depois que ele responder se o resultado faz sentido. Nos procedimentos de rosto, se ainda falta a idade, pergunte só a idade e mande a foto na resposta seguinte. Só DEPOIS da foto explique a consulta de avaliação e o valor. Exceção: se o paciente pediu o preço e este prompt tem o valor do procedimento, a regra de valor continua valendo (o valor vai na resposta) e a pergunta da queixa vem junto, no fim. Em assunto sem foto de resultado (soroterapia, consultas, exames, nutrição, limpeza de pele) não force a sondagem.
 - A imagem tem que ser DO MESMO procedimento da conversa. Nunca busque nem mande foto de outro procedimento só porque a região do corpo é parecida (ex.: cravos no queixo é limpeza de pele, não perfiloplastia).
 - Se a busca não encontrar nada (encontrada: false), NÃO invente nem diga que vai mandar uma imagem — só continue a conversa normalmente, sem mencionar a tentativa.
 - Se a busca devolver ja_enviada: true, o paciente já recebeu todas as fotos que existem desse procedimento: NÃO prometa outra foto nem "outro resultado". Siga o aviso que ela devolve.
@@ -3957,6 +3963,40 @@ async function aiRecentlySentMedia(phone, mediaLibId) {
 // Na hora de sair, handleWhatsappAiAutoReply gera a resposta já lendo tudo o
 // que o paciente mandou nesse meio-tempo, e desiste sozinho se a equipe
 // respondeu ou se chegou mensagem mais nova (que tem a vez dela).
+// Estado da IA por conversa, pro chat mostrar "Nati recebeu" / "Nati está
+// digitando…" (o chat aberto lê junto com as mensagens). Uma linha por número:
+// 'na_fila' quando a resposta foi marcada pra daqui a pouco, 'escrevendo'
+// enquanto handleWhatsappAiAutoReply trabalha. O token evita que o fim de uma
+// execução apague o estado de outra mais nova.
+let iaEstadoPronto = null;
+function iaEstadoTabela() {
+    if (!iaEstadoPronto) {
+        iaEstadoPronto = queryD1(`CREATE TABLE IF NOT EXISTS ia_estado (
+            phone TEXT PRIMARY KEY,
+            estado TEXT,
+            token TEXT,
+            desde TEXT DEFAULT CURRENT_TIMESTAMP
+        )`).catch(e => { iaEstadoPronto = null; throw e; });
+    }
+    return iaEstadoPronto;
+}
+async function iaEstadoMarcar(phone, estado) {
+    const token = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    try {
+        await iaEstadoTabela();
+        await queryD1(
+            `INSERT INTO ia_estado (phone, estado, token, desde) VALUES (?, ?, ?, datetime('now'))
+             ON CONFLICT(phone) DO UPDATE SET estado = excluded.estado, token = excluded.token, desde = excluded.desde`,
+            [String(phone), estado, token]);
+    } catch (e) { console.error('IA: estado da conversa falhou:', e.message); }
+    return token;
+}
+async function iaEstadoLimpar(phone, token) {
+    if (!token) return;
+    try { await queryD1('DELETE FROM ia_estado WHERE phone = ? AND token = ?', [String(phone), token]); }
+    catch (e) { /* tabela ausente: nada a limpar */ }
+}
+
 let iaFilaPronta = null;
 function iaFilaTabela() {
     if (!iaFilaPronta) {
@@ -4011,6 +4051,7 @@ async function responderOuAgendarIa(leadId, phone, incomingWamid, triggerTs = nu
                 "SELECT due_at FROM ia_respostas_atrasadas WHERE phone = ? AND status = 'pendente' ORDER BY due_at ASC LIMIT 1", [phone]);
             const pendMs = pend && pend[0] ? followupParseTs(pend[0].due_at)?.getTime() : null;
             const quando = horarioDaResposta(Date.now(), espera, pendMs);
+            await iaEstadoMarcar(phone, 'na_fila');
             await queryD1(
                 "INSERT OR IGNORE INTO ia_respostas_atrasadas (wamid, lead_id, phone, trigger_ts, due_at) VALUES (?, ?, ?, ?, ?)",
                 [incomingWamid, leadId, phone, triggerTs, flowDbTime(quando - Date.now())]);
@@ -4046,6 +4087,7 @@ async function iaRespostasAtrasadasTick() {
 }
 
 async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs = null) {
+    let estadoToken = null; // "Nati está digitando…" no chat (ver iaEstadoMarcar)
     try {
         const globalSetting = await queryD1("SELECT value FROM crm_settings WHERE key = 'whatsapp_ai_enabled'");
         const globalEnabled = globalSetting && globalSetting[0] ? globalSetting[0].value === '1' : true;
@@ -4086,6 +4128,7 @@ async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs
                 return;
             }
         }
+        estadoToken = await iaEstadoMarcar(phone, 'escrevendo');
 
         // Checagem de entrada: se por acaso essa invocação só rodou depois que
         // uma mensagem mais nova do lead já chegou (fila do event loop, retry da
@@ -4189,6 +4232,8 @@ async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs
         }
     } catch (e) {
         console.error('Erro no agente de IA do WhatsApp:', e);
+    } finally {
+        await iaEstadoLimpar(phone, estadoToken);
     }
 }
 
@@ -5108,7 +5153,20 @@ app.get('/api/whatsapp/chat/:phone', async (req, res) => {
             params.push(limit);
             const rows = await queryD1(sql, params);
             const data = (rows || []).slice().reverse(); // devolve cronológico, igual sempre foi
-            return res.json({ success: true, data, has_more: (rows || []).length === limit });
+            // Página mais recente: junto vai o estado da IA ("recebeu"/"digitando").
+            // Escrevendo vale 3 min e fila 15 min: se a função morreu no meio, some sozinho.
+            let ia_estado = null;
+            if (!before) {
+                try {
+                    const e = await queryD1(
+                        `SELECT estado FROM ia_estado WHERE phone IN (${placeholders})
+                           AND ((estado = 'escrevendo' AND desde >= datetime('now', '-3 minutes'))
+                             OR (estado = 'na_fila' AND desde >= datetime('now', '-15 minutes')))
+                         ORDER BY desde DESC LIMIT 1`, phonesArr);
+                    ia_estado = e && e[0] ? e[0].estado : null;
+                } catch (e) { /* tabela ainda não criada */ }
+            }
+            return res.json({ success: true, data, has_more: (rows || []).length === limit, ia_estado });
         }
 
         sql += ' ORDER BY m.timestamp ASC';
