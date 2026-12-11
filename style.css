@@ -12194,13 +12194,16 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 /* Bloco (documento, áudio, cartão) no fim: a hora vai numa linha própria abaixo. */
 .wa-balao > div + .wa-meta-fantasma { display: flex; width: max-content; margin-left: auto; }
 
-/* ===== "Nati recebeu" / "Nati está digitando…" no fim da conversa ===== */
+/* ===== "Nati recebeu" / "Nati está digitando…" no fim da conversa =====
+   As animações levam !important pra vencer o clamp global de prefers-reduced-motion
+   (seletor *, no topo do arquivo): no Windows com "efeitos de animação" desligado
+   os pontinhos ficavam parados. É um movimento pequeno e é o próprio aviso. */
 #ia-digitando {
     display: flex; flex-direction: column; align-items: flex-end;
     margin-top: 12px; padding-right: 2px;
-    animation: iaDigEntra 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: iaDigEntra 0.34s cubic-bezier(0.22, 1, 0.36, 1) both !important;
 }
-#ia-digitando.saindo { animation: iaDigSai 0.24s ease forwards; }
+#ia-digitando.saindo { animation: iaDigSai 0.24s ease forwards !important; }
 .ia-dig-balao {
     position: relative;
     background: var(--nc-bubble-out);
@@ -12217,12 +12220,12 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 .ia-dig-pontos i {
     width: 7px; height: 7px; border-radius: 50%;
     background: currentColor; opacity: 0.35;
-    animation: iaDigPulo 1.2s infinite ease-in-out;
+    animation: iaDigPulo 1.2s infinite ease-in-out !important;
 }
-.ia-dig-pontos i:nth-child(2) { animation-delay: 0.15s; }
-.ia-dig-pontos i:nth-child(3) { animation-delay: 0.3s; }
+.ia-dig-pontos i:nth-child(2) { animation-delay: 0.15s !important; }
+.ia-dig-pontos i:nth-child(3) { animation-delay: 0.3s !important; }
 /* Recebeu, ainda não começou: pontos respirando devagar, sem pular. */
-#ia-digitando[data-estado="na_fila"] .ia-dig-pontos i { animation: iaDigRespira 1.8s infinite ease-in-out; }
+#ia-digitando[data-estado="na_fila"] .ia-dig-pontos i { animation: iaDigRespira 1.8s infinite ease-in-out !important; }
 .ia-dig-rotulo {
     display: inline-flex; align-items: center; gap: 5px;
     margin-top: 4px; font-size: 11px; color: var(--text-muted);
@@ -12233,9 +12236,9 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
     align-items: center; justify-content: center;
     background: var(--accent-success, #34d399); color: #fff; font-size: 8px;
 }
-#ia-digitando[data-estado="na_fila"] .ia-dig-check { display: inline-flex; animation: iaDigCheck 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+#ia-digitando[data-estado="na_fila"] .ia-dig-check { display: inline-flex; animation: iaDigCheck 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both !important; }
 #ia-digitando[data-estado="na_fila"] .ia-dig-robo { display: none; }
-#ia-digitando[data-estado="escrevendo"] .ia-dig-robo { animation: iaDigRobo 1.2s infinite ease-in-out; }
+#ia-digitando[data-estado="escrevendo"] .ia-dig-robo { animation: iaDigRobo 1.2s infinite ease-in-out !important; }
 
 @keyframes iaDigEntra { from { opacity: 0; transform: translateY(8px) scale(0.92); } to { opacity: 1; transform: none; } }
 @keyframes iaDigSai { to { opacity: 0; transform: translateY(4px) scale(0.96); } }
@@ -12243,7 +12246,3 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 @keyframes iaDigRespira { 0%, 100% { opacity: 0.25; } 50% { opacity: 0.7; } }
 @keyframes iaDigCheck { from { transform: scale(0); } to { transform: scale(1); } }
 @keyframes iaDigRobo { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-8deg); } 75% { transform: rotate(8deg); } }
-@media (prefers-reduced-motion: reduce) {
-    #ia-digitando, .ia-dig-pontos i, .ia-dig-check, .ia-dig-robo { animation: none !important; }
-    .ia-dig-pontos i { opacity: 0.6; }
-}
