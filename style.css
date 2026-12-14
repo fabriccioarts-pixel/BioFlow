@@ -12316,11 +12316,25 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 .sup-resumo { color: var(--text-muted); font-size: 0.84rem; margin: 1.25rem 0 0.25rem; min-height: 1.4em; }
 .sup:not(.sup-buscando) .sup-resumo { text-align: center; }
 .sup-item { border-bottom: 1px solid var(--border-color); }
-.sup-cab { display: grid; grid-template-columns: 1fr auto; gap: 0.2rem 1.25rem; width: 100%; padding: 0.95rem 0.25rem; font: inherit; text-align: left; color: var(--text-main); background: transparent; border: 0; cursor: pointer; }
+.sup-cab { display: grid; grid-template-columns: 3.5rem 1fr auto; grid-template-rows: auto auto 1fr; gap: 0.2rem 1rem; width: 100%; padding: 0.95rem 0.25rem; font: inherit; text-align: left; color: var(--text-main); background: transparent; border: 0; cursor: pointer; }
 .sup-cab:hover .sup-nome { text-decoration: underline; text-underline-offset: 3px; }
 .sup-nome { font-size: 1.1rem; font-weight: 500; overflow-wrap: anywhere; }
 .sup-valor { font-size: 1.1rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.sup-meta, .sup-trecho { grid-column: 1 / -1; font-size: 0.9rem; color: var(--text-muted); line-height: 1.5; }
+.sup-mini { grid-row: 1 / -1; width: 3.5rem; height: 3.5rem; display: grid; place-items: center; border-radius: 8px; overflow: hidden; color: var(--text-muted); border: 1px solid var(--border-color); }
+.sup-mini img { width: 100%; height: 100%; object-fit: contain; background: #fff; }
+.sup-mini i { opacity: 0.45; }
+.sup-foto { display: block; width: 180px; height: 180px; object-fit: contain; background: #fff; border: 1px solid var(--border-color); border-radius: 12px; margin-bottom: 1rem; }
+.sup-conferir, .sup-enviar { margin-bottom: 1.25rem; }
+.sup-conferir p, .sup-enviar p { margin: 0 0 0.75rem; max-width: 62ch; }
+.sup-arquivo { display: inline-flex; align-items: center; min-height: 2.35rem; padding: 0 0.95rem; font-size: 0.88rem; border: 1px solid var(--border-color); border-radius: 8px; cursor: pointer; position: relative; }
+.sup-arquivo:hover { background: var(--bg-hover); }
+.sup-arquivo:focus-within { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+.sup-arquivo input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.sup-centro { justify-content: center; margin-top: 0.75rem; }
+.sup-voltar { margin-top: 1.5rem; }
+.sup-revisar { display: grid; grid-template-columns: 180px 1fr; gap: 0 1.5rem; padding: 1.25rem 0.25rem 0.25rem; line-height: 1.55; }
+.sup-revisar h3 { grid-column: 1 / -1; font-size: 1.1rem; font-weight: 500; margin: 0 0 0.75rem; overflow-wrap: anywhere; }
+.sup-meta, .sup-trecho { grid-column: 2 / -1; font-size: 0.9rem; color: var(--text-muted); line-height: 1.5; }
 .sup-trecho { color: var(--text-main); }
 .sup mark { background: color-mix(in srgb, var(--accent-primary) 34%, transparent); color: inherit; border-radius: 3px; }
 .sup-corpo { padding: 0 0.25rem 1.25rem; line-height: 1.55; }
@@ -12347,6 +12361,8 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 .sup-fora ul { list-style: none; margin: 0; padding: 0; }
 @media (max-width: 640px) {
     .sup h2 { margin-top: 2rem; }
+    .sup-revisar { grid-template-columns: 110px 1fr; gap: 0 1rem; }
+    .sup-revisar .sup-foto { width: 110px; height: 110px; }
     .sup-corpo dl { grid-template-columns: 1fr; gap: 0.15rem; }
     .sup-corpo dd { margin-bottom: 0.6rem; }
     .sup-campo input { font-size: 1rem; }
