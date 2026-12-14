@@ -12297,7 +12297,7 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 
 /* ===== Aba Suplementos: vitrine, busca, painel lateral e lista do paciente ===== */
 #view-suplementos { min-height: 0; overflow-y: auto; overflow-x: hidden; }
-.sup { --sup-curva: 180ms cubic-bezier(0.22, 1, 0.36, 1); width: 100%; max-width: 78rem; margin: 0 auto; }
+.sup { --sup-curva: 180ms cubic-bezier(0.22, 1, 0.36, 1); --sup-max: 108rem; width: 100%; max-width: var(--sup-max); margin: 0 auto; }
 .sup [hidden] { display: none !important; }
 .sup :is(button, a):focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
 .sup button { font: inherit; }
@@ -12435,7 +12435,8 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 .sup-fora li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.5rem 0; border-bottom: 1px solid var(--border-color); overflow-wrap: anywhere; }
 
 @media (min-width: 1100px) {
-    .sup.sup-com-painel { margin: 0; width: calc(100% - 26rem); }
+    /* centralizada no espaço que sobra ao lado do painel */
+    .sup.sup-com-painel { --sup-livre: calc(100% - 26rem); width: min(var(--sup-max), var(--sup-livre)); margin: 0 0 0 calc((var(--sup-livre) - min(var(--sup-max), var(--sup-livre))) / 2); }
 }
 @media (max-width: 1099px) {
     .sup-veu { display: block; position: fixed; inset: 0; z-index: 39; background: rgb(0 0 0 / 0.5); }
