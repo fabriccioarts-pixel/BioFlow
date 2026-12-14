@@ -34,7 +34,7 @@ import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idade
 import { bloqueioNoHorario, horaTexto } from './agenda-bloqueio.js';
 import { montarHistorico, periodoValido } from './agenda-historico.js';
 import { protocoloTaxaLabio, semMarcaNati, telefoneAmigo, mesmoPrimeiroNome, quemAtende, ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE, PROTOCOLO_TOOL_DECLARATION, PROTOCOLO_TAXA_ATALHO, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado } from './agenda-marcar.js';
-import { comDuracaoDoLabio, ehLabio, LABIO, acharProcedimento, horariosLivres, motivoSemVaga, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
+import { vagasDoAmigo, comDuracaoDoLabio, ehLabio, LABIO, acharProcedimento, horariosLivres, motivoSemVaga, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
@@ -2433,10 +2433,23 @@ async function lerAgendaParaIa() {
     } finally { clearTimeout(timer); }
 }
 
+// Junta à agenda os horários que o próprio Amigo libera pra esse tipo de atendimento. Se
+// ele não responder, dá erro (a equipe assume): oferecer sem essa lista é prometer
+// horário que ele pode recusar na hora de marcar.
+async function comVagasDoAmigo(ag, procedimento) {
+    const proc = acharProcedimento(ag.historico, procedimento);
+    if (proc.motivo || !proc.eventId) return ag;
+    const r = await fetch(`https://amigobot-api.amigoapp.com.br/calendar?event_id=${proc.eventId}&place_id=32337`, { headers: { Authorization: `Bearer ${await getAmigoToken()}` }, signal: AbortSignal.timeout(12000) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !Array.isArray(j.data)) throw new Error(`Amigo /calendar respondeu ${r.status}`);
+    return { ...ag, amigo: vagasDoAmigo(j.data) };
+}
+
 async function consultarHorariosParaIa({ procedimento, profissional, unidade, periodo, data, hora }) {
     // O Amigo só tem a agenda de Taguatinga.
     if (normalizeProcText(unidade) !== 'taguatinga') return { encontrado: false, motivo: 'unidade_sem_agenda' };
-    return horariosLivres({ ...(await lerAgendaParaIa()), procedimento, profissional, periodo, data, hora });
+    const ag = await comVagasDoAmigo(await lerAgendaParaIa(), procedimento);
+    return horariosLivres({ ...ag, procedimento, profissional, periodo, data, hora });
 }
 
 let _iaAgendaTabelas = false;
@@ -2514,7 +2527,7 @@ async function marcarHorarioParaIa(phone, args) {
     if (!dono) return nao('erro');
     try {
         // Relê DEPOIS da trava: o que foi marcado enquanto esperava já aparece.
-        const ag = await lerAgendaParaIa();
+        const ag = await comVagasDoAmigo(await lerAgendaParaIa(), args.procedimento);
         const ja = agendamentoDoFone(ag.futuros, phone);
         if (ja) {
             const igual = ja.start_date.slice(0, 16) === `${data}T${hora}` && mesmoProcedimento(ja.agenda_event?.name, avaliacao ? args.procedimento : proc.eventoNome || proc.nome);
@@ -2546,6 +2559,12 @@ async function marcarHorarioParaIa(phone, args) {
         const nomeNotif = dados.nome;
         if (!criado) {
             if (r.ok) await schedNotify(`⚠️ Nati tentou marcar ${nomeNotif} (${vaga.procedimento}) em ${diaBr(data)} às ${hora}, mas não achei na agenda. Confira no Amigo.`, phone).catch(() => {});
+            // O Amigo recusou o horário: oferece outros em vez de largar a conversa.
+            if (r.status === 400 && /dispon[íi]vel/i.test(JSON.stringify(j))) {
+                const outras = horariosLivres({ ...ag, procedimento: args.procedimento, profissional, periodo: 'qualquer', data });
+                const opcoes = (outras.encontrado ? outras.opcoes : []).map(o => o.data === data ? { ...o, horarios: o.horarios.filter(h => h !== hora) } : o).filter(o => o.horarios.length);
+                return nao('horario_ocupado', { opcoes });
+            }
             return nao('erro');
         }
         const encavalou = doDia.some(a => String(a.id) !== String(criado.id) && a.user?.name === vaga.profissional
