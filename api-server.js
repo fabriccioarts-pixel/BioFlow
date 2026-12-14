@@ -33,7 +33,7 @@ import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade, regiaoIncompativel, mesmaRegiaoDoCorpo } from './media-match.js';
 import { bloqueioNoHorario, horaTexto } from './agenda-bloqueio.js';
 import { montarHistorico, periodoValido } from './agenda-historico.js';
-import { validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE } from './agenda-marcar.js';
+import { ehConsultaAvaliacao, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE } from './agenda-marcar.js';
 import { horariosLivres, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
@@ -2453,10 +2453,11 @@ async function marcarHorarioParaIa(phone, args) {
     const hora = String(args.hora || '').trim().padStart(5, '0');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(data) || !/^\d{2}:\d{2}$/.test(hora)) return nao('horario_invalido');
 
-    // Só o que tem valor liberado na tabela. Avaliação depende do sinal conferido
-    // pela equipe; injetável depende de prescrição.
-    const preco = await consultarPrecoParaIa(args.procedimento);
-    if (!preco || preco.encontrado !== true || preco.valor_autorizado === false || preco.soroterapia || preco.consulta_avaliacao) return nao('so_com_a_equipe');
+    // Só a consulta de avaliação (entra com o sinal pendente, a equipe confere o Pix) e
+    // o que tem valor liberado na tabela. Injetável depende de prescrição.
+    const avaliacao = ehConsultaAvaliacao(args.procedimento);
+    const preco = avaliacao ? null : await consultarPrecoParaIa(args.procedimento);
+    if (!avaliacao && (!preco || preco.encontrado !== true || preco.valor_autorizado === false || preco.soroterapia || preco.consulta_avaliacao)) return nao('so_com_a_equipe');
 
     const v = phoneVariants(phone);
     const msgs = await queryD1(`SELECT direction, message FROM wa_messages WHERE phone IN (${v.map(() => '?').join(', ')}) ORDER BY timestamp DESC, rowid DESC LIMIT 40`, v);
@@ -2483,7 +2484,7 @@ async function marcarHorarioParaIa(phone, args) {
         const ja = agendamentoDoFone(ag.futuros, phone);
         if (ja) {
             const igual = ja.start_date.slice(0, 16) === `${data}T${hora}`;
-            return igual ? { agendado: true, ja_estava_marcado: true, dia: diaBr(data), hora } : nao('ja_tem_agendamento');
+            return igual ? { agendado: true, ja_estava_marcado: true, dia: diaBr(data), hora, ...(avaliacao ? { sinal_pendente: true } : {}) } : nao('ja_tem_agendamento');
         }
         const vaga = vagaExata({ ...ag, procedimento: args.procedimento, data, hora });
         if (!vaga) {
@@ -2493,7 +2494,7 @@ async function marcarHorarioParaIa(phone, args) {
         if (/enfermagem/i.test(vaga.profissional)) return nao('so_com_a_equipe');
 
         const token = await getAmigoToken();
-        const corpo = montarAtendimento({ data, hora, vaga, nome: dados.nome, nascimento: dados.nascimento, phone, pacienteId: pacienteExistente([...ag.futuros, ...ag.historico], phone, dados.nome) });
+        const corpo = montarAtendimento({ data, hora, vaga, nome: dados.nome, nascimento: dados.nascimento, phone, sinalPendente: avaliacao, pacienteId: pacienteExistente([...ag.futuros, ...ag.historico], phone, dados.nome) });
         const r = await fetch('https://amigobot-api.amigoapp.com.br/attendances', {
             method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
             body: JSON.stringify(corpo), signal: AbortSignal.timeout(15000)
@@ -2519,20 +2520,20 @@ async function marcarHorarioParaIa(phone, args) {
             const quando = `${diaBr(data)} às ${hora}`;
             await queryD1('INSERT OR IGNORE INTO ia_agendamentos (attendance_id, lead_id, phone, data, hora, procedimento, profissional, nome) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
                 [String(criado.id), lead?.id || null, phone, data, hora, vaga.procedimento, vaga.profissional, dados.nome]);
-            await schedNotify(`📅 Nati agendou ${nomeNotif}: ${vaga.procedimento}, ${quando} (${vaga.profissional})${encavalou ? ' ⚠️ encosta em outro atendimento, confira no Amigo' : ''}`, phone);
+            await schedNotify(`📅 Nati agendou ${nomeNotif}: ${vaga.procedimento}, ${quando} (${vaga.profissional})${avaliacao ? ' 💰 SINAL PENDENTE, conferir o Pix' : ''}${encavalou ? ' ⚠️ encosta em outro atendimento, confira no Amigo' : ''}`, phone);
             if (lead?.id) {
                 await queryD1(`INSERT INTO agendamentos_financeiro (lead_id, data_agendamento, nome_paciente, procedimento, unidade, origem, valor_primario, valor_secundario, status_pagamento, agendado_por, attendance_id)
                     VALUES (?, ?, ?, ?, ?, ?, '', '', 'Pendente', 'Nati (IA)', ?)`,
                     [lead.id, `${data} ${hora}`, dados.nome, vaga.procedimento, 'Taguatinga', 'WhatsApp', String(criado.id)]);
                 await queryD1("UPDATE leads SET born = COALESCE(NULLIF(born, ''), ?), notas = COALESCE(NULLIF(notas, '') || char(10), '') || ? WHERE id = ?",
-                    [dados.nascimento, `📅 Nati agendou ${vaga.procedimento} em ${quando} (${dados.nome}).`, lead.id]);
+                    [dados.nascimento, `📅 Nati agendou ${vaga.procedimento} em ${quando} (${dados.nome}).${avaliacao ? ' Sinal pendente: conferir o Pix.' : ''}`, lead.id]);
                 logLeadEvent(lead.id, 'agendado_ia', 'ia', `${quando} · ${vaga.procedimento}`);
                 // Mover pra "Agendado", evento Schedule e lembrete: a leitura da agenda do
                 // Amigo (apptReminderSync, a cada 15 min) já faz pra qualquer agendamento.
                 await fireCapiForLead(lead.id, 'Lead').catch(() => {});
             }
         } catch (e) { console.error('agendar_horario: marcado, mas falhou o registro no CRM:', e.message); }
-        return { agendado: true, procedimento: vaga.procedimento, dia: diaBr(data), hora, unidade: 'Taguatinga' };
+        return { agendado: true, procedimento: vaga.procedimento, dia: diaBr(data), hora, unidade: 'Taguatinga', ...(avaliacao ? { sinal_pendente: true, sinal: CONSULTA_AVALIACAO.valor } : {}) };
     } finally {
         await queryD1('DELETE FROM ia_agenda_travas WHERE chave = ?', [chave]).catch(() => {});
     }
@@ -2547,7 +2548,7 @@ async function agendamentoIaContexto(phone) {
         const rows = await queryD1(`SELECT data, hora, procedimento FROM ia_agendamentos WHERE phone IN (${v.map(() => '?').join(', ')}) AND data >= ? ORDER BY created_at DESC LIMIT 1`,
             [...v, new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })]);
         const a = rows && rows[0];
-        return a ? `\n\n[JÁ AGENDADO POR VOCÊ] ${a.procedimento}, ${diaBr(a.data)} às ${a.hora}, Taguatinga. Não marque de novo nem ofereça horários pra isso. Se no histórico você ainda não confirmou esse horário ao paciente, confirme agora. Se ele quiser mudar ou cancelar, faça o handoff com QUALIFICADO_SILENCIO.` : '';
+        return a ? `\n\n[JÁ AGENDADO POR VOCÊ] ${a.procedimento}, ${diaBr(a.data)} às ${a.hora}, Taguatinga. Não marque de novo nem ofereça horários pra isso. Se no histórico você ainda não confirmou esse horário ao paciente, confirme agora.${ehConsultaAvaliacao(a.procedimento) ? " O sinal está pendente: se o Pix do sinal ainda não foi enviado nesta conversa, mande agora com enviar_pix (tipo sinal) e termine com QUALIFICADO_SILENCIO." : ""} Se ele quiser mudar ou cancelar, faça o handoff com QUALIFICADO_SILENCIO.` : '';
     } catch (e) { return ''; }
 }
 

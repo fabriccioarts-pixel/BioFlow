@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, foneCanonico } from '../agenda-marcar.js';
+import { ehConsultaAvaliacao, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, foneCanonico } from '../agenda-marcar.js';
 import { vagaExata, somarDias } from '../agenda-livre.js';
 
 const hoje = '2026-12-14';
@@ -52,4 +52,21 @@ test('marca só vaga livre, com profissional e tipo certos, no formato do Amigo'
     assert.deepEqual([vaga.eventId, vaga.userId, vaga.duracao], [7, 102962, 90]);
     const p = montarAtendimento({ data: '2026-12-16', hora: '15:30', vaga, nome: 'Ana Lima', nascimento: '1994-07-15', phone: '5561977776666' });
     assert.deepEqual([p.start_date, p.place_id, p.event_id, p.user_id, p.patient.name, p.patient.last_name, p.patient.born, p.patient.id], ['2026-12-16 15:30', 32337, 7, 102962, 'Ana', 'Lima [MKT]', '1994-07-15', undefined]);
+});
+
+test('consulta de avaliação: marca como Consulta Estética, com o sinal pendente na observação', () => {
+    for (const p of ['consulta de avaliação', 'Avaliação estética']) assert.equal(ehConsultaAvaliacao(p), true, p);
+    for (const p of ['consulta', 'consulta ortomolecular', 'avaliação nutricional', 'consulta com a Dra. Erica', 'avaliação capilar']) assert.equal(ehConsultaAvaliacao(p), false, p);
+    const historico = [];
+    for (let i = 1; i <= 56; i++) {
+        const d = somarDias(hoje, -i);
+        historico.push(at({ start_date: `${d}T09:00:00.000Z`, end_date: `${d}T10:00:00.000Z`, agenda_event: { id: 8, name: 'Avaliação Estética' } }));
+        historico.push(at({ start_date: `${d}T10:00:00.000Z`, end_date: `${d}T11:00:00.000Z`, agenda_event: { id: 9, name: 'Consulta Estética' } }));
+    }
+    const horario = [{ aberto: false }, ...Array(5).fill({ aberto: true, abre: '08:00', fecha: '18:00' }), { aberto: true, abre: '08:00', fecha: '12:00' }];
+    const vaga = vagaExata({ historico, futuros: [at()], procedimento: 'consulta de avaliação', data: '2026-12-16', hora: '09:00', hoje, agoraMin: 540, horario });
+    assert.deepEqual([vaga.eventId, vaga.userId], [9, 102962]);
+    const base = { data: '2026-12-16', hora: '09:00', vaga, nome: 'Ana Lima', nascimento: '1994-07-15', phone: '5561977776666' };
+    assert.match(montarAtendimento({ ...base, sinalPendente: true }).observation, /^SINAL PENDENTE.*NATI/);
+    assert.doesNotMatch(montarAtendimento(base).observation, /SINAL/);
 });

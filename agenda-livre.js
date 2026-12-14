@@ -108,8 +108,8 @@ export function acharProcedimento(historico, pedido) {
     });
     if (!profissionais.length) return { motivo: 'pouco_historico' };
     const ev = eventos.get(chaves[0]);
-    for (const p of profissionais) p.id = ev.ids.get(p.nome);
-    return { nome: avaliacao ? 'Consulta de avaliação' : ev.nome, eventId: avaliacao ? null : ev.id, profissionais, precisaLaser: /depilacao/.test(chaves[0]) };
+    for (const p of profissionais) p.id = chaves.map(k => eventos.get(k).ids.get(p.nome)).find(Boolean);
+    return { nome: avaliacao ? 'Consulta de avaliação' : ev.nome, eventId: avaliacao ? eventos.get('consulta estetica')?.id || null : ev.id, profissionais, precisaLaser: /depilacao/.test(chaves[0]) };
 }
 
 function livresNoDia({ data, prof, historico, doDia, horario, agoraMin, precisaLaser }) {
