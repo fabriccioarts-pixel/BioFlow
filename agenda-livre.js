@@ -31,6 +31,18 @@ const MIN_HISTORICO = 3;                 // atendimentos passados pra confiar em
 const MIN_DIAS_DA_SEMANA = 3;            // datas distintas pra dizer que ele atende nesse dia da semana
 export const HORIZONTE_DIAS = 30;
 export const HISTORICO_DIAS = 60;
+const ESPERA_MAX_DIAS = 7;               // se o Amigo só abre muito depois do que a pessoa atende, a equipe confirma
+
+// Resposta do /calendar do Amigo -> "idProfissional|AAAA-MM-DD" -> minutos. É a lista que
+// ele aceita na marcação: fora dela devolve 400 "não está mais disponível" (visto em
+// 14/12/2026 com a Dra. Débora, cuja agenda lá só abria sexta de manhã).
+export function vagasDoAmigo(dias) {
+    const m = new Map();
+    for (const d of dias || []) for (const u of d.slotsByUser || []) {
+        m.set(`${u.user?.id}|${String(d.date).slice(0, 10)}`, (u.slots || []).map(s => paraMin(s.start)).filter(Number.isFinite));
+    }
+    return m;
+}
 
 // Dia fixo em Planaltina (a agenda de Taguatinga não mostra). 3 = quarta, 4 = quinta.
 const FORA_DE_TAGUATINGA = [
@@ -151,7 +163,7 @@ export function acharProcedimento(historico, pedido) {
 }
 
 // exato: testa só aquele minuto (a equipe combina horários como 11h20, fora da grade de 30).
-function livresNoDia({ data, prof, historico, doDia, horario, agoraMin, precisaLaser, exato = null }) {
+function livresNoDia({ data, prof, historico, doDia, horario, agoraMin, precisaLaser, exato = null, amigo = null }) {
     const dow = diaDaSemana(data), nome = norm(prof.nome);
     if (emPlanaltina(prof.nome, dow)) return [];
     const datas = new Set(historico.filter(a => a.user?.name === prof.nome && !ehBloqueio(a)).map(a => a.start_date.slice(0, 10)).filter(d => diaDaSemana(d) === dow));
@@ -174,7 +186,11 @@ function livresNoDia({ data, prof, historico, doDia, horario, agoraMin, precisaL
     ocupados.push(ALMOCO);
     const livres = [];
     const abre = paraMin(horario.abre);
-    for (let t = exato ?? abre; t >= abre && t + prof.duracao <= fecha; t += exato == null ? 30 : Infinity) {
+    // Com a lista do Amigo, os candidatos são os horários dela; sem, de 30 em 30.
+    let candidatos = amigo ? amigo.get(`${prof.id}|${data}`) || [] : exato != null ? [exato] : Array.from({ length: 48 }, (_, i) => abre + i * 30);
+    if (exato != null) candidatos = candidatos.filter(t => t === exato);
+    for (const t of candidatos) {
+        if (t < abre || t + prof.duracao > fecha) continue;
         if (agoraMin != null && t < agoraMin + ANTECEDENCIA_MIN) continue;
         if (!ocupados.some(([i, f]) => t < f && t + prof.duracao > i)) livres.push(t);
     }
@@ -202,7 +218,7 @@ function diaAberto(d, h, doDia) {
  * agoraMin: minutos desde 00:00 em Brasília; horario: 7 dias {aberto, abre, fecha}.
  * hora "HH:MM": o horário exato que o paciente pediu, testado à parte do resumo.
  */
-export function horariosLivres({ historico, futuros, procedimento, profissional, periodo, data, hora, hoje, agoraMin, horario, maxDias = 3 }) {
+export function horariosLivres({ historico, futuros, procedimento, profissional, periodo, data, hora, hoje, agoraMin, horario, amigo = null, maxDias = 3 }) {
     const proc = acharProcedimento(historico, procedimento);
     if (proc.motivo) return { encontrado: false, motivo: proc.motivo, ...(proc.opcoes ? { opcoes: proc.opcoes.slice(0, 6) } : {}) };
     const profs = soDoProfissional(proc.profissionais, profissional);
@@ -211,13 +227,13 @@ export function horariosLivres({ historico, futuros, procedimento, profissional,
     const porDia = new Map();
     for (const a of futuros) { const d = a.start_date.slice(0, 10); porDia.set(d, [...(porDia.get(d) || []), a]); }
 
-    const noDia = (d) => {
+    const noDia = (d, lista = amigo) => {
         const h = horario[diaDaSemana(d)];
         const doDia = porDia.get(d) || [];
         if (!diaAberto(d, h, doDia)) return [];
         const todos = new Set();
         for (const prof of profs) {
-            for (const t of livresNoDia({ data: d, prof, historico, doDia, horario: h, agoraMin: d === hoje ? agoraMin : null, precisaLaser: proc.precisaLaser })) todos.add(t);
+            for (const t of livresNoDia({ data: d, prof, historico, doDia, horario: h, agoraMin: d === hoje ? agoraMin : null, precisaLaser: proc.precisaLaser, amigo: lista })) todos.add(t);
         }
         return [...todos].sort((x, y) => x - y);
     };
@@ -232,6 +248,14 @@ export function horariosLivres({ historico, futuros, procedimento, profissional,
         const horarios = resumir(noDia(d), per);
         if (horarios.length) opcoes.push({ data: d, dia: nomeDoDia(d), horarios });
     }
+    // Pela rotina a pessoa atende antes, mas no Amigo a agenda não está aberta: a equipe
+    // marca por lá. Melhor do que oferecer só daqui a um mês.
+    if (amigo) {
+        let rotina = pedida || hoje;
+        while (rotina <= limite && !resumir(noDia(rotina, null), per).length) rotina = somarDias(rotina, 1);
+        if (rotina <= limite && (!opcoes.length || opcoes[0].data > somarDias(rotina, ESPERA_MAX_DIAS))) return { encontrado: false, motivo: 'agenda_a_confirmar', procedimento: proc.nome };
+    }
+    const fechadoNoAmigo = !!(amigo && pedida && !noDia(pedida).length && noDia(pedida, null).length);
     const temHora = pedida && /^\d{1,2}:\d{2}$/.test(String(hora || ''));
     return {
         encontrado: opcoes.length > 0,
@@ -241,6 +265,7 @@ export function horariosLivres({ historico, futuros, procedimento, profissional,
         ...(profissional && norm(profissional) !== 'estetica' ? { profissional: norm(profs[0].nome) === 'estetica' ? 'Dra. Cristielly' : profs[0].nome } : {}),
         ...(pedida ? { dia_pedido_tem_vaga: opcoes[0]?.data === pedida } : {}),
         ...(pedida && profs.every(p => emPlanaltina(p.nome, diaDaSemana(pedida))) ? { profissional_em_planaltina_nesse_dia: true } : {}),
+        ...(fechadoNoAmigo ? { dia_a_confirmar: true } : {}),
         ...(pedida && horario[diaDaSemana(pedida)]?.aberto && !feriadosDoAno(Number(pedida.slice(0, 4))).has(pedida) && !diaAberto(pedida, horario[diaDaSemana(pedida)], porDia.get(pedida) || []) ? { dia_a_confirmar: true } : {}),
         ...(temHora ? { hora_pedida_livre: noDia(pedida).includes(paraMin(hora)) } : {}),
         opcoes
@@ -249,7 +274,7 @@ export function horariosLivres({ historico, futuros, procedimento, profissional,
 
 // Vaga exata pra MARCAR (agenda-marcar.js): mesmas regras da consulta, com o
 // profissional e o tipo de atendimento do Amigo. null se não estiver livre.
-export function vagaExata({ historico, futuros, procedimento, profissional, data, hora, hoje, agoraMin, horario }) {
+export function vagaExata({ historico, futuros, procedimento, profissional, data, hora, hoje, agoraMin, horario, amigo = null }) {
     const proc = acharProcedimento(historico, procedimento);
     if (proc.motivo || !proc.eventId || !/^\d{4}-\d{2}-\d{2}$/.test(String(data || '')) || data < hoje || data > somarDias(hoje, HORIZONTE_DIAS)) return null;
     const doDia = futuros.filter(a => a.start_date.slice(0, 10) === data);
@@ -257,7 +282,7 @@ export function vagaExata({ historico, futuros, procedimento, profissional, data
     if (!diaAberto(data, h, doDia)) return null;
     for (const prof of soDoProfissional(proc.profissionais, profissional)) {
         if (!prof.id) continue;
-        const livres = livresNoDia({ data, prof, historico, doDia, horario: h, agoraMin: data === hoje ? agoraMin : null, precisaLaser: proc.precisaLaser, exato: paraMin(hora) });
+        const livres = livresNoDia({ data, prof, historico, doDia, horario: h, agoraMin: data === hoje ? agoraMin : null, precisaLaser: proc.precisaLaser, exato: paraMin(hora), amigo });
         if (livres.includes(paraMin(hora))) return { procedimento: proc.nome, eventId: proc.eventId, userId: prof.id, profissional: prof.nome, duracao: prof.duracao };
     }
     return null;
@@ -265,7 +290,7 @@ export function vagaExata({ historico, futuros, procedimento, profissional, data
 
 // Por que vagaExata não deu: "ocupado" só quando é verdade que aquele horário não serve.
 // Dia de Planaltina ou dia que a equipe precisa confirmar não é horário ocupado.
-export function motivoSemVaga({ historico, futuros, procedimento, profissional, data, horario }) {
+export function motivoSemVaga({ historico, futuros, procedimento, profissional, data, horario, amigo = null }) {
     const proc = acharProcedimento(historico, procedimento);
     const profs = soDoProfissional(proc.profissionais || [], profissional);
     if (!profs.length) return 'profissional_fora_da_agenda';
@@ -274,6 +299,8 @@ export function motivoSemVaga({ historico, futuros, procedimento, profissional, 
     if (profs.every(p => emPlanaltina(p.nome, dow))) return 'profissional_em_planaltina';
     const doDia = futuros.filter(a => a.start_date.slice(0, 10) === data);
     if (!diaAberto(data, h, doDia)) return 'dia_a_confirmar';
+    // Dia sem nenhum horário aberto no Amigo pra quem atende nele: a equipe confirma.
+    if (amigo && !profs.some(p => (amigo.get(`${p.id}|${data}`) || []).length)) return 'dia_a_confirmar';
     // Sem os pacientes do dia haveria vaga? Então a pessoa atende, e o horário é que não dá.
     const recados = doDia.filter(ehBloqueio);
     return profs.some(prof => livresNoDia({ data, prof, historico, doDia: recados, horario: h, agoraMin: null, precisaLaser: proc.precisaLaser }).length) ? 'horario_ocupado' : 'dia_a_confirmar';
