@@ -33,8 +33,8 @@ import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade, regiaoIncompativel, mesmaRegiaoDoCorpo } from './media-match.js';
 import { bloqueioNoHorario, horaTexto } from './agenda-bloqueio.js';
 import { montarHistorico, periodoValido } from './agenda-historico.js';
-import { ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE, PROTOCOLO_TOOL_DECLARATION, PROTOCOLO_TAXA_ATALHO, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado } from './agenda-marcar.js';
-import { acharProcedimento, horariosLivres, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
+import { quemAtende, ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE, PROTOCOLO_TOOL_DECLARATION, PROTOCOLO_TAXA_ATALHO, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado } from './agenda-marcar.js';
+import { acharProcedimento, horariosLivres, motivoSemVaga, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
@@ -2430,10 +2430,10 @@ async function lerAgendaParaIa() {
     } finally { clearTimeout(timer); }
 }
 
-async function consultarHorariosParaIa({ procedimento, unidade, periodo, data, hora }) {
+async function consultarHorariosParaIa({ procedimento, profissional, unidade, periodo, data, hora }) {
     // O Amigo só tem a agenda de Taguatinga.
     if (normalizeProcText(unidade) !== 'taguatinga') return { encontrado: false, motivo: 'unidade_sem_agenda' };
-    return horariosLivres({ ...(await lerAgendaParaIa()), procedimento, periodo, data, hora });
+    return horariosLivres({ ...(await lerAgendaParaIa()), procedimento, profissional, periodo, data, hora });
 }
 
 let _iaAgendaTabelas = false;
@@ -2479,6 +2479,8 @@ async function marcarHorarioParaIa(phone, args) {
     if (data > somarDias(agenda.hoje, HORIZONTE_DIAS)) return nao('data_alem_da_agenda');
     if (!horaFoiFalada(hora, textos.slice(0, 16).map(x => x.t))) return nao('horario_nao_combinado');
 
+    const profissional = quemAtende({ procedimento: args.procedimento, profissional: args.profissional, textos });
+
     await iaAgendaTabelas();
     // Uma marcação por vez no dia: duas conversas não pegam a mesma vaga.
     const chave = `dia:${data}`;
@@ -2499,10 +2501,11 @@ async function marcarHorarioParaIa(phone, args) {
             if (!igual) await schedNotify(`⚠️ ${dados.nome} pediu ${proc.nome} em ${diaBr(data)} às ${hora}, mas já tem ${ja.agenda_event?.name || 'um horário'} em ${diaBr(ja.start_date.slice(0, 10))} às ${ja.start_date.slice(11, 16)}. A Nati não mexeu: confira no Amigo.`, phone).catch(() => {});
             return igual ? { agendado: true, ja_estava_marcado: true, dia: diaBr(data), hora, ...(avaliacao ? { sinal_pendente: true } : {}) } : nao('ja_tem_agendamento');
         }
-        const vaga = vagaExata({ ...ag, procedimento: args.procedimento, data, hora });
+        const vaga = vagaExata({ ...ag, procedimento: args.procedimento, profissional, data, hora });
         if (!vaga) {
-            const outras = horariosLivres({ ...ag, procedimento: args.procedimento, periodo: 'qualquer', data });
-            return nao('horario_ocupado', { opcoes: outras.encontrado ? outras.opcoes : [] });
+            const motivo = motivoSemVaga({ ...ag, procedimento: args.procedimento, profissional, data });
+            const outras = horariosLivres({ ...ag, procedimento: args.procedimento, profissional, periodo: 'qualquer', data });
+            return nao(motivo, { opcoes: outras.encontrado ? outras.opcoes : [] });
         }
         if (/enfermagem/i.test(vaga.profissional)) return nao('so_com_a_equipe');
 
@@ -3237,7 +3240,7 @@ async function callGeminiForWhatsappReply(phone) {
             catch (e) { return { agendado: false, motivo: e.message }; }
         }
         if (fnCall.name === 'consultar_horarios') {
-            try { return await consultarHorariosParaIa(args); }
+            try { return await consultarHorariosParaIa({ ...args, profissional: quemAtende({ ...args, textos: (history || []).map(m => ({ dir: m.role === 'model' ? 'out' : 'in', t: (m.parts || []).map(p => p.text || '').join(' ') })) }) }); }
             catch (e) {
                 console.error('consultar_horarios:', e.message);
                 return { encontrado: false, motivo: 'erro' };

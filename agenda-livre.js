@@ -10,8 +10,10 @@
 //   inteiro: "Férias Dani" 08:00–08:20 é ausência o dia todo.
 // - "Laser em Taguatinga": o aparelho só está na unidade nesses dias (ele viaja entre
 //   as unidades). 17 das 18 depilações foram em dia com esse recado.
-// - Sábado: Dr. Julimar e Débora só atendem em Taguatinga com o recado "Atendimento
-//   Taguatinga"; "Atendimento em Goiânia" lota a agenda com pacientes de lá.
+// - Dra. Débora: quarta e quinta em Planaltina, o resto da semana em Taguatinga (regra
+//   passada pela clínica em 14/12/2026), sábado incluído, salvo recado de ausência.
+// - Sábado: Dr. Julimar só atende em Taguatinga com o recado "Atendimento Taguatinga";
+//   "Atendimento em Goiânia" lota a agenda com pacientes de lá.
 // - "Atendimentos até 12:00h" encurta o dia da clínica.
 // - O Amigo só tem a agenda de Taguatinga.
 import { ehBloqueio, minutosDoDia } from './agenda-bloqueio.js';
@@ -35,7 +37,17 @@ const FORA_DE_TAGUATINGA = [
     { nome: /julimar/, dias: [4] },
     { nome: /debora/, dias: [3, 4] }
 ];
-const SABADO_SO_COM_RECADO = /julimar|debora/;
+const SABADO_SO_COM_RECADO = /julimar/;
+// Dias garantidos em Taguatinga: não dependem de quantos atendimentos houve nesse dia da semana.
+const FIXO_EM_TAGUATINGA = [{ nome: /debora/, dias: [1, 2, 5, 6] }];
+const emPlanaltina = (nomeProf, dow) => FORA_DE_TAGUATINGA.some(f => f.nome.test(norm(nomeProf)) && f.dias.includes(dow));
+
+// "Dra. Débora" -> só ela. Sem pedido, todos que fazem o procedimento.
+function soDoProfissional(profissionais, pedido) {
+    // A Cristielly atende pela agenda "Estética" do Amigo.
+    const nomes = norm(pedido).replace(/\bcristi\w*/g, 'estetica').split(/[^a-z]+/).filter(p => p.length > 3 && p !== 'doutora' && p !== 'doutor');
+    return nomes.length ? profissionais.filter(p => nomes.some(n => norm(p.nome).split(' ').includes(n))) : profissionais;
+}
 
 // Nacionais + DF (21/04 e 30/11), com carnaval, Sexta-feira Santa e Corpus Christi.
 export function feriadosDoAno(ano) {
@@ -117,9 +129,9 @@ export function acharProcedimento(historico, pedido) {
 // exato: testa só aquele minuto (a equipe combina horários como 11h20, fora da grade de 30).
 function livresNoDia({ data, prof, historico, doDia, horario, agoraMin, precisaLaser, exato = null }) {
     const dow = diaDaSemana(data), nome = norm(prof.nome);
-    if (FORA_DE_TAGUATINGA.some(f => f.nome.test(nome) && f.dias.includes(dow))) return [];
+    if (emPlanaltina(prof.nome, dow)) return [];
     const datas = new Set(historico.filter(a => a.user?.name === prof.nome && !ehBloqueio(a)).map(a => a.start_date.slice(0, 10)).filter(d => diaDaSemana(d) === dow));
-    if (datas.size < MIN_DIAS_DA_SEMANA) return [];
+    if (datas.size < MIN_DIAS_DA_SEMANA && !FIXO_EM_TAGUATINGA.some(f => f.nome.test(nome) && f.dias.includes(dow))) return [];
     const recados = doDia.filter(ehBloqueio);
     const temRecado = (re, lista) => lista.some(a => re.test(norm(a.patient?.name)));
     const meus = recados.filter(a => a.user?.name === prof.nome);
@@ -166,9 +178,11 @@ function diaAberto(d, h, doDia) {
  * agoraMin: minutos desde 00:00 em Brasília; horario: 7 dias {aberto, abre, fecha}.
  * hora "HH:MM": o horário exato que o paciente pediu, testado à parte do resumo.
  */
-export function horariosLivres({ historico, futuros, procedimento, periodo, data, hora, hoje, agoraMin, horario, maxDias = 3 }) {
+export function horariosLivres({ historico, futuros, procedimento, profissional, periodo, data, hora, hoje, agoraMin, horario, maxDias = 3 }) {
     const proc = acharProcedimento(historico, procedimento);
     if (proc.motivo) return { encontrado: false, motivo: proc.motivo, ...(proc.opcoes ? { opcoes: proc.opcoes.slice(0, 6) } : {}) };
+    const profs = soDoProfissional(proc.profissionais, profissional);
+    if (!profs.length) return { encontrado: false, motivo: 'profissional_fora_da_agenda' };
     const per = /manh/.test(norm(periodo)) ? 'manha' : /tarde/.test(norm(periodo)) ? 'tarde' : null;
     const porDia = new Map();
     for (const a of futuros) { const d = a.start_date.slice(0, 10); porDia.set(d, [...(porDia.get(d) || []), a]); }
@@ -178,7 +192,7 @@ export function horariosLivres({ historico, futuros, procedimento, periodo, data
         const doDia = porDia.get(d) || [];
         if (!diaAberto(d, h, doDia)) return [];
         const todos = new Set();
-        for (const prof of proc.profissionais) {
+        for (const prof of profs) {
             for (const t of livresNoDia({ data: d, prof, historico, doDia, horario: h, agoraMin: d === hoje ? agoraMin : null, precisaLaser: proc.precisaLaser })) todos.add(t);
         }
         return [...todos].sort((x, y) => x - y);
@@ -200,7 +214,10 @@ export function horariosLivres({ historico, futuros, procedimento, periodo, data
         ...(opcoes.length ? {} : { motivo: 'sem_vaga' }),
         procedimento: proc.nome,
         unidade: 'Taguatinga',
+        ...(profissional && norm(profissional) !== 'estetica' ? { profissional: norm(profs[0].nome) === 'estetica' ? 'Dra. Cristielly' : profs[0].nome } : {}),
         ...(pedida ? { dia_pedido_tem_vaga: opcoes[0]?.data === pedida } : {}),
+        ...(pedida && profs.every(p => emPlanaltina(p.nome, diaDaSemana(pedida))) ? { profissional_em_planaltina_nesse_dia: true } : {}),
+        ...(pedida && horario[diaDaSemana(pedida)]?.aberto && !feriadosDoAno(Number(pedida.slice(0, 4))).has(pedida) && !diaAberto(pedida, horario[diaDaSemana(pedida)], porDia.get(pedida) || []) ? { dia_a_confirmar: true } : {}),
         ...(temHora ? { hora_pedida_livre: noDia(pedida).includes(paraMin(hora)) } : {}),
         opcoes
     };
@@ -208,18 +225,34 @@ export function horariosLivres({ historico, futuros, procedimento, periodo, data
 
 // Vaga exata pra MARCAR (agenda-marcar.js): mesmas regras da consulta, com o
 // profissional e o tipo de atendimento do Amigo. null se não estiver livre.
-export function vagaExata({ historico, futuros, procedimento, data, hora, hoje, agoraMin, horario }) {
+export function vagaExata({ historico, futuros, procedimento, profissional, data, hora, hoje, agoraMin, horario }) {
     const proc = acharProcedimento(historico, procedimento);
     if (proc.motivo || !proc.eventId || !/^\d{4}-\d{2}-\d{2}$/.test(String(data || '')) || data < hoje || data > somarDias(hoje, HORIZONTE_DIAS)) return null;
     const doDia = futuros.filter(a => a.start_date.slice(0, 10) === data);
     const h = horario[diaDaSemana(data)];
     if (!diaAberto(data, h, doDia)) return null;
-    for (const prof of proc.profissionais) {
+    for (const prof of soDoProfissional(proc.profissionais, profissional)) {
         if (!prof.id) continue;
         const livres = livresNoDia({ data, prof, historico, doDia, horario: h, agoraMin: data === hoje ? agoraMin : null, precisaLaser: proc.precisaLaser, exato: paraMin(hora) });
         if (livres.includes(paraMin(hora))) return { procedimento: proc.nome, eventId: proc.eventId, userId: prof.id, profissional: prof.nome, duracao: prof.duracao };
     }
     return null;
+}
+
+// Por que vagaExata não deu: "ocupado" só quando é verdade que aquele horário não serve.
+// Dia de Planaltina ou dia que a equipe precisa confirmar não é horário ocupado.
+export function motivoSemVaga({ historico, futuros, procedimento, profissional, data, horario }) {
+    const proc = acharProcedimento(historico, procedimento);
+    const profs = soDoProfissional(proc.profissionais || [], profissional);
+    if (!profs.length) return 'profissional_fora_da_agenda';
+    const dow = diaDaSemana(data), h = horario[dow];
+    if (!h?.aberto || feriadosDoAno(Number(data.slice(0, 4))).has(data)) return 'clinica_fechada';
+    if (profs.every(p => emPlanaltina(p.nome, dow))) return 'profissional_em_planaltina';
+    const doDia = futuros.filter(a => a.start_date.slice(0, 10) === data);
+    if (!diaAberto(data, h, doDia)) return 'dia_a_confirmar';
+    // Sem os pacientes do dia haveria vaga? Então a pessoa atende, e o horário é que não dá.
+    const recados = doDia.filter(ehBloqueio);
+    return profs.some(prof => livresNoDia({ data, prof, historico, doDia: recados, horario: h, agoraMin: null, precisaLaser: proc.precisaLaser }).length) ? 'horario_ocupado' : 'dia_a_confirmar';
 }
 
 export const HORARIOS_TOOL_DECLARATION = {
@@ -230,6 +263,7 @@ export const HORARIOS_TOOL_DECLARATION = {
         properties: {
             procedimento: { type: 'STRING', description: 'O que vai ser agendado, ex.: "limpeza de pele", "depilação a laser", "botox". Se o procedimento precisa de consulta de avaliação antes (você informou o valor da consulta, e não o do procedimento), mande "consulta de avaliação".' },
             unidade: { type: 'STRING', enum: ['taguatinga', 'planaltina'], description: 'Unidade que o paciente escolheu.' },
+            profissional: { type: 'STRING', description: 'Só quando o paciente pediu um profissional, ou a conversa já combinou com quem é (ex.: "Dra. Débora"). Senão, não mande.' },
             periodo: { type: 'STRING', enum: ['manha', 'tarde', 'qualquer'], description: 'Período que o paciente prefere.' },
             data: { type: 'STRING', description: 'Opcional, AAAA-MM-DD: o dia que o paciente pediu (ou o primeiro dia a partir do qual ele pode).' },
             hora: { type: 'STRING', description: 'Opcional, HH:MM: a hora exata que o paciente pediu. Só junto com data.' }
@@ -247,6 +281,9 @@ AGENDA (ferramenta consultar_horarios — vale mais que qualquer instrução aci
 - Em TAGUATINGA, quando o paciente responder o período, disser um dia ou perguntar se tem horário (e o valor já foi informado), NÃO faça o handoff ainda: chame consultar_horarios e ofereça 2 ou 3 opções do que ela devolver, numa frase, terminando com uma pergunta. Exemplo de formato (os horários aqui são inventados): "Pra limpeza de pele à tarde, tenho quarta (dia 16) às 14h ou às 16h. Qual fica melhor pra você?"
 - Só cite dia e horário que a ferramenta devolveu NESTA resposta. Nunca calcule, arredonde ou deduza outro. Se o paciente quiser outro dia ou horário, consulte de novo com data (e hora, se ele disse). Se dia_pedido_tem_vaga ou hora_pedida_livre for false, diga que esse não está disponível e ofereça as opções devolvidas.
 - Se ele só perguntou se tem vaga e o valor ainda não foi informado, siga a ordem: valor primeiro.
-- Não diga o nome do profissional nem a duração.
+- Não diga o nome do profissional (a não ser que o paciente tenha pedido um) nem a duração.
+- QUEM ATENDE em Taguatinga: os PROTOCOLOS PRÓPRIOS da clínica (Harmone Bee, Porcelain Bee, Remove Bee, Lips Bee e outros "Bee"), a HARMONIZAÇÃO FACIAL, a PERFILOPLASTIA e o PREENCHIMENTO LABIAL são com a Dra. Débora, inclusive a consulta de avaliação deles: nesses casos mande profissional "Dra. Débora" e, se citar quem atende, diga só ela. A Dra. Cristielly faz botox, limpeza de pele, bioestimulador e a estética mais básica. Depilação a laser é na agenda da Estética: não prometa com quem vai ser. Fora desses da Dra. Débora, não escolha por conta própria: só mande profissional se o paciente pedir.
+- PROFISSIONAL: se o paciente pediu alguém (ex.: "quero com a Dra. Débora") ou a conversa já combinou com quem é, mande profissional em TODAS as consultas e na marcação. A Dra. Débora atende em PLANALTINA na quarta e na quinta, e em TAGUATINGA nos outros dias (segunda, terça, sexta e sábado de manhã). Se vier profissional_em_planaltina_nesse_dia: true, não diga que está ocupado: explique que nesse dia ela atende em Planaltina, ofereça as opções de Taguatinga devolvidas e pergunte qual prefere. Se ele preferir ser atendido em Planaltina, faça o handoff.
+- dia_a_confirmar: true: esse dia depende de confirmação. Não diga que está ocupado ou sem vaga; ofereça as opções devolvidas ou, se ele só puder nesse dia, diga que vai confirmar e faça o handoff.
 - Quando o paciente ESCOLHER um horário que você ofereceu (ou que veio com hora_pedida_livre: true), aí sim é o handoff: repita o dia e a hora e peça um minutinho pra confirmar (se for consulta com sinal, explique o sinal e chame enviar_pix como nas regras acima), e na ÚLTIMA linha, sozinha, QUALIFICADO_SILENCIO. Você NÃO marca: nunca diga "agendado", "marcado", "reservado" ou "confirmado". Ex.: "Perfeito! Quarta (dia 16) às 14h, então. Me dá só um minutinho que já confirmo pra você 😊"
 - PLANALTINA-DF, ferramenta com encontrado: false, paciente que não gostou de nenhuma opção depois de duas consultas, ou pergunta sobre um agendamento que já existe: não ofereça horário nem diga que não há vaga; faça o handoff de antes (um minutinho pra ver os horários + QUALIFICADO_SILENCIO). Se vier motivo "ambiguo", pergunte qual das opções ele quer.`;
