@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=75">
+    <link rel="stylesheet" href="style.css?v=76">
     <script src="theme.js?v=7"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -468,6 +468,9 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
             </button>
             <button class="tab-btn" onclick="switchTab('procedimentos')" id="tab-procedimentos" title="Procedimentos da clínica e os valores que a IA pode informar">
                 <i class="fa-solid fa-tags"></i> Procedimentos
+            </button>
+            <button class="tab-btn" onclick="switchTab('suplementos')" id="tab-suplementos" title="Busca de suplementos: para que serve, composição e valor">
+                <i class="fa-solid fa-capsules"></i> Suplementos
             </button>
             <button class="tab-btn" onclick="switchTab('cerebro')" id="tab-cerebro" title="Segundo Cérebro: notas da clínica que a IA consulta">
                 <i class="fa-solid fa-brain"></i> Segundo Cérebro
@@ -2648,6 +2651,22 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     </main>
 
     <!-- ABA: PROCEDIMENTOS (valores que a IA pode informar) -->
+    <main class="relacionamento" id="view-suplementos"
+        style="display: none; padding: 2rem; flex-grow: 1; flex-direction: column;">
+        <div class="sup" id="sup">
+            <h2>Suplementos</h2>
+            <div class="sup-campo" role="search">
+                <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                <input type="text" id="sup-q" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-label="Buscar suplemento"
+                    placeholder="Nome, ingrediente ou o que a pessoa sente">
+                <button type="button" id="sup-limpar" aria-label="Limpar a busca" hidden><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+            </div>
+            <div class="sup-assuntos" id="sup-assuntos" role="group" aria-label="Assuntos"></div>
+            <p class="sup-resumo" id="sup-resumo" role="status"></p>
+            <div id="sup-lista"></div>
+        </div>
+    </main>
+
     <main class="relacionamento" id="view-procedimentos"
         style="display: none; padding: 2rem; flex-grow: 1; flex-direction: column;">
 
@@ -5957,7 +5976,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.min.js"></script>
     <script src="wa_chat_logic.js?v=65"></script>
     <script src="disparo-lista.js?v=1"></script>
-    <script src="app.js?v=63"></script>
+    <script src="app.js?v=64"></script>
     <script src="hoje.js?v=1"></script>
     <script src="procedimentos.js?v=2"></script>
     <script src="precos-agenda.js?v=1"></script>
@@ -5965,6 +5984,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="flows.js?v=25"></script>
     <script src="agente.js?v=2"></script>
     <script src="agendamentos.js?v=5"></script>
+    <script type="module" src="suplementos.js?v=1"></script>
 
     <!-- Menu Flutuante Global de Ações da Mensagem -->
     <!-- Menu de Contexto (botão direito) das conversas: não lido, favorito, fixar, arquivar -->
