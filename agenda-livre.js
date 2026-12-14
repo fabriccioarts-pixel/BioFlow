@@ -80,7 +80,8 @@ export function acharProcedimento(historico, pedido) {
         if (!nome || ehBloqueio(a) || /\bretorno\b|\bonline\b/.test(norm(nome))) continue;
         const dur = minutosDoDia(a.end_date) - minutosDoDia(a.start_date);
         if (!(dur > 0) || !a.user?.name) continue;
-        const ev = eventos.get(norm(nome)) || { nome, profs: new Map() };
+        const ev = eventos.get(norm(nome)) || { nome, id: a.agenda_event.id, profs: new Map(), ids: new Map() };
+        ev.ids.set(a.user.name, a.user.id);
         ev.profs.set(a.user.name, [...(ev.profs.get(a.user.name) || []), dur]);
         eventos.set(norm(nome), ev);
     }
@@ -106,7 +107,9 @@ export function acharProcedimento(historico, pedido) {
         return { nome, duracao: ds[Math.floor(ds.length / 2)] };
     });
     if (!profissionais.length) return { motivo: 'pouco_historico' };
-    return { nome: avaliacao ? 'Consulta de avaliação' : eventos.get(chaves[0]).nome, profissionais, precisaLaser: /depilacao/.test(chaves[0]) };
+    const ev = eventos.get(chaves[0]);
+    for (const p of profissionais) p.id = ev.ids.get(p.nome);
+    return { nome: avaliacao ? 'Consulta de avaliação' : ev.nome, eventId: avaliacao ? null : ev.id, profissionais, precisaLaser: /depilacao/.test(chaves[0]) };
 }
 
 function livresNoDia({ data, prof, historico, doDia, horario, agoraMin, precisaLaser }) {
@@ -146,6 +149,14 @@ function resumir(mins, periodo) {
     return [...(periodo === 'tarde' ? [] : manha), ...(periodo === 'manha' ? [] : tarde)].map(hhmm);
 }
 
+function diaAberto(d, h, doDia) {
+    if (!h?.aberto || feriadosDoAno(Number(d.slice(0, 4))).has(d)) return false;
+    // Dia sem nenhum paciente marcado aqui pode ser recesso: a equipe confirma. Quem
+    // está em Goiânia ou ausente não conta (26/12/2026: 17 marcados, todos de Goiânia).
+    const fora = new Set(doDia.filter(a => ehBloqueio(a) && lerRecado(a).tipo === 'ausente').map(a => a.user?.name));
+    return doDia.some(a => !ehBloqueio(a) && !fora.has(a.user?.name));
+}
+
 /**
  * historico / futuros: atendimentos do Amigo sem cancelados. hoje "AAAA-MM-DD";
  * agoraMin: minutos desde 00:00 em Brasília; horario: 7 dias {aberto, abre, fecha}.
@@ -161,11 +172,7 @@ export function horariosLivres({ historico, futuros, procedimento, periodo, data
     const noDia = (d) => {
         const h = horario[diaDaSemana(d)];
         const doDia = porDia.get(d) || [];
-        if (!h?.aberto || feriadosDoAno(Number(d.slice(0, 4))).has(d)) return [];
-        // Dia sem nenhum paciente marcado aqui pode ser recesso: a equipe confirma. Quem
-        // está em Goiânia ou ausente não conta (26/12/2026: 17 marcados, todos de Goiânia).
-        const fora = new Set(doDia.filter(a => ehBloqueio(a) && lerRecado(a).tipo === 'ausente').map(a => a.user?.name));
-        if (!doDia.some(a => !ehBloqueio(a) && !fora.has(a.user?.name))) return [];
+        if (!diaAberto(d, h, doDia)) return [];
         const todos = new Set();
         for (const prof of proc.profissionais) {
             for (const t of livresNoDia({ data: d, prof, historico, doDia, horario: h, agoraMin: d === hoje ? agoraMin : null, precisaLaser: proc.precisaLaser })) todos.add(t);
@@ -191,6 +198,22 @@ export function horariosLivres({ historico, futuros, procedimento, periodo, data
         ...(temHora ? { hora_pedida_livre: noDia(pedida).includes(paraMin(hora)) } : {}),
         opcoes
     };
+}
+
+// Vaga exata pra MARCAR (agenda-marcar.js): mesmas regras da consulta, com o
+// profissional e o tipo de atendimento do Amigo. null se não estiver livre.
+export function vagaExata({ historico, futuros, procedimento, data, hora, hoje, agoraMin, horario }) {
+    const proc = acharProcedimento(historico, procedimento);
+    if (proc.motivo || !proc.eventId || !/^\d{4}-\d{2}-\d{2}$/.test(String(data || '')) || data < hoje || data > somarDias(hoje, HORIZONTE_DIAS)) return null;
+    const doDia = futuros.filter(a => a.start_date.slice(0, 10) === data);
+    const h = horario[diaDaSemana(data)];
+    if (!diaAberto(data, h, doDia)) return null;
+    for (const prof of proc.profissionais) {
+        if (!prof.id) continue;
+        const livres = livresNoDia({ data, prof, historico, doDia, horario: h, agoraMin: data === hoje ? agoraMin : null, precisaLaser: proc.precisaLaser });
+        if (livres.includes(paraMin(hora))) return { procedimento: proc.nome, eventId: proc.eventId, userId: prof.id, profissional: prof.nome, duracao: prof.duracao };
+    }
+    return null;
 }
 
 export const HORARIOS_TOOL_DECLARATION = {

@@ -12261,3 +12261,23 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 .agenda-bloqueio .agenda-bloqueio-tempo i { font-size: 0.7rem; }
 .agenda-bloqueio strong { display: block; font-size: 0.78rem; color: var(--text-main); margin-top: 1px; }
 .agenda-bloqueio .agenda-bloqueio-motivo { display: block; font-size: 0.68rem; opacity: 0.85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* === Aba Agendamentos (agendamentos.js) === */
+.agh-topo { margin-bottom: 1.25rem; }
+.agh-topo h2 { font-size: 1.5rem; }
+.agh-topo p { color: var(--text-muted); margin-top: 0.35rem; }
+.agh-filtros { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: flex-end; }
+.agh-filtros .form-group { flex: 0 1 220px; margin: 0; }
+.agh-filtros .agh-busca { flex: 1 1 240px; }
+.agh-resumo { color: var(--text-muted); margin: 1rem 0 0.75rem; min-height: 1.4em; }
+.agh-tabela td { vertical-align: top; }
+.agh-tabela td small { display: block; color: var(--text-muted); margin-top: 0.15rem; }
+.agh-tabela td:first-child, .agh-tag, .agh-status, .agh-conversa { white-space: nowrap; }
+.agh-vazio { text-align: center !important; padding: 2rem !important; color: var(--text-muted); }
+.agh-fraco { color: var(--text-muted); }
+.agh-tag { font-weight: 600; }
+.agh-nati { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.2rem 0.55rem; border-radius: 6px; background: var(--accent-purple-tint); color: var(--accent-purple); }
+.agh-status { font-weight: 600; }
+.agh-st-done, .agh-st-confirmed, .agh-st-arrived, .agh-st-in_attendance { color: var(--accent-success); }
+.agh-st-missed, .agh-st-canceled, .agh-st-removido { color: var(--accent-danger); }
+.agh-st-rescheduled { color: var(--accent-warning); }
