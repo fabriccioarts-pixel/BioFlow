@@ -14,6 +14,15 @@ export function foneCanonico(tel) {
     return d.length >= 10 ? d.slice(0, 2) + d.slice(-8) : '';
 }
 
+// Telefone como o Amigo guarda: DDD + 9 + número, sem o 55. O WhatsApp manda celular de
+// DF sem o 9 ("556196351852" -> "61996351852").
+export function telefoneAmigo(tel) {
+    let d = String(tel || '').replace(/\D/g, '');
+    if (d.length > 11 && d.startsWith('55')) d = d.slice(2);
+    return d.length === 10 && /[6-9]/.test(d[2]) ? d.slice(0, 2) + '9' + d.slice(2) : d;
+}
+export const mesmoPrimeiroNome = (a, b) => !!norm(a) && norm(a).split(' ')[0] === norm(b).split(' ')[0];
+
 // textos: o que o PACIENTE escreveu. Devolve { ok, nome, nascimento } ou { ok: false, motivo }.
 export function validarDadosPaciente({ nome, nascimento, textos, hoje }) {
     const tudo = (textos || []).map(norm).join(' \n ');
@@ -86,7 +95,9 @@ export function pacienteExistente(atendimentos, phone, nome) {
     return a ? a.patient.id : null;
 }
 
-// Aparece na observação do atendimento dentro do Amigo. Sem emoji: campo de outro sistema.
+// Enviado como "observation", mas a API do Amigo NÃO tem esse campo e ignora (visto em
+// 14/12/2026: lá aparece o texto padrão da integração). Quem marcou e o sinal pendente
+// ficam na aba Agendamentos e no aviso do CRM. Mantido caso o Amigo passe a aceitar.
 export const OBSERVACAO_NATI = 'AGENDADO PELA NATI (IA) - WhatsApp / CRM';
 export const OBSERVACAO_SINAL = 'SINAL PENDENTE (conferir o Pix)';
 
@@ -118,21 +129,18 @@ export function quemAtende({ procedimento, profissional, textos }) {
 
 // Mesmo formato do /api/agendar (tela da equipe).
 export function montarAtendimento({ data, hora, vaga, nome, nascimento, phone, pacienteId, sinalPendente = false, placeId = 32337 }) {
-    const [primeiro, ...resto] = nome.split(' ');
-    const fone = String(phone || '').replace(/\D/g, '');
+    const fone = telefoneAmigo(phone);
     return {
         start_date: `${data} ${hora}`,
         place_id: placeId,
         event_id: vaga.eventId,
         user_id: vaga.userId,
         observation: sinalPendente ? `${OBSERVACAO_SINAL} - ${OBSERVACAO_NATI}` : OBSERVACAO_NATI,
-        patient: {
-            ...(pacienteId ? { id: pacienteId } : {}),
-            name: primeiro,
-            last_name: pacienteId ? resto.join(' ') : `${resto.join(' ')} [MKT]`,
-            cellphone: fone, contact_cellphone: fone, phone: fone,
-            born: nascimento, email: ''
-        }
+        // Já tem cadastro: só o id, sem mexer nos dados dele. Novo: nome inteiro em "name"
+        // (o Amigo não tem campo de sobrenome e ignora "last_name").
+        ...(pacienteId ? { patient_id: pacienteId } : {
+            patient: { name: nome, cellphone: fone, contact_cellphone: fone, phone: fone, born: nascimento, email: '' }
+        })
     };
 }
 

@@ -55,7 +55,7 @@
             return;
         }
         const quem = (i) => i.por === 'nati'
-            ? `<span class="agh-tag agh-nati"><i class="fa-solid fa-robot" aria-hidden="true"></i> Nati (IA)</span>${marcadoEm(i.marcado_em) ? `<small>marcou em ${marcadoEm(i.marcado_em)}</small>` : ''}`
+            ? `<span class="agh-tag agh-nati"><i class="fa-solid fa-robot" aria-hidden="true"></i> Nati (IA)</span>${marcadoEm(i.marcado_em) ? `<small>marcou em ${marcadoEm(i.marcado_em)}</small>` : ''}${i.conferir_pix ? '<small><strong>Taxa de reserva: conferir o Pix</strong></small>' : ''}`
             : i.por === 'crm' ? `<span class="agh-tag">${escapeHtml(i.por_nome)}</span><small>pelo CRM</small>` : '<span class="agh-fraco">Direto no Amigo</span>';
         el('list-agendamentos').innerHTML = lista.slice(0, MAX_LINHAS).map(i => { const c = `var(--agenda-${corDoProcedimento(i.procedimento || 'Procedimento')}`; return `<tr class="agh-card${i.status === 'canceled' || i.status === 'removido' ? ' agh-fora' : ''}" style="--c-bg: ${c}-bg); --c-bd: ${c}-border-strong); --c-tx: ${c}-text)">
             <td><strong>${br(i.data)}</strong><small>${escapeHtml(i.hora)}</small></td>
