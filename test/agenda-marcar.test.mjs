@@ -73,7 +73,7 @@ test('consulta de avaliação: marca como Consulta Estética, com o sinal penden
 });
 
 test('taxa de reserva: cobra só depois do horário, com remarcação e devolução', () => {
-    for (const re of [/a cobrança vem só DEPOIS/, /procura está alta/, /não paga de novo/, /devolve o valor/, /Nunca invente número de vagas/]) assert.match(WHATSAPP_AI_TAXA_RESERVA_RULE, re);
+    for (const re of [/a cobrança vem só DEPOIS/, /procura está alta/, /até 24 horas antes do horário que não paga de novo/, /devolve o valor/, /Nunca invente número de vagas/]) assert.match(WHATSAPP_AI_TAXA_RESERVA_RULE, re);
     const api = fs.readFileSync(new URL('../api-server.js', import.meta.url), 'utf8');
     assert.match(api, /args\.tipo === 'sinal' && !agendou\?\.sinal_pendente && !jaAgendado\.avaliacao/);
 });
