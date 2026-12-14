@@ -32,7 +32,9 @@ import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, li
 import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade, regiaoIncompativel, mesmaRegiaoDoCorpo } from './media-match.js';
 import { bloqueioNoHorario, horaTexto } from './agenda-bloqueio.js';
-import { horariosLivres, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
+import { montarHistorico, periodoValido } from './agenda-historico.js';
+import { validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE } from './agenda-marcar.js';
+import { horariosLivres, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
@@ -2096,6 +2098,14 @@ async function getWhatsappAiAgendaEnabled() {
     } catch (e) { return false; }
 }
 
+// Marcar o horário no Amigo: opt-in separado, e só vale com a consulta ligada.
+async function getWhatsappAiAgendarEnabled() {
+    try {
+        const rows = await queryD1("SELECT value FROM crm_settings WHERE key = 'whatsapp_ai_agendar'");
+        return !!(rows && rows[0] && rows[0].value === '1');
+    } catch (e) { return false; }
+}
+
 const AI_MAX_IMAGES = 2;                       // quantas imagens recentes o agente enxerga
 const AI_MAX_AUDIOS = 1;                       // só a nota de voz mais recente — custa mais token
 const AI_IMG_MAX_BYTES = 5 * 1024 * 1024;
@@ -2397,9 +2407,7 @@ async function amigoFreeSlotsForProcedure(dateStr, procedimentoPedido, unidadeId
 // Horários livres pra Nati oferecer. O histórico (quem faz o quê, duração, dias em que
 // cada um atende) muda devagar e fica em memória por 1h; o futuro é sempre lido na hora.
 let agendaHistoricoCache = null; // { dia, at, rows }
-async function consultarHorariosParaIa({ procedimento, unidade, periodo, data, hora }) {
-    // O Amigo só tem a agenda de Taguatinga.
-    if (normalizeProcText(unidade) !== 'taguatinga') return { encontrado: false, motivo: 'unidade_sem_agenda' };
+async function lerAgendaParaIa() {
     const agora = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
         timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
     }).formatToParts(new Date()).map(p => [p.type, p.value]));
@@ -2414,8 +2422,133 @@ async function consultarHorariosParaIa({ procedimento, unidade, periodo, data, h
             getHorarioAtendimento()
         ])]);
         if (!cacheOk) agendaHistoricoCache = { dia: hoje, at: Date.now(), rows: historico };
-        return horariosLivres({ historico, futuros, procedimento, periodo, data, hora, hoje, agoraMin: Number(agora.hour) * 60 + Number(agora.minute), horario });
+        return { historico, futuros, hoje, agoraMin: Number(agora.hour) * 60 + Number(agora.minute), horario };
     } finally { clearTimeout(timer); }
+}
+
+async function consultarHorariosParaIa({ procedimento, unidade, periodo, data, hora }) {
+    // O Amigo só tem a agenda de Taguatinga.
+    if (normalizeProcText(unidade) !== 'taguatinga') return { encontrado: false, motivo: 'unidade_sem_agenda' };
+    return horariosLivres({ ...(await lerAgendaParaIa()), procedimento, periodo, data, hora });
+}
+
+let _iaAgendaTabelas = false;
+async function iaAgendaTabelas() {
+    if (_iaAgendaTabelas) return;
+    await queryD1(`CREATE TABLE IF NOT EXISTS ia_agendamentos (
+        attendance_id TEXT PRIMARY KEY, lead_id TEXT, phone TEXT NOT NULL, data TEXT NOT NULL, hora TEXT NOT NULL,
+        procedimento TEXT, profissional TEXT, nome TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`);
+    await queryD1('CREATE INDEX IF NOT EXISTS idx_ia_agendamentos_phone ON ia_agendamentos (phone, data)');
+    await queryD1('CREATE TABLE IF NOT EXISTS ia_agenda_travas (chave TEXT PRIMARY KEY, criado_em DATETIME DEFAULT CURRENT_TIMESTAMP)');
+    _iaAgendaTabelas = true;
+}
+
+const diaBr = (data) => new Date(`${data}T12:00:00Z`).toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', timeZone: 'UTC' });
+
+// Marca de verdade no Amigo. Tudo que o modelo manda é reconferido aqui (ver
+// agenda-marcar.js); sem certeza, devolve agendado: false e a equipe assume.
+async function marcarHorarioParaIa(phone, args) {
+    const nao = (motivo, extra = {}) => ({ agendado: false, motivo, ...extra });
+    const data = String(args.data || '').trim();
+    const hora = String(args.hora || '').trim().padStart(5, '0');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(data) || !/^\d{2}:\d{2}$/.test(hora)) return nao('horario_invalido');
+
+    // Só o que tem valor liberado na tabela. Avaliação depende do sinal conferido
+    // pela equipe; injetável depende de prescrição.
+    const preco = await consultarPrecoParaIa(args.procedimento);
+    if (!preco || preco.encontrado !== true || preco.valor_autorizado === false || preco.soroterapia || preco.consulta_avaliacao) return nao('so_com_a_equipe');
+
+    const v = phoneVariants(phone);
+    const msgs = await queryD1(`SELECT direction, message FROM wa_messages WHERE phone IN (${v.map(() => '?').join(', ')}) ORDER BY timestamp DESC, rowid DESC LIMIT 40`, v);
+    const textos = (msgs || []).map(m => ({ dir: m.direction, t: String(m.message || '') }));
+    const agenda = await lerAgendaParaIa();
+    const dados = validarDadosPaciente({ nome: args.nome_completo, nascimento: args.nascimento, textos: textos.filter(x => x.dir === 'in').map(x => x.t), hoje: agenda.hoje });
+    if (!dados.ok) return nao(dados.motivo);
+    if (!horaFoiFalada(hora, textos.slice(0, 16).map(x => x.t))) return nao('horario_nao_combinado');
+
+    await iaAgendaTabelas();
+    // Uma marcação por vez no dia: duas conversas não pegam a mesma vaga.
+    const chave = `dia:${data}`;
+    await queryD1("DELETE FROM ia_agenda_travas WHERE criado_em < datetime('now', '-2 minutes')");
+    let dono = false;
+    for (let i = 0; i < 6 && !dono; i++) {
+        if (i) await new Promise(r => setTimeout(r, 1500));
+        const c = await queryD1Meta('INSERT OR IGNORE INTO ia_agenda_travas (chave) VALUES (?)', [chave]);
+        dono = !!(c && c.meta && c.meta.changes);
+    }
+    if (!dono) return nao('erro');
+    try {
+        // Relê DEPOIS da trava: o que foi marcado enquanto esperava já aparece.
+        const ag = await lerAgendaParaIa();
+        const ja = agendamentoDoFone(ag.futuros, phone);
+        if (ja) {
+            const igual = ja.start_date.slice(0, 16) === `${data}T${hora}`;
+            return igual ? { agendado: true, ja_estava_marcado: true, dia: diaBr(data), hora } : nao('ja_tem_agendamento');
+        }
+        const vaga = vagaExata({ ...ag, procedimento: args.procedimento, data, hora });
+        if (!vaga) {
+            const outras = horariosLivres({ ...ag, procedimento: args.procedimento, periodo: 'qualquer', data });
+            return nao('horario_ocupado', { opcoes: outras.encontrado ? outras.opcoes : [] });
+        }
+        if (/enfermagem/i.test(vaga.profissional)) return nao('so_com_a_equipe');
+
+        const token = await getAmigoToken();
+        const corpo = montarAtendimento({ data, hora, vaga, nome: dados.nome, nascimento: dados.nascimento, phone, pacienteId: pacienteExistente([...ag.futuros, ...ag.historico], phone, dados.nome) });
+        const r = await fetch('https://amigobot-api.amigoapp.com.br/attendances', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify(corpo), signal: AbortSignal.timeout(15000)
+        }).catch(e => ({ ok: false, status: e.name, json: async () => ({}) }));
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) console.error('agendar_horario: Amigo respondeu', r.status, JSON.stringify(j).slice(0, 300));
+
+        // Confere lendo a agenda de novo: só diz "agendado" se o horário está lá (cobre
+        // também a resposta que se perdeu depois de o Amigo gravar).
+        const doDia = await amigoAttendancesRange(data, data);
+        const criado = agendamentoDoFone(doDia.filter(a => a.start_date.slice(0, 16) === `${data}T${hora}`), phone);
+        const nomeNotif = dados.nome;
+        if (!criado) {
+            if (r.ok) await schedNotify(`⚠️ Nati tentou marcar ${nomeNotif} (${vaga.procedimento}) em ${diaBr(data)} às ${hora}, mas não achei na agenda. Confira no Amigo.`, phone).catch(() => {});
+            return nao('erro');
+        }
+        const encavalou = doDia.some(a => String(a.id) !== String(criado.id) && a.user?.name === vaga.profissional
+            && a.start_date < criado.end_date && a.end_date > criado.start_date);
+
+        // Daqui pra baixo o horário JÁ está marcado: nada pode derrubar a confirmação.
+        try {
+            const lead = await schedLeadForPhone(phone);
+            const quando = `${diaBr(data)} às ${hora}`;
+            await queryD1('INSERT OR IGNORE INTO ia_agendamentos (attendance_id, lead_id, phone, data, hora, procedimento, profissional, nome) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                [String(criado.id), lead?.id || null, phone, data, hora, vaga.procedimento, vaga.profissional, dados.nome]);
+            await schedNotify(`📅 Nati agendou ${nomeNotif}: ${vaga.procedimento}, ${quando} (${vaga.profissional})${encavalou ? ' ⚠️ encosta em outro atendimento, confira no Amigo' : ''}`, phone);
+            if (lead?.id) {
+                await queryD1(`INSERT INTO agendamentos_financeiro (lead_id, data_agendamento, nome_paciente, procedimento, unidade, origem, valor_primario, valor_secundario, status_pagamento, agendado_por, attendance_id)
+                    VALUES (?, ?, ?, ?, ?, ?, '', '', 'Pendente', 'Nati (IA)', ?)`,
+                    [lead.id, `${data} ${hora}`, dados.nome, vaga.procedimento, 'Taguatinga', 'WhatsApp', String(criado.id)]);
+                await queryD1("UPDATE leads SET born = COALESCE(NULLIF(born, ''), ?), notas = COALESCE(NULLIF(notas, '') || char(10), '') || ? WHERE id = ?",
+                    [dados.nascimento, `📅 Nati agendou ${vaga.procedimento} em ${quando} (${dados.nome}).`, lead.id]);
+                logLeadEvent(lead.id, 'agendado_ia', 'ia', `${quando} · ${vaga.procedimento}`);
+                // Mover pra "Agendado", evento Schedule e lembrete: a leitura da agenda do
+                // Amigo (apptReminderSync, a cada 15 min) já faz pra qualquer agendamento.
+                await fireCapiForLead(lead.id, 'Lead').catch(() => {});
+            }
+        } catch (e) { console.error('agendar_horario: marcado, mas falhou o registro no CRM:', e.message); }
+        return { agendado: true, procedimento: vaga.procedimento, dia: diaBr(data), hora, unidade: 'Taguatinga' };
+    } finally {
+        await queryD1('DELETE FROM ia_agenda_travas WHERE chave = ?', [chave]).catch(() => {});
+    }
+}
+
+// Lembra ao modelo o que ele já marcou: se a confirmação foi cancelada no meio (o
+// paciente mandou outra mensagem), a próxima resposta confirma em vez de marcar de novo.
+async function agendamentoIaContexto(phone) {
+    try {
+        await iaAgendaTabelas();
+        const v = phoneVariants(phone);
+        const rows = await queryD1(`SELECT data, hora, procedimento FROM ia_agendamentos WHERE phone IN (${v.map(() => '?').join(', ')}) AND data >= ? ORDER BY created_at DESC LIMIT 1`,
+            [...v, new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })]);
+        const a = rows && rows[0];
+        return a ? `\n\n[JÁ AGENDADO POR VOCÊ] ${a.procedimento}, ${diaBr(a.data)} às ${a.hora}, Taguatinga. Não marque de novo nem ofereça horários pra isso. Se no histórico você ainda não confirmou esse horário ao paciente, confirme agora. Se ele quiser mudar ou cancelar, faça o handoff com QUALIFICADO_SILENCIO.` : '';
+    } catch (e) { return ''; }
 }
 
 const AGENDA_TOOL_DECLARATION = {
@@ -3004,6 +3137,7 @@ async function callGeminiForWhatsappReply(phone) {
     // (contexto editável) e "termine com o próximo passo" (modo vendas).
     const pixAtivo = !!(await getPixConfig());
     const agendaAtiva = await getWhatsappAiAgendaEnabled();
+    const agendarAtivo = agendaAtiva && await getWhatsappAiAgendarEnabled();
     const valorRule = valorAntesDeAgendarRule({ temFerramentaPreco: precoAtivo, temFerramentaFoto: mediaEnabled, temFerramentaPix: pixAtivo });
     // DDD depois das regras de valor: vale sobre o "você é de Brasília ou região?" do contexto.
     const pixRule = pixAtivo ? whatsappAiPixRule({ sinalValor: CONSULTA_AVALIACAO.valor, abatimento: CONSULTA_AVALIACAO.abatimento }) : '';
@@ -3011,7 +3145,8 @@ async function callGeminiForWhatsappReply(phone) {
         + WHATSAPP_AI_NAO_REPETIR_RULE + perguntaPendenteRule(historyMeta.rows)
         // Fatos: no fim, pra pesar mais que os exemplos do contexto (ver ia-fatos.js).
         + WHATSAPP_AI_FATOS_RULE
-        + (agendaAtiva ? WHATSAPP_AI_HORARIOS_RULE : '');
+        + (agendaAtiva ? WHATSAPP_AI_HORARIOS_RULE : '')
+        + (agendarAtivo ? WHATSAPP_AI_AGENDAR_RULE + await agendamentoIaContexto(phone) : '');
 
     const body = {
         systemInstruction: { parts: [{ text: systemPrompt }] },
@@ -3023,7 +3158,8 @@ async function callGeminiForWhatsappReply(phone) {
         ...(mediaEnabled ? [MEDIA_TOOL_DECLARATION] : []),
         ...(precoAtivo ? [PRECO_TOOL_DECLARATION] : []),
         ...(pixAtivo ? [PIX_TOOL_DECLARATION] : []),
-        ...(agendaAtiva ? [HORARIOS_TOOL_DECLARATION] : [])
+        ...(agendaAtiva ? [HORARIOS_TOOL_DECLARATION] : []),
+        ...(agendarAtivo ? [AGENDAR_TOOL_DECLARATION] : [])
     ] }];
 
     const call = async (b) => {
@@ -3040,6 +3176,7 @@ async function callGeminiForWhatsappReply(phone) {
     // Roda UMA ferramenta e devolve o que o modelo recebe de volta.
     let mediaId = null;
     let pixPedido = null;
+    let agendou = null;
     const rodarFerramenta = async (fnCall) => {
         const args = fnCall.args || {};
         if (fnCall.name === 'enviar_pix') {
@@ -3069,6 +3206,18 @@ async function callGeminiForWhatsappReply(phone) {
             catch (e) {
                 console.error('consultar_horarios:', e.message);
                 return { encontrado: false, motivo: 'erro' };
+            }
+        }
+        if (fnCall.name === 'agendar_horario' && agendarAtivo) {
+            if (agendou) return agendou;
+            try {
+                const r = await marcarHorarioParaIa(phone, args);
+                if (r.agendado) agendou = r;
+                else console.log(`IA: agendar_horario recusado (${r.motivo}) pra ${phone}`);
+                return r;
+            } catch (e) {
+                console.error('agendar_horario:', e.message);
+                return { agendado: false, motivo: 'erro' };
             }
         }
         if (fnCall.name === 'consultar_preco') {
@@ -3102,11 +3251,18 @@ async function callGeminiForWhatsappReply(phone) {
     const AI_MAX_TOOL_ROUNDS = 4;
     let conversa = history;
     for (let rodada = 0; ; rodada++) {
-        const resp = await call({ ...body, contents: conversa });
+        let resp;
+        try { resp = await call({ ...body, contents: conversa }); }
+        catch (e) {
+            // Já marcou: o paciente precisa saber, mesmo que o Gemini falhe agora.
+            if (!agendou) throw e;
+            resp = {};
+        }
         const parts = resp.candidates?.[0]?.content?.parts || [];
         const fnParts = parts.filter(p => p.functionCall);
         if (!fnParts.length || rodada >= AI_MAX_TOOL_ROUNDS) {
-            const text = parts.map(p => p.text || '').join('').trim();
+            const text = parts.map(p => p.text || '').join('').trim()
+                || (agendou ? `Prontinho, ficou agendado: ${agendou.dia} às ${agendou.hora}, na unidade de Taguatinga 😊` : '');
             return { text: normalizeAiReply(text), mediaId, pixPedido };
         }
         const respostas = [];
@@ -5544,6 +5700,28 @@ app.post('/api/whatsapp/mark-read', async (req, res) => {
 });
 
 // Espelho da Rota Serverless para Listar Agenda (Local)
+// Aba "Agendamentos": agenda do Amigo + quem marcou (ver agenda-historico.js).
+app.get('/api/agendamentos/historico', async (req, res) => {
+    const { de, ate } = req.query;
+    if (!periodoValido(de, ate)) return res.status(400).json({ error: 'Período inválido.' });
+    try {
+        await iaAgendaTabelas();
+        const token = await getAmigoToken();
+        const [r, daNati, doCrm] = await Promise.all([
+            fetch(`https://amigobot-api.amigoapp.com.br/attendances?start_date=${de}&end_date=${ate}&status=ALL`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(25000) }),
+            queryD1('SELECT * FROM ia_agendamentos WHERE data >= ? AND data <= ?', [de, ate]),
+            queryD1("SELECT attendance_id, agendado_por FROM agendamentos_financeiro WHERE attendance_id IS NOT NULL AND attendance_id != ''")
+        ]);
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(`Amigo respondeu ${r.status}`);
+        const atendimentos = Array.isArray(j.data) ? j.data : Array.isArray(j) ? j : [];
+        res.json({ itens: montarHistorico({ atendimentos, daNati, doCrm }) });
+    } catch (e) {
+        console.error('agendamentos/historico:', e.message);
+        res.status(502).json({ error: 'Não consegui ler a agenda do Amigo agora.' });
+    }
+});
+
 app.get('/api/agenda', async (req, res) => {
     const AMIGO_API_TOKEN = await getAmigoToken(req.query.unidade_id);
     if (!AMIGO_API_TOKEN) return res.status(500).json({ error: 'Token não configurado' });
@@ -6835,7 +7013,7 @@ app.get('/api/settings/whatsapp-ai', async (req, res) => {
         const delaySeconds = await getWhatsappAiReplyDelay();
         const mode = await getWhatsappAiMode();
         const timing = await getWhatsappAiTiming();
-        res.json({ enabled, delaySeconds, mode, maxDelaySeconds: WHATSAPP_AI_MAX_DELAY, human: timing.human, typing: timing.typing, vision: await getWhatsappAiVision(), audio: await getWhatsappAiAudio(), media: await getWhatsappAiMediaEnabled(), agenda: await getWhatsappAiAgendaEnabled(), retornoTemplate: await getRetornoTemplateIa() });
+        res.json({ enabled, delaySeconds, mode, maxDelaySeconds: WHATSAPP_AI_MAX_DELAY, human: timing.human, typing: timing.typing, vision: await getWhatsappAiVision(), audio: await getWhatsappAiAudio(), media: await getWhatsappAiMediaEnabled(), agenda: await getWhatsappAiAgendaEnabled(), agendar: await getWhatsappAiAgendarEnabled(), retornoTemplate: await getRetornoTemplateIa() });
     } catch (e) {
         console.error('Erro ao buscar configuração da IA do WhatsApp:', e);
         res.status(500).json({ error: 'Erro interno ao buscar configuração.' });
@@ -6870,7 +7048,7 @@ app.put('/api/settings/whatsapp-ai', async (req, res) => {
                 [mode]
             );
         }
-        for (const k of ['human', 'typing', 'vision', 'audio', 'media', 'agenda']) {
+        for (const k of ['human', 'typing', 'vision', 'audio', 'media', 'agenda', 'agendar']) {
             if (req.body?.[k] !== undefined) {
                 await queryD1(
                     `INSERT INTO crm_settings (key, value) VALUES ('whatsapp_ai_${k}', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
@@ -6885,7 +7063,7 @@ app.put('/api/settings/whatsapp-ai', async (req, res) => {
             );
         }
         const timing = await getWhatsappAiTiming();
-        res.json({ success: true, enabled: enabled === '1', delaySeconds, mode, human: timing.human, typing: timing.typing, vision: await getWhatsappAiVision(), audio: await getWhatsappAiAudio(), media: await getWhatsappAiMediaEnabled(), agenda: await getWhatsappAiAgendaEnabled() });
+        res.json({ success: true, enabled: enabled === '1', delaySeconds, mode, human: timing.human, typing: timing.typing, vision: await getWhatsappAiVision(), audio: await getWhatsappAiAudio(), media: await getWhatsappAiMediaEnabled(), agenda: await getWhatsappAiAgendaEnabled(), agendar: await getWhatsappAiAgendarEnabled() });
     } catch (e) {
         console.error('Erro ao salvar configuração da IA do WhatsApp:', e);
         res.status(500).json({ error: 'Erro interno ao salvar configuração.' });

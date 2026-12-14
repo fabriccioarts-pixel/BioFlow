@@ -4505,6 +4505,7 @@ function switchTab(tabId) {
         hoje: 'Hoje',
         kanban: 'CRM Vendas',
         agenda: 'Agenda Completa',
+        agendamentos: 'Agendamentos',
         chat: 'Atendimento',
         dashboard: 'Dashboard',
         campanhas: 'Campanhas',
@@ -4572,6 +4573,8 @@ function switchTab(tabId) {
     if(origemView) origemView.style.display = 'none';
     const marketingView = document.getElementById('view-marketing');
     if(marketingView) marketingView.style.display = 'none';
+    const agendamentosView = document.getElementById('view-agendamentos');
+    if (agendamentosView) agendamentosView.style.display = 'none';
     const contatosView = document.getElementById('view-contatos');
     if(contatosView) contatosView.style.display = 'none';
     const fluxosView = document.getElementById('view-fluxos');
@@ -4668,6 +4671,9 @@ function switchTab(tabId) {
     } else if (tabId === 'agenda') {
         document.getElementById('view-agenda').style.display = 'flex';
         renderAgendaGrid();
+    } else if (tabId === 'agendamentos') {
+        if (agendamentosView) agendamentosView.style.display = 'flex';
+        if (typeof carregarAgendamentos === 'function') carregarAgendamentos();
     } else if (tabId === 'contatos') {
         const view = document.getElementById('view-contatos');
         if (view) {
@@ -9788,6 +9794,8 @@ async function openWhatsappAiSettingsModal() {
         if (mediaEl) mediaEl.checked = !!toggleJson.media;            // desliga por padrão
         const agendaEl = document.getElementById('whatsapp-ai-agenda');
         if (agendaEl) agendaEl.checked = !!toggleJson.agenda;         // desliga por padrão
+        const agendarEl = document.getElementById('whatsapp-ai-agendar');
+        if (agendarEl) agendarEl.checked = !!toggleJson.agendar;      // desliga por padrão
         renderRetomadaTemplateSelect(toggleJson.retornoTemplate || '', 'whatsapp-ai-retorno-template');
 
         try {
@@ -9825,6 +9833,7 @@ async function saveWhatsappAiSettings() {
     const audio = !!(document.getElementById('whatsapp-ai-audio') || {}).checked;
     const media = !!(document.getElementById('whatsapp-ai-media') || {}).checked;
     const agenda = !!(document.getElementById('whatsapp-ai-agenda') || {}).checked;
+    const agendar = !!(document.getElementById('whatsapp-ai-agendar') || {}).checked;
     const retornoTemplate = (document.getElementById('whatsapp-ai-retorno-template') || {}).value || '';
     const oppsAtivo = !!(document.getElementById('opps-ativo') || {}).checked;
     const oppsIntervalo = parseInt((document.getElementById('opps-intervalo') || {}).value, 10) || 8;
@@ -9840,7 +9849,7 @@ async function saveWhatsappAiSettings() {
             fetch('/api/settings/whatsapp-ai', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ enabled, delaySeconds, mode, human, typing, vision, audio, media, agenda, retornoTemplate })
+                body: JSON.stringify({ enabled, delaySeconds, mode, human, typing, vision, audio, media, agenda, agendar, retornoTemplate })
             }),
             fetch('/api/settings/whatsapp-ai-context', {
                 method: 'PUT',
