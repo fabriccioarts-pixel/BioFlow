@@ -42,7 +42,7 @@
         const por = el('agh-por').value, status = el('agh-status').value;
         const busca = semAcento(el('agh-busca').value.trim()), digitos = busca.replace(/\D/g, '');
         const lista = itens.filter(i => (!por || i.por === por) && (!status || i.status === status)
-            && (!busca || semAcento(`${i.paciente} ${i.procedimento} ${i.profissional}`).includes(busca) || (digitos.length >= 4 && i.telefone.includes(digitos))));
+            && (!busca || semAcento(`${i.paciente} ${i.procedimento} ${i.observacao || ''} ${i.profissional}`).includes(busca) || (digitos.length >= 4 && i.telefone.includes(digitos))));
         // O número do agendamento no Amigo cresce a cada marcação (a API não devolve a data
         // em que foi marcado), então o maior número é o marcado por último.
         const porDia = (x, y) => `${x.data}${x.hora}`.localeCompare(`${y.data}${y.hora}`);
@@ -60,7 +60,7 @@
         el('list-agendamentos').innerHTML = lista.slice(0, MAX_LINHAS).map(i => { const c = `var(--agenda-${corDoProcedimento(i.procedimento || 'Procedimento')}`; return `<tr class="agh-card${i.status === 'canceled' || i.status === 'removido' ? ' agh-fora' : ''}" style="--c-bg: ${c}-bg); --c-bd: ${c}-border-strong); --c-tx: ${c}-text)">
             <td><strong>${br(i.data)}</strong><small>${escapeHtml(i.hora)}</small></td>
             <td>${escapeHtml(i.paciente || 'Sem nome')}${i.telefone ? `<small>${escapeHtml(i.telefone)}</small>` : ''}</td>
-            <td>${escapeHtml(i.procedimento)}<small>${escapeHtml(i.profissional)}</small></td>
+            <td>${escapeHtml(i.procedimento)}${i.observacao ? `<small><strong>Obs.: ${escapeHtml(i.observacao)}</strong></small>` : ''}<small>${escapeHtml(i.profissional)}</small></td>
             <td><span class="agh-status agh-st-${escapeHtml(i.status)}">${escapeHtml(i.status_nome)}</span></td>
             <td>${quem(i)}</td>
             <td>${i.telefone ? `<button type="button" class="agh-conversa" data-fone="${escapeHtml(i.telefone)}" data-nome="${escapeHtml(i.paciente)}">Abrir conversa</button>` : ''}</td>

@@ -150,7 +150,7 @@ export function montarAtendimento({ data, hora, vaga, nome, nascimento, phone, p
 
 export const AGENDAR_TOOL_DECLARATION = {
     name: 'agendar_horario',
-    description: 'MARCA de verdade o horário na agenda de TAGUATINGA. Só chame depois que o paciente escolheu um dia e horário livre E escreveu o nome completo e a data de nascimento. Não use pra injetáveis, Planaltina, remarcação ou cancelamento.',
+    description: 'MARCA de verdade o horário na agenda de TAGUATINGA. Só chame depois que o paciente escolheu um dia e horário livre E escreveu o nome completo e a data de nascimento. Não use pra injetáveis (menos botox e preenchimento labial, que pode), Planaltina, remarcação ou cancelamento.',
     parameters: {
         type: 'OBJECT',
         properties: {
@@ -168,7 +168,8 @@ export const AGENDAR_TOOL_DECLARATION = {
 export const WHATSAPP_AI_AGENDAR_RULE = `
 
 MARCAR O HORÁRIO (ferramenta agendar_horario — vale mais que a regra AGENDA acima quando ela diz que você não marca e que a escolha do horário já é handoff):
-- Vale SÓ em Taguatinga, pra procedimento com valor da tabela que você já informou (limpeza de pele, depilação a laser, botox, drenagem, consulta ortomolecular etc.) e pra consulta de avaliação estética (procedimento "consulta de avaliação"). Injetáveis, Planaltina, remarcar e cancelar continuam como antes: handoff com QUALIFICADO_SILENCIO, sem chamar agendar_horario.
+- Vale SÓ em Taguatinga, pra procedimento com valor da tabela que você já informou (limpeza de pele, depilação a laser, botox, preenchimento labial, drenagem, consulta ortomolecular etc.) e pra consulta de avaliação estética (procedimento "consulta de avaliação"). Os outros injetáveis, Planaltina, remarcar e cancelar continuam como antes: handoff com QUALIFICADO_SILENCIO, sem chamar agendar_horario.
+- PREENCHIMENTO LABIAL: você MARCA, com procedimento "preenchimento labial" e profissional "Dra. Débora". Ao falar com o paciente, chame de preenchimento labial com a Dra. Débora. Não tem taxa de reserva: não mande Pix nem cobre nada antes. Se ele perguntar, a Dra. Débora avalia antes de aplicar.
 - 1) Quando o paciente ESCOLHER o horário, não faça handoff: repita o procedimento que ele pediu, o dia e a hora ("Botox na terça (dia 22) às 11h, então") e peça, numa mensagem só, o nome completo e a data de nascimento dele, "pra eu já deixar marcado". ANTES de pedir, releia a conversa inteira: se ele já escreveu algum dos dois (mesmo pra outra pessoa da equipe, mesmo muitas mensagens atrás), use o que ele escreveu e peça só o que falta; se já escreveu os dois, não peça nada e vá pro passo 2. Pedir de novo um dado que ele já mandou é erro grave.
 - 2) Com os dois dados escritos por ele, chame agendar_horario. Nunca chame com dado que ele não escreveu.
 - 3) agendado: true → confirme em uma mensagem curta: procedimento, dia e hora, e o endereço de Taguatinga. Aqui (e só aqui) pode dizer "agendado". NÃO escreva QUALIFICADO_SILENCIO e não faça outra pergunta de agendamento.

@@ -2,6 +2,7 @@
 // test/agenda-historico.test.mjs. Junta a agenda do Amigo com o que o CRM sabe de
 // quem marcou: a API do Amigo não devolve a observação ("AGENDADO PELA NATI…").
 import { ehBloqueio } from './agenda-bloqueio.js';
+import { LABIO } from './agenda-livre.js';
 import { semMarcaNati } from './agenda-marcar.js';
 
 const STATUS = {
@@ -31,6 +32,8 @@ export function montarHistorico({ atendimentos, daNati, doCrm }) {
             por: n ? 'nati' : c ? 'crm' : 'amigo',
             por_nome: n ? 'Nati (IA)' : c ? (c.agendado_por || 'Equipe') : '',
             marcado_em: n?.created_at || null,
+            // Entrou no Amigo com outro nome (lábio = Avaliação Facial): diz o que é de verdade.
+            observacao: n?.procedimento === LABIO.nome && a.agenda_event?.name === LABIO.eventoNome ? n.procedimento : '',
             // Avaliação marcada pela Nati sai com a taxa por conferir (o Amigo não mostra isso).
             conferir_pix: !!n && /avalia/i.test(n.procedimento || '') && !['canceled', 'rescheduled', 'done', 'missed'].includes(st)
         });
