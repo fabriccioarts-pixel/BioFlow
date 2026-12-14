@@ -65,7 +65,7 @@ test('feriado e dia sem nenhum paciente marcado não são oferecidos', () => {
 test('procedimento: variação do nome, ambíguo, desconhecido e consulta de avaliação', () => {
     assert.equal(acharProcedimento(historico, 'Limpeza de pele profunda').nome, 'Limpeza de Pele');
     assert.equal(acharProcedimento(historico, 'consulta de avaliação').nome, 'Consulta de avaliação');
-    assert.equal(acharProcedimento(historico, 'soroterapia').motivo, 'nao_encontrado');
+    assert.equal(acharProcedimento(historico, 'soroterapia').nome, 'Soroterapia');
     const extra = [...historico, at('2026-12-01', '09:00', '10:00', 'Estética', 'Laser CO2'), at('2026-12-01', '09:00', '10:00', 'Estética', 'Laser')];
     assert.equal(acharProcedimento(extra, 'laser').motivo, 'ambiguo');
     assert.equal(acharProcedimento(extra, 'laser co2').motivo, 'pouco_historico');

@@ -34,7 +34,7 @@ import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idade
 import { bloqueioNoHorario, horaTexto } from './agenda-bloqueio.js';
 import { montarHistorico, periodoValido } from './agenda-historico.js';
 import { WHATSAPP_AI_COMBINAR_RULE, protocoloTaxaLabio, semMarcaNati, telefoneAmigo, mesmoPrimeiroNome, quemAtende, ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE, PROTOCOLO_TOOL_DECLARATION, PROTOCOLO_TAXA_ATALHO, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado } from './agenda-marcar.js';
-import { vagaParaEquipe, combinadosComoAgenda, vagasDoAmigo, comDuracaoDoLabio, ehLabio, LABIO, acharProcedimento, horariosLivres, motivoSemVaga, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
+import { comAusencias, ehInjetavelDaEnfermagem, vagaParaEquipe, combinadosComoAgenda, vagasDoAmigo, comDuracaoDoLabio, ehLabio, LABIO, acharProcedimento, horariosLivres, motivoSemVaga, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
@@ -2441,7 +2441,7 @@ async function lerAgendaParaIa() {
         // Combinados há até 3 dias seguram a vaga; já lançados no Amigo valem pelo de lá.
         const comb = await queryD1("SELECT * FROM ia_horarios_combinados WHERE data >= ? AND created_at >= datetime('now', '-3 days')", [hoje]).catch(() => []);
         const pendentes = combinadosComoAgenda((Array.isArray(comb) ? comb : []).filter(c => !agendamentoDoFone(futuros, c.phone)));
-        return { historico, futuros: comDuracaoDoLabio(futuros, (Array.isArray(labios) ? labios : []).map(x => x.attendance_id)).concat(pendentes), hoje, agoraMin: Number(agora.hour) * 60 + Number(agora.minute), horario };
+        return { historico, futuros: comDuracaoDoLabio(comAusencias(historico, futuros, hoje), (Array.isArray(labios) ? labios : []).map(x => x.attendance_id)).concat(pendentes), hoje, agoraMin: Number(agora.hour) * 60 + Number(agora.minute), horario };
     } finally { clearTimeout(timer); }
 }
 
@@ -2461,6 +2461,7 @@ async function consultarHorariosParaIa({ procedimento, profissional, unidade, pe
     // O Amigo só tem a agenda de Taguatinga.
     if (normalizeProcText(unidade) !== 'taguatinga') return { encontrado: false, motivo: 'unidade_sem_agenda' };
     const ag = await comVagasDoAmigo(await lerAgendaParaIa(), procedimento);
+    if (ehInjetavelDaEnfermagem(procedimento)) profissional = 'Enfermagem';
     return horariosLivres({ ...ag, procedimento, profissional, periodo, data, hora });
 }
 
@@ -2527,6 +2528,8 @@ async function marcarHorarioParaIa(phone, args) {
     // Nome que a agenda não reconhece não é horário ocupado: vai pra equipe.
     const proc = acharProcedimento(agenda.historico, args.procedimento);
     if (proc.motivo) return nao('procedimento_fora_da_agenda');
+    const injetavel = /soroterapia|injet/i.test(proc.nome) && proc.profissionais.every(p => p.nome === 'Enfermagem');
+    if (injetavel && args.tem_prescricao !== true) return nao('precisa_de_prescricao');
     if (data > somarDias(agenda.hoje, HORIZONTE_DIAS)) return nao('data_alem_da_agenda');
     if (!horaFoiFalada(hora, textos.slice(0, 16).map(x => x.t))) return nao('horario_nao_combinado');
 
@@ -2561,7 +2564,8 @@ async function marcarHorarioParaIa(phone, args) {
             await queryD1('INSERT INTO ia_horarios_combinados (lead_id, phone, data, hora, duracao, procedimento, profissional, nome, nascimento) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
                 [lead?.id || null, phone, data, hora, combinar.duracao, combinar.procedimento, combinar.profissional, dados.nome, dados.nascimento]);
             const resumo = `${dados.nome} (nasc. ${dados.nascimento.split('-').reverse().join('/')}): ${combinar.procedimento}${proc.eventoNome ? ` (no Amigo: ${proc.eventoNome})` : ''}, ${diaBr(data)} às ${hora}, ${combinar.profissional}`;
-            await schedNotify(`📝 LANÇAR NO AMIGO: ${resumo}. Depois confirme com o paciente${comTaxa ? ' e cobre a taxa de reserva de R$ 150' : ''}.`, phone).catch(() => {});
+            const conferir = injetavel ? ` Pediu "${String(args.procedimento).slice(0, 60)}" e disse que tem prescrição: confira a prescrição e o ativo antes.` : '';
+            await schedNotify(`📝 LANÇAR NO AMIGO: ${resumo}.${conferir} Depois confirme com o paciente${comTaxa ? ' e cobre a taxa de reserva de R$ 150' : ''}.`, phone).catch(() => {});
             if (lead?.id) await queryD1("UPDATE leads SET born = COALESCE(NULLIF(born, ''), ?), notas = COALESCE(NULLIF(notas, '') || char(10), '') || ? WHERE id = ?",
                 [dados.nascimento, `📝 Nati combinou (falta lançar no Amigo): ${resumo}.`, lead.id]).catch(() => {});
             return nao('a_equipe_confirma', { combinado: true, procedimento: combinar.procedimento, dia: diaBr(data), hora });

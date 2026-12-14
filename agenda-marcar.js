@@ -5,6 +5,7 @@
 // sido escritos pelo paciente, e a hora precisa ter aparecido na conversa: assim um
 // dado inventado nunca vira cadastro nem horário na agenda.
 
+import { ehInjetavelDaEnfermagem } from './agenda-livre.js';
 const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim();
 const MESES = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
@@ -121,6 +122,7 @@ export function ehConsultaAvaliacao(procedimento) {
 const PROTOCOLO_PROPRIO = /\b(harmone|porcelain|remove|lips)\s?bee\b|\bbee\b|\bharmonizacao (facial|jovem|do rosto)|protocolo harmonizacao|perfiloplastia|\bpreench\w* (labial|(d?[aeo]s? |n[ao]s? |meus? )*(labios?|boca))\b/;
 export function quemAtende({ procedimento, profissional, textos }) {
     const p = norm(procedimento);
+    if (ehInjetavelDaEnfermagem(p)) return 'Enfermagem';
     if (/\bdepila/.test(p)) return 'Estética';
     if (PROTOCOLO_PROPRIO.test(p)) return 'Dra. Débora';
     if (/\b(avaliacao|consulta)\b/.test(p) && !/ortomolecular|medic|nutri|capilar|online/.test(p) && (textos || []).some(x => PROTOCOLO_PROPRIO.test(norm(x.t)))) return 'Dra. Débora';
@@ -150,7 +152,7 @@ export function montarAtendimento({ data, hora, vaga, nome, nascimento, phone, p
 
 export const AGENDAR_TOOL_DECLARATION = {
     name: 'agendar_horario',
-    description: 'MARCA de verdade o horário na agenda de TAGUATINGA. Só chame depois que o paciente escolheu um dia e horário livre E escreveu o nome completo e a data de nascimento. Não use pra injetáveis (menos botox e preenchimento labial, que pode), Planaltina, remarcação ou cancelamento.',
+    description: 'MARCA de verdade o horário na agenda de TAGUATINGA. Só chame depois que o paciente escolheu um dia e horário livre E escreveu o nome completo e a data de nascimento. Soroterapia e injetáveis só se o paciente já disse que tem a prescrição médica. Não use pra Planaltina, remarcação ou cancelamento.',
     parameters: {
         type: 'OBJECT',
         properties: {
@@ -159,7 +161,8 @@ export const AGENDAR_TOOL_DECLARATION = {
             data: { type: 'STRING', description: 'AAAA-MM-DD do horário que o paciente escolheu.' },
             hora: { type: 'STRING', description: 'HH:MM do horário que o paciente escolheu.' },
             nome_completo: { type: 'STRING', description: 'Nome e sobrenome exatamente como o paciente escreveu.' },
-            nascimento: { type: 'STRING', description: 'Data de nascimento que o paciente escreveu, em AAAA-MM-DD.' }
+            nascimento: { type: 'STRING', description: 'Data de nascimento que o paciente escreveu, em AAAA-MM-DD.' },
+            tem_prescricao: { type: 'BOOLEAN', description: 'Só pra soroterapia e injetáveis: true se o paciente DISSE nesta conversa que já tem a prescrição médica. Nunca deduza.' }
         },
         required: ['procedimento', 'data', 'hora', 'nome_completo', 'nascimento']
     }
@@ -176,7 +179,7 @@ MARCAR O HORÁRIO (ferramenta agendar_horario — vale mais que a regra AGENDA a
 - CONSULTA DE AVALIAÇÃO (vale mais que a regra do sinal acima, que manda o Pix antes de marcar): siga os mesmos passos 1 e 2, SEM falar do Pix ainda. Quando agendar_horario devolver agendado: true com sinal_pendente: true, chame enviar_pix com tipo "sinal" e o valor da consulta. Na mensagem final: diga que o horário ficou reservado (dia, hora e endereço), avise que mandou logo abaixo como funciona a taxa de reserva e o Pix, e peça o comprovante aqui. Nunca diga que o pagamento foi recebido. Na ÚLTIMA linha, sozinha, QUALIFICADO_SILENCIO (a equipe confere o Pix). Se agendado for false, NÃO mande o Pix.
 - Se depois de marcado o paciente disser que o procedimento, o dia ou qualquer dado está errado, você NÃO consegue corrigir: nunca diga que ajustou, trocou ou corrigiu. Peça desculpa, diga que vai verificar a correção e faça o handoff (QUALIFICADO_SILENCIO).
 - agendado: false com combinado: true → o horário está COMBINADO, mas ainda não confirmado. Diga em uma mensagem curta que anotou o procedimento, o dia e a hora, e que vai confirmar esse horário e já retorna por aqui. NUNCA diga "agendado", "marcado", "reservado", "confirmado" ou "te esperamos". NÃO mande Pix nem cobre a taxa agora. Na ÚLTIMA linha, sozinha, QUALIFICADO_SILENCIO. Ex.: "Perfeito, Ana! Anotei aqui: consulta ortomolecular na terça (dia 22) às 9h. Vou confirmar esse horário e já te retorno 😊"
-- agendado: false sem combinado → NUNCA diga que marcou. motivo "horario_ocupado": diga que esse horário não está disponível (nunca "acabou de ser preenchido" nem outro porquê) e ofereça as "opcoes" devolvidas; se não vier nenhuma, faça o handoff. "profissional_em_planaltina": nesse dia o profissional atende em Planaltina; explique isso e ofereça as "opcoes" de Taguatinga. "clinica_fechada": a clínica não abre nesse dia; ofereça as "opcoes". "dia_a_confirmar": NUNCA diga que está ocupado; diga que vai confirmar esse dia e faça o handoff. "data_alem_da_agenda": a data é longe e a equipe é quem confirma; NUNCA diga que está ocupado ou preenchido, diga que vai confirmar esse horário e faça o handoff. "precisa_de_avaliacao": esse procedimento começa pela consulta de avaliação; ofereça horário de consultar_horarios com procedimento "consulta de avaliação". "falta_nome_completo" ou "falta_nascimento": peça só esse dado. "procedimento_diferente": você mandou um procedimento que não foi falado na conversa; releia o que o paciente pediu e chame de novo com o certo, sem comentar com ele. Qualquer outro motivo: faça o handoff (um minutinho pra confirmar + QUALIFICADO_SILENCIO), sem explicar o motivo.`;
+- agendado: false sem combinado → NUNCA diga que marcou. motivo "horario_ocupado": diga que esse horário não está disponível (nunca "acabou de ser preenchido" nem outro porquê) e ofereça as "opcoes" devolvidas; se não vier nenhuma, faça o handoff. "profissional_em_planaltina": nesse dia o profissional atende em Planaltina; explique isso e ofereça as "opcoes" de Taguatinga. "clinica_fechada": a clínica não abre nesse dia; ofereça as "opcoes". "dia_a_confirmar": NUNCA diga que está ocupado; diga que vai confirmar esse dia e faça o handoff. "data_alem_da_agenda": a data é longe e a equipe é quem confirma; NUNCA diga que está ocupado ou preenchido, diga que vai confirmar esse horário e faça o handoff. "precisa_de_prescricao": pergunte se ele já tem a prescrição médica do soro; sem ela não dá pra combinar. "precisa_de_avaliacao": esse procedimento começa pela consulta de avaliação; ofereça horário de consultar_horarios com procedimento "consulta de avaliação". "falta_nome_completo" ou "falta_nascimento": peça só esse dado. "procedimento_diferente": você mandou um procedimento que não foi falado na conversa; releia o que o paciente pediu e chame de novo com o certo, sem comentar com ele. Qualquer outro motivo: faça o handoff (um minutinho pra confirmar + QUALIFICADO_SILENCIO), sem explicar o motivo.`;
 
 // Modo atual (pedido da clínica, 14/12/2026): a Nati NÃO marca em nenhum procedimento. Ela
 // combina o horário e a equipe lança no Amigo. Vai por último no prompt porque corrige as
@@ -186,6 +189,9 @@ export const WHATSAPP_AI_COMBINAR_RULE = `
 QUEM LANÇA O HORÁRIO É A EQUIPE (vale mais que TODAS as regras acima sobre marcar, agendar, reservar e mandar o Pix da taxa):
 - Vale pra TODO procedimento e consulta em Taguatinga, inclusive injetáveis e soroterapia: ofereça os horários de consultar_horarios e deixe o paciente escolher. Só faça o handoff antes disso se a ferramenta não devolver horário. Planaltina, remarcação e cancelamento continuam indo direto pra equipe.
 - "consulta de avaliação" é SÓ pra procedimento ESTÉTICO (pele, rosto, corpo). Nunca a ofereça no lugar de soroterapia, injetável de vitamina, ortomolecular, nutrição, exame ou consulta médica: se consultar_horarios não achar um desses, não troque por outra coisa, faça o handoff.
+- SOROTERAPIA E INJETÁVEIS são com a equipe de enfermagem. Antes de oferecer horário, é OBRIGATÓRIO o paciente ter respondido se já tem a prescrição médica do ativo ("quero agendar" não responde isso: pergunte de novo).
+  * TEM prescrição: pergunte o período, chame consultar_horarios com procedimento "soroterapia" (ou o nome do injetável), ofereça e combine como nos outros. Peça também uma foto da prescrição por aqui, pra equipe conferir. Em agendar_horario mande tem_prescricao: true.
+  * NÃO TEM: não ofereça horário de soro nem de consulta. Explique que primeiro a clínica manda a solicitação dos exames e depois vem a consulta, diga que já vai pedir pra te enviarem e faça o handoff (QUALIFICADO_SILENCIO).
 - Quando ele escolher, peça numa mensagem só o que faltar do nome completo e da data de nascimento, "pra eu já deixar anotado" (nunca "marcado" nem "agendado").
 - Com os dois dados, chame agendar_horario: aqui ela ANOTA o horário e avisa a equipe, não marca. Ela devolve combinado: true. Responda curto: anotei [procedimento], [dia] às [hora]; vou confirmar esse horário e já te retorno por aqui. NUNCA diga "agendado", "marcado", "reservado", "garantido", "confirmado" nem "te esperamos". Última linha, sozinha: QUALIFICADO_SILENCIO.
 - TAXA DE RESERVA (só consulta de avaliação e preenchimento labial): continue avisando que existe e explicando se perguntarem, mas NÃO mande o Pix da taxa: a cobrança vem depois que o horário for confirmado. Se ele pedir o Pix da taxa antes, diga que manda assim que confirmar o horário.`;
