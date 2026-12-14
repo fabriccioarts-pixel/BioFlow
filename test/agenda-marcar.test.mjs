@@ -1,7 +1,7 @@
 import test from 'node:test';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
-import { mesmoProcedimento, procedimentoFoiFalado, WHATSAPP_AI_TAXA_RESERVA_RULE, ehConsultaAvaliacao, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, foneCanonico } from '../agenda-marcar.js';
+import { PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado, mesmoProcedimento, procedimentoFoiFalado, WHATSAPP_AI_TAXA_RESERVA_RULE, ehConsultaAvaliacao, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, foneCanonico } from '../agenda-marcar.js';
 import { horariosLivres, vagaExata, somarDias } from '../agenda-livre.js';
 
 const hoje = '2026-12-14';
@@ -73,7 +73,7 @@ test('consulta de avaliação: marca como Consulta Estética, com o sinal penden
 });
 
 test('taxa de reserva: cobra só depois do horário, com remarcação e devolução', () => {
-    for (const re of [/a cobrança vem só DEPOIS/, /procura está alta/, /até 24 horas antes do horário que não paga de novo/, /devolve o valor/, /Nunca invente número de vagas/]) assert.match(WHATSAPP_AI_TAXA_RESERVA_RULE, re);
+    for (const re of [/a cobrança vem só DEPOIS/, /procura está alta/, /até 24 horas antes do horário, ele pode remarcar sem pagar de novo ou cancelar e a clínica devolve o valor/, /vale pros dois/, /Nunca invente número de vagas/]) assert.match(WHATSAPP_AI_TAXA_RESERVA_RULE, re);
     const api = fs.readFileSync(new URL('../api-server.js', import.meta.url), 'utf8');
     assert.match(api, /args\.tipo === 'sinal' && !agendou\?\.sinal_pendente && !jaAgendado\.avaliacao/);
 });
@@ -105,4 +105,10 @@ test('vaga exata aceita hora fora da grade de 30 min, e data longe não vira "oc
     assert.equal(vagaExata({ ...base, futuros, hora: '07:50' }), null);
     assert.equal(vagaExata({ ...base, futuros, hora: '17:40' }), null);
     assert.equal(horariosLivres({ ...base, futuros, data: somarDias(hoje, 40) }).motivo, 'data_alem_da_agenda');
+});
+
+test('protocolo da taxa: conteúdo certo e não repete na conversa', () => {
+    for (const re of [/R\$ 150,00/, /não é uma cobrança a mais/, /no mesmo dia/, /remarcar\?\* Avise até 24 horas antes/, /cancelar\?\* Avise até 24 horas antes e a gente devolve/]) assert.match(PROTOCOLO_TAXA_PADRAO, re);
+    assert.equal(protocoloJaEnviado(PROTOCOLO_TAXA_PADRAO, ['Oi', PROTOCOLO_TAXA_PADRAO.replace(/\*/g, '')]), true);
+    assert.equal(protocoloJaEnviado(PROTOCOLO_TAXA_PADRAO, ['a taxa de reserva é de R$ 150,00']), false);
 });

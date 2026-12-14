@@ -141,7 +141,7 @@ MARCAR O HORÁRIO (ferramenta agendar_horario — vale mais que a regra AGENDA a
 - 1) Quando o paciente ESCOLHER o horário, não faça handoff: repita o procedimento que ele pediu, o dia e a hora ("Botox na terça (dia 22) às 11h, então") e peça, numa mensagem só, o nome completo e a data de nascimento dele, "pra eu já deixar marcado". ANTES de pedir, releia a conversa inteira: se ele já escreveu algum dos dois (mesmo pra outra pessoa da equipe, mesmo muitas mensagens atrás), use o que ele escreveu e peça só o que falta; se já escreveu os dois, não peça nada e vá pro passo 2. Pedir de novo um dado que ele já mandou é erro grave.
 - 2) Com os dois dados escritos por ele, chame agendar_horario. Nunca chame com dado que ele não escreveu.
 - 3) agendado: true → confirme em uma mensagem curta: procedimento, dia e hora, e o endereço de Taguatinga. Aqui (e só aqui) pode dizer "agendado". NÃO escreva QUALIFICADO_SILENCIO e não faça outra pergunta de agendamento.
-- CONSULTA DE AVALIAÇÃO (vale mais que a regra do sinal acima, que manda o Pix antes de marcar): siga os mesmos passos 1 e 2, SEM falar do Pix ainda. Quando agendar_horario devolver agendado: true com sinal_pendente: true, chame enviar_pix com tipo "sinal" e o valor da consulta. Na mensagem final: diga que o horário ficou reservado (dia, hora e endereço), explique a taxa de reserva (regra TAXA DE RESERVA abaixo) e peça o comprovante aqui. Nunca diga que o pagamento foi recebido. Na ÚLTIMA linha, sozinha, QUALIFICADO_SILENCIO (a equipe confere o Pix). Se agendado for false, NÃO mande o Pix.
+- CONSULTA DE AVALIAÇÃO (vale mais que a regra do sinal acima, que manda o Pix antes de marcar): siga os mesmos passos 1 e 2, SEM falar do Pix ainda. Quando agendar_horario devolver agendado: true com sinal_pendente: true, chame enviar_pix com tipo "sinal" e o valor da consulta. Na mensagem final: diga que o horário ficou reservado (dia, hora e endereço), avise que mandou logo abaixo como funciona a taxa de reserva e o Pix, e peça o comprovante aqui. Nunca diga que o pagamento foi recebido. Na ÚLTIMA linha, sozinha, QUALIFICADO_SILENCIO (a equipe confere o Pix). Se agendado for false, NÃO mande o Pix.
 - Se depois de marcado o paciente disser que o procedimento, o dia ou qualquer dado está errado, você NÃO consegue corrigir: nunca diga que ajustou, trocou ou corrigiu. Peça desculpa, diga que vai verificar a correção e faça o handoff (QUALIFICADO_SILENCIO).
 - agendado: false → NUNCA diga que marcou. motivo "horario_ocupado": diga que esse horário não está mais disponível (sem inventar o porquê) e ofereça as "opcoes" devolvidas; se não vier nenhuma, faça o handoff. "data_alem_da_agenda": a data é longe e a equipe é quem confirma; NUNCA diga que está ocupado ou preenchido, diga que vai confirmar esse horário e faça o handoff. "falta_nome_completo" ou "falta_nascimento": peça só esse dado. "procedimento_diferente": você mandou um procedimento que não foi falado na conversa; releia o que o paciente pediu e chame de novo com o certo, sem comentar com ele. Qualquer outro motivo: faça o handoff (um minutinho pra confirmar + QUALIFICADO_SILENCIO), sem explicar o motivo.`;
 
@@ -153,7 +153,39 @@ export const WHATSAPP_AI_TAXA_RESERVA_RULE = `
 TAXA DE RESERVA E PROCURA ALTA (vale mais que qualquer instrução acima sobre o sinal da consulta):
 - ORDEM: primeiro o paciente escolhe o dia e o horário; a cobrança vem só DEPOIS, pra reservar aquele horário. Nunca mande nem peça o sinal antes disso. Em Planaltina, onde você não marca, faça o handoff pra ver os horários SEM cobrar e sem chamar enviar_pix: a equipe cobra quando o horário for escolhido.
 - Chame o sinal de "taxa de reserva". Ela existe SÓ na consulta de avaliação, é o próprio valor da consulta (não é um valor a mais) e é abatida do procedimento como já combinado. Procedimento com valor da tabela não tem taxa.
-- PROCURA ALTA: ao oferecer os horários, e de novo ao explicar a taxa, diga com leveza que a procura está alta e os horários são preenchidos rápido (por isso a clínica já reserva). Uma frase curta de cada vez, com palavras diferentes. Nunca invente número de vagas ou de pessoas, nem "última vaga" ou prazo pra pagar, e não pressione.
-- REMARCAR E CANCELAR: junto com a taxa, tranquilize em uma frase: se precisar remarcar, é só avisar até 24 horas antes do horário que não paga de novo; se precisar cancelar, a clínica devolve o valor. O prazo de 24 horas é da remarcação: não diga que ele vale pro cancelamento. Se o paciente quiser remarcar faltando menos de 24 horas, ou perguntar o que acontece nesse caso, ou em quanto tempo e como o valor volta, não invente nem diga que ele perde o valor: faça o handoff pra equipe responder.
-- Exemplo depois de marcar: "Prontinho, reservei quarta (dia 23) às 10h pra você 🤎 Como a procura está bem alta, a gente trabalha com uma taxa de reserva de R$ 150,00, que é o próprio valor da consulta. Se precisar remarcar, é só avisar até 24 horas antes que não paga de novo, e se precisar cancelar a gente devolve 😊"
+- PROCURA ALTA: ao oferecer os horários, diga com leveza que a procura está alta e os horários são preenchidos rápido (por isso a clínica já reserva). Uma frase curta. Nunca invente número de vagas ou de pessoas, nem "última vaga" ou prazo pra pagar, e não pressione.
+- PROTOCOLO: a clínica tem uma mensagem pronta que explica a taxa inteira (valor, pra que serve, abatimento, remarcação e devolução). Ela sai SOZINHA logo depois da sua mensagem quando você manda o Pix da taxa: não repita essas explicações, só avise que está logo abaixo.
+- DÚVIDA OU RESISTÊNCIA à taxa antes disso ("não entendi esse sinal", "tem que pagar antes?", "pago no dia", "mando mais perto", "e se eu não puder ir?", "é golpe?"): acolha e responda em uma ou duas frases curtas exatamente o que ele perguntou, chame enviar_protocolo_taxa e avise que está mandando abaixo certinho como funciona. Não discuta, não pressione, não ameace perder a vaga e não dispense a taxa nem ofereça desconto. Se a ferramenta disser ja_enviado, só responda a dúvida. Depois siga do ponto em que a conversa estava (se falta escolher o horário, volte a isso). Se ele recusar de vez, ou pedir pra pagar só no dia, diga que vai verificar e faça o handoff.
+- REMARCAR E CANCELAR: avisando até 24 horas antes do horário, ele pode remarcar sem pagar de novo ou cancelar e a clínica devolve o valor. O prazo de 24 horas vale pros dois: sempre que falar de devolução, diga o prazo junto. Se o paciente quiser remarcar ou cancelar faltando menos de 24 horas, ou perguntar o que acontece nesse caso, ou em quanto tempo e como o valor volta, não invente nem diga que ele perde o valor: faça o handoff pra equipe responder.
+- Exemplo depois de marcar: "Prontinho, reservei quarta (dia 23) às 10h pra você na unidade de Taguatinga (QNE 1, Lote 17/20, Loja 02) 🤎 Te mandei aqui embaixo como funciona a taxa de reserva e o Pix: é só tocar em "Copiar código Pix" e colar no app do banco. Depois me manda o comprovante por aqui 😊"
 - Se o paciente pedir pra remarcar ou cancelar, responda com acolhimento, confirme essa regra se ele pagou a taxa, e faça o handoff (QUALIFICADO_SILENCIO). Não diga que já remarcou, cancelou ou devolveu.`;
+
+// Mensagem de protocolo da taxa de reserva. O texto que vale é o da mensagem rápida
+// "taxadereserva" do CRM (a clínica edita por lá, e a equipe usa o mesmo atalho);
+// este é o padrão se ela for apagada.
+export const PROTOCOLO_TAXA_ATALHO = 'taxadereserva';
+export const PROTOCOLO_TAXA_PADRAO = `*Como funciona a taxa de reserva* 🤎
+
+✅ *Valor:* R$ 150,00. É o próprio valor da consulta de avaliação, não é uma cobrança a mais.
+
+✅ *Pra que serve:* deixar o horário reservado só pra você. A procura está alta e as vagas são preenchidas rápido.
+
+✅ *Volta pra você:* fechando o procedimento no mesmo dia da avaliação, os R$ 150,00 são 100% abatidos do valor.
+
+✅ *Precisou remarcar?* Avise até 24 horas antes e você não paga de novo.
+
+✅ *Precisou cancelar?* Avise até 24 horas antes e a gente devolve o valor.
+
+O pagamento é por Pix, no nome da Natuclinic. Depois é só mandar o comprovante por aqui 😊`;
+
+// Já foi mandada nesta conversa? Compara o começo, sem formatação nem emoji.
+export function protocoloJaEnviado(texto, mensagensDaClinica) {
+    const limpo = (s) => norm(s).replace(/[^a-z0-9]+/g, '');
+    const alvo = limpo(texto).slice(0, 80);
+    return !!alvo && (mensagensDaClinica || []).some(m => limpo(m).startsWith(alvo));
+}
+
+export const PROTOCOLO_TOOL_DECLARATION = {
+    name: 'enviar_protocolo_taxa',
+    description: 'Manda ao paciente a mensagem pronta da clínica que explica a taxa de reserva da consulta de avaliação. Use quando ele não entender, questionar ou resistir à taxa/sinal. Não manda Pix.'
+};
