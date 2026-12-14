@@ -32,6 +32,7 @@ import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, li
 import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade, regiaoIncompativel, mesmaRegiaoDoCorpo } from './media-match.js';
 import { bloqueioNoHorario, horaTexto } from './agenda-bloqueio.js';
+import { horariosLivres, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
@@ -2086,6 +2087,15 @@ async function getWhatsappAiMediaEnabled() {
     } catch (e) { return false; }
 }
 
+// Consulta de horários livres na agenda: opt-in, desligada até o admin ligar na tela
+// do Agente de IA (ver agenda-livre.js).
+async function getWhatsappAiAgendaEnabled() {
+    try {
+        const rows = await queryD1("SELECT value FROM crm_settings WHERE key = 'whatsapp_ai_agenda'");
+        return !!(rows && rows[0] && rows[0].value === '1');
+    } catch (e) { return false; }
+}
+
 const AI_MAX_IMAGES = 2;                       // quantas imagens recentes o agente enxerga
 const AI_MAX_AUDIOS = 1;                       // só a nota de voz mais recente — custa mais token
 const AI_IMG_MAX_BYTES = 5 * 1024 * 1024;
@@ -2382,6 +2392,30 @@ async function amigoFreeSlotsForProcedure(dateStr, procedimentoPedido, unidadeId
         duracao_minutos: match.duracaoMinutos,
         horarios_livres: livres
     };
+}
+
+// Horários livres pra Nati oferecer. O histórico (quem faz o quê, duração, dias em que
+// cada um atende) muda devagar e fica em memória por 1h; o futuro é sempre lido na hora.
+let agendaHistoricoCache = null; // { dia, at, rows }
+async function consultarHorariosParaIa({ procedimento, unidade, periodo, data, hora }) {
+    // O Amigo só tem a agenda de Taguatinga.
+    if (normalizeProcText(unidade) !== 'taguatinga') return { encontrado: false, motivo: 'unidade_sem_agenda' };
+    const agora = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+    }).formatToParts(new Date()).map(p => [p.type, p.value]));
+    const hoje = `${agora.year}-${agora.month}-${agora.day}`;
+    const cacheOk = agendaHistoricoCache && agendaHistoricoCache.dia === hoje && Date.now() - agendaHistoricoCache.at < 3600000;
+    let timer;
+    const prazo = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('Amigo demorou a responder')), 12000); });
+    try {
+        const [historico, futuros, horario] = await Promise.race([prazo, Promise.all([
+            cacheOk ? agendaHistoricoCache.rows : amigoAttendancesRange(somarDias(hoje, -HISTORICO_DIAS), somarDias(hoje, -1)),
+            amigoAttendancesRange(hoje, somarDias(hoje, HORIZONTE_DIAS)),
+            getHorarioAtendimento()
+        ])]);
+        if (!cacheOk) agendaHistoricoCache = { dia: hoje, at: Date.now(), rows: historico };
+        return horariosLivres({ historico, futuros, procedimento, periodo, data, hora, hoje, agoraMin: Number(agora.hour) * 60 + Number(agora.minute), horario });
+    } finally { clearTimeout(timer); }
 }
 
 const AGENDA_TOOL_DECLARATION = {
@@ -2969,13 +3003,15 @@ async function callGeminiForWhatsappReply(phone) {
     // Anti-repetição por último, pra valer sobre "sempre termine com pergunta"
     // (contexto editável) e "termine com o próximo passo" (modo vendas).
     const pixAtivo = !!(await getPixConfig());
+    const agendaAtiva = await getWhatsappAiAgendaEnabled();
     const valorRule = valorAntesDeAgendarRule({ temFerramentaPreco: precoAtivo, temFerramentaFoto: mediaEnabled, temFerramentaPix: pixAtivo });
     // DDD depois das regras de valor: vale sobre o "você é de Brasília ou região?" do contexto.
     const pixRule = pixAtivo ? whatsappAiPixRule({ sinalValor: CONSULTA_AVALIACAO.valor, abatimento: CONSULTA_AVALIACAO.abatimento }) : '';
     const systemPrompt = context + nowContext + adContext + brainRule + behaviorRule + mediaRule + precoRule + pixRule + valorRule + regraDddParaIa(phone) + WHATSAPP_AI_RETORNO_RULE + WHATSAPP_AI_FORMAT_RULE
         + WHATSAPP_AI_NAO_REPETIR_RULE + perguntaPendenteRule(historyMeta.rows)
         // Fatos: no fim, pra pesar mais que os exemplos do contexto (ver ia-fatos.js).
-        + WHATSAPP_AI_FATOS_RULE;
+        + WHATSAPP_AI_FATOS_RULE
+        + (agendaAtiva ? WHATSAPP_AI_HORARIOS_RULE : '');
 
     const body = {
         systemInstruction: { parts: [{ text: systemPrompt }] },
@@ -2986,7 +3022,8 @@ async function callGeminiForWhatsappReply(phone) {
         RETORNO_TOOL_DECLARATION,
         ...(mediaEnabled ? [MEDIA_TOOL_DECLARATION] : []),
         ...(precoAtivo ? [PRECO_TOOL_DECLARATION] : []),
-        ...(pixAtivo ? [PIX_TOOL_DECLARATION] : [])
+        ...(pixAtivo ? [PIX_TOOL_DECLARATION] : []),
+        ...(agendaAtiva ? [HORARIOS_TOOL_DECLARATION] : [])
     ] }];
 
     const call = async (b) => {
@@ -3026,6 +3063,13 @@ async function callGeminiForWhatsappReply(phone) {
         if (fnCall.name === 'agendar_retorno') {
             try { return await aiAgendarRetorno(phone, args); }
             catch (e) { return { agendado: false, motivo: e.message }; }
+        }
+        if (fnCall.name === 'consultar_horarios') {
+            try { return await consultarHorariosParaIa(args); }
+            catch (e) {
+                console.error('consultar_horarios:', e.message);
+                return { encontrado: false, motivo: 'erro' };
+            }
         }
         if (fnCall.name === 'consultar_preco') {
             try { return await consultarPrecoParaIa(args.procedimento); }
@@ -6791,7 +6835,7 @@ app.get('/api/settings/whatsapp-ai', async (req, res) => {
         const delaySeconds = await getWhatsappAiReplyDelay();
         const mode = await getWhatsappAiMode();
         const timing = await getWhatsappAiTiming();
-        res.json({ enabled, delaySeconds, mode, maxDelaySeconds: WHATSAPP_AI_MAX_DELAY, human: timing.human, typing: timing.typing, vision: await getWhatsappAiVision(), audio: await getWhatsappAiAudio(), media: await getWhatsappAiMediaEnabled(), retornoTemplate: await getRetornoTemplateIa() });
+        res.json({ enabled, delaySeconds, mode, maxDelaySeconds: WHATSAPP_AI_MAX_DELAY, human: timing.human, typing: timing.typing, vision: await getWhatsappAiVision(), audio: await getWhatsappAiAudio(), media: await getWhatsappAiMediaEnabled(), agenda: await getWhatsappAiAgendaEnabled(), retornoTemplate: await getRetornoTemplateIa() });
     } catch (e) {
         console.error('Erro ao buscar configuração da IA do WhatsApp:', e);
         res.status(500).json({ error: 'Erro interno ao buscar configuração.' });
@@ -6826,7 +6870,7 @@ app.put('/api/settings/whatsapp-ai', async (req, res) => {
                 [mode]
             );
         }
-        for (const k of ['human', 'typing', 'vision', 'audio', 'media']) {
+        for (const k of ['human', 'typing', 'vision', 'audio', 'media', 'agenda']) {
             if (req.body?.[k] !== undefined) {
                 await queryD1(
                     `INSERT INTO crm_settings (key, value) VALUES ('whatsapp_ai_${k}', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
@@ -6841,7 +6885,7 @@ app.put('/api/settings/whatsapp-ai', async (req, res) => {
             );
         }
         const timing = await getWhatsappAiTiming();
-        res.json({ success: true, enabled: enabled === '1', delaySeconds, mode, human: timing.human, typing: timing.typing, vision: await getWhatsappAiVision(), audio: await getWhatsappAiAudio(), media: await getWhatsappAiMediaEnabled() });
+        res.json({ success: true, enabled: enabled === '1', delaySeconds, mode, human: timing.human, typing: timing.typing, vision: await getWhatsappAiVision(), audio: await getWhatsappAiAudio(), media: await getWhatsappAiMediaEnabled(), agenda: await getWhatsappAiAgendaEnabled() });
     } catch (e) {
         console.error('Erro ao salvar configuração da IA do WhatsApp:', e);
         res.status(500).json({ error: 'Erro interno ao salvar configuração.' });

@@ -1,0 +1,223 @@
+// Horários livres que a Nati pode oferecer. Só lógica pura (sem banco, sem rede):
+// test/agenda-livre.test.mjs.
+//
+// Princípio: oferecer horário errado é pior que não oferecer. Na dúvida (recado que
+// o código não entende, feriado, dia em que o profissional não costuma atender, dia
+// sem nenhum atendimento marcado) o dia fica de fora e a equipe confirma.
+//
+// Como a equipe usa a agenda do Amigo (visto nos dados de out–dez/2026):
+// - Recado do dia vira um "AGENDA BLOQUEADA" curto logo cedo, e o texto vale pro dia
+//   inteiro: "Férias Dani" 08:00–08:20 é ausência o dia todo.
+// - "Laser em Taguatinga": o aparelho só está na unidade nesses dias (ele viaja entre
+//   as unidades). 17 das 18 depilações foram em dia com esse recado.
+// - Sábado: Dr. Julimar e Débora só atendem em Taguatinga com o recado "Atendimento
+//   Taguatinga"; "Atendimento em Goiânia" lota a agenda com pacientes de lá.
+// - "Atendimentos até 12:00h" encurta o dia da clínica.
+// - O Amigo só tem a agenda de Taguatinga.
+import { ehBloqueio, minutosDoDia } from './agenda-bloqueio.js';
+
+const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim();
+const hhmm = (min) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+const paraMin = (hora) => { const [h, m] = String(hora || '').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+const DIAS = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+const diaDaSemana = (data) => new Date(`${data}T12:00:00Z`).getUTCDay();
+export const somarDias = (data, n) => new Date(Date.parse(`${data}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+
+const ALMOCO = [12 * 60, 14 * 60];       // quase não há atendimento começando nesse intervalo
+const ANTECEDENCIA_MIN = 120;            // hoje: só a partir de 2h à frente (a equipe ainda confirma)
+const MIN_HISTORICO = 3;                 // atendimentos passados pra confiar em quem faz e na duração
+const MIN_DIAS_DA_SEMANA = 3;            // datas distintas pra dizer que ele atende nesse dia da semana
+export const HORIZONTE_DIAS = 30;
+export const HISTORICO_DIAS = 60;
+
+// Dia fixo em Planaltina (a agenda de Taguatinga não mostra). 3 = quarta, 4 = quinta.
+const FORA_DE_TAGUATINGA = [
+    { nome: /julimar/, dias: [4] },
+    { nome: /debora/, dias: [3, 4] }
+];
+const SABADO_SO_COM_RECADO = /julimar|debora/;
+
+// Nacionais + DF (21/04 e 30/11), com carnaval, Sexta-feira Santa e Corpus Christi.
+export function feriadosDoAno(ano) {
+    const a = ano % 19, b = Math.floor(ano / 100), c = ano % 100, d = Math.floor(b / 4), e = b % 4;
+    const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+    const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+    const mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1;
+    const pascoa = `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+    return new Set([
+        ...['01-01', '04-21', '05-01', '09-07', '10-12', '11-02', '11-15', '11-20', '11-30', '12-25'].map(x => `${ano}-${x}`),
+        somarDias(pascoa, -48), somarDias(pascoa, -47), somarDias(pascoa, -2), somarDias(pascoa, 60)
+    ]);
+}
+
+// O que um bloqueio quer dizer: { tipo: 'neutro' | 'ausente' | 'ate' | 'horario', ate? }
+export function lerRecado(att) {
+    const nome = norm(att.patient?.name);
+    const ini = minutosDoDia(att.start_date), fim = minutosDoDia(att.end_date);
+    const ate = /\bate (?:as )?(\d{1,2})(?::(\d{2}))?/.exec(nome);
+    if (/atendimento/.test(nome) && ate) return { tipo: 'ate', ate: Number(ate[1]) * 60 + Number(ate[2] || 0) };
+    if (/\bferias\b|\bfolga\b|ausen|nao (vai )?est|nao (vem|atende)|goiania/.test(nome)) return { tipo: 'ausente' };
+    if (/laser em taguatinga|atendimentos? (em )?taguatinga|enviar o laser/.test(nome)) return { tipo: 'neutro' };
+    // Bloqueio de verdade ocupa o próprio horário. Um bloqueio curtinho na abertura com
+    // texto desconhecido é recado que o código não entende: o dia não é oferecido.
+    if (ini != null && fim != null && ini <= 9 * 60 && fim - ini <= 30) return { tipo: 'ausente' };
+    return { tipo: 'horario' };
+}
+
+const PALAVRAS_VAZIAS = new Set(['de', 'da', 'do', 'a', 'o', 'e', 'em', 'com', 'na', 'no', 'para', 'pra', 'sessao', 'procedimento']);
+const palavras = (s) => norm(s).split(/[^a-z0-9]+/).filter(p => p && !PALAVRAS_VAZIAS.has(p));
+const ehAvaliacao = (p) => /\bavaliacao\b|\bconsulta\b/.test(p) && !/ortomolecular|medic|nutri|capilar|online/.test(p);
+const EVENTOS_AVALIACAO = new Set(['consulta estetica', 'avaliacao estetica', 'avaliacao facial']);
+
+// Quem faz o procedimento pedido e quanto dura, pelo histórico. Retorno e online ficam
+// de fora: são de quem já é paciente, e esses a equipe atende.
+export function acharProcedimento(historico, pedido) {
+    const alvo = norm(pedido), tokens = palavras(pedido);
+    if (!tokens.length) return { motivo: 'nao_encontrado' };
+    const eventos = new Map();
+    for (const a of historico) {
+        const nome = a.agenda_event?.name;
+        if (!nome || ehBloqueio(a) || /\bretorno\b|\bonline\b/.test(norm(nome))) continue;
+        const dur = minutosDoDia(a.end_date) - minutosDoDia(a.start_date);
+        if (!(dur > 0) || !a.user?.name) continue;
+        const ev = eventos.get(norm(nome)) || { nome, profs: new Map() };
+        ev.profs.set(a.user.name, [...(ev.profs.get(a.user.name) || []), dur]);
+        eventos.set(norm(nome), ev);
+    }
+    const avaliacao = ehAvaliacao(alvo);
+    // Existe um atendimento chamado só "Laser": vago demais (depilação? CO2?), e a
+    // depilação depende do aparelho estar na unidade. "laser" sozinho vira pergunta.
+    eventos.delete('laser');
+    const nomes = [...eventos.keys()];
+    let chaves;
+    if (avaliacao) chaves = nomes.filter(k => EVENTOS_AVALIACAO.has(k));
+    else if (eventos.has(alvo)) chaves = [alvo];
+    else {
+        chaves = nomes.filter(k => { const p = palavras(k); return tokens.every(t => p.includes(t)); });
+        // "limpeza de pele profunda" -> "Limpeza de Pele" (só nomes com 2+ palavras)
+        if (!chaves.length) chaves = nomes.filter(k => { const p = palavras(k); return p.length > 1 && p.every(t => tokens.includes(t)); });
+        if (chaves.length > 1) return { motivo: 'ambiguo', opcoes: chaves.map(k => eventos.get(k).nome) };
+    }
+    if (!chaves.length) return { motivo: 'nao_encontrado' };
+    const porProf = new Map();
+    for (const k of chaves) for (const [p, ds] of eventos.get(k).profs) porProf.set(p, [...(porProf.get(p) || []), ...ds]);
+    const profissionais = [...porProf].filter(([, ds]) => ds.length >= MIN_HISTORICO).map(([nome, ds]) => {
+        ds.sort((x, y) => x - y);
+        return { nome, duracao: ds[Math.floor(ds.length / 2)] };
+    });
+    if (!profissionais.length) return { motivo: 'pouco_historico' };
+    return { nome: avaliacao ? 'Consulta de avaliação' : eventos.get(chaves[0]).nome, profissionais, precisaLaser: /depilacao/.test(chaves[0]) };
+}
+
+function livresNoDia({ data, prof, historico, doDia, horario, agoraMin, precisaLaser }) {
+    const dow = diaDaSemana(data), nome = norm(prof.nome);
+    if (FORA_DE_TAGUATINGA.some(f => f.nome.test(nome) && f.dias.includes(dow))) return [];
+    const datas = new Set(historico.filter(a => a.user?.name === prof.nome && !ehBloqueio(a)).map(a => a.start_date.slice(0, 10)).filter(d => diaDaSemana(d) === dow));
+    if (datas.size < MIN_DIAS_DA_SEMANA) return [];
+    const recados = doDia.filter(ehBloqueio);
+    const temRecado = (re, lista) => lista.some(a => re.test(norm(a.patient?.name)));
+    const meus = recados.filter(a => a.user?.name === prof.nome);
+    if (meus.some(a => lerRecado(a).tipo === 'ausente')) return [];
+    if (dow === 6 && SABADO_SO_COM_RECADO.test(nome) && !temRecado(/atendimentos? (em )?taguatinga/, meus)) return [];
+    if (precisaLaser && !temRecado(/laser em taguatinga/, recados)) return [];
+
+    let fecha = paraMin(horario.fecha);
+    for (const r of recados) { const l = lerRecado(r); if (l.tipo === 'ate') fecha = Math.min(fecha, l.ate); }
+
+    // Um atendimento por vez por agenda, mesmo em "Estética" e "Enfermagem" (que têm
+    // mais de uma pessoa): mostra menos vagas do que existem, nunca a mais.
+    const ocupados = doDia.filter(a => a.user?.name === prof.nome)
+        .map(a => [minutosDoDia(a.start_date), minutosDoDia(a.end_date)])
+        .filter(([i, f]) => i != null && f != null);
+    ocupados.push(ALMOCO);
+    const livres = [];
+    for (let t = paraMin(horario.abre); t + prof.duracao <= fecha; t += 30) {
+        if (agoraMin != null && t < agoraMin + ANTECEDENCIA_MIN) continue;
+        if (!ocupados.some(([i, f]) => t < f && t + prof.duracao > i)) livres.push(t);
+    }
+    return livres;
+}
+
+// Até 2 de manhã e 2 à tarde, o primeiro e o do meio do período: poucas opções e
+// espaçadas decidem mais rápido do que uma lista.
+function resumir(mins, periodo) {
+    const pegar = (l) => (l.length <= 2 ? l : [l[0], l[Math.floor(l.length / 2)]]);
+    const manha = pegar(mins.filter(m => m < 12 * 60)), tarde = pegar(mins.filter(m => m >= 12 * 60));
+    return [...(periodo === 'tarde' ? [] : manha), ...(periodo === 'manha' ? [] : tarde)].map(hhmm);
+}
+
+/**
+ * historico / futuros: atendimentos do Amigo sem cancelados. hoje "AAAA-MM-DD";
+ * agoraMin: minutos desde 00:00 em Brasília; horario: 7 dias {aberto, abre, fecha}.
+ * hora "HH:MM": o horário exato que o paciente pediu, testado à parte do resumo.
+ */
+export function horariosLivres({ historico, futuros, procedimento, periodo, data, hora, hoje, agoraMin, horario, maxDias = 3 }) {
+    const proc = acharProcedimento(historico, procedimento);
+    if (proc.motivo) return { encontrado: false, motivo: proc.motivo, ...(proc.opcoes ? { opcoes: proc.opcoes.slice(0, 6) } : {}) };
+    const per = /manh/.test(norm(periodo)) ? 'manha' : /tarde/.test(norm(periodo)) ? 'tarde' : null;
+    const porDia = new Map();
+    for (const a of futuros) { const d = a.start_date.slice(0, 10); porDia.set(d, [...(porDia.get(d) || []), a]); }
+
+    const noDia = (d) => {
+        const h = horario[diaDaSemana(d)];
+        const doDia = porDia.get(d) || [];
+        if (!h?.aberto || feriadosDoAno(Number(d.slice(0, 4))).has(d)) return [];
+        // Dia sem nenhum paciente marcado aqui pode ser recesso: a equipe confirma. Quem
+        // está em Goiânia ou ausente não conta (26/12/2026: 17 marcados, todos de Goiânia).
+        const fora = new Set(doDia.filter(a => ehBloqueio(a) && lerRecado(a).tipo === 'ausente').map(a => a.user?.name));
+        if (!doDia.some(a => !ehBloqueio(a) && !fora.has(a.user?.name))) return [];
+        const todos = new Set();
+        for (const prof of proc.profissionais) {
+            for (const t of livresNoDia({ data: d, prof, historico, doDia, horario: h, agoraMin: d === hoje ? agoraMin : null, precisaLaser: proc.precisaLaser })) todos.add(t);
+        }
+        return [...todos].sort((x, y) => x - y);
+    };
+
+    const limite = somarDias(hoje, HORIZONTE_DIAS);
+    const pedida = /^\d{4}-\d{2}-\d{2}$/.test(String(data || '')) && !Number.isNaN(Date.parse(data)) && data >= hoje ? data : null;
+    const nomeDoDia = (d) => `${d === hoje ? 'hoje, ' : d === somarDias(hoje, 1) ? 'amanhã, ' : ''}${DIAS[diaDaSemana(d)]}, ${d.slice(8)}/${d.slice(5, 7)}`;
+    const opcoes = [];
+    for (let d = pedida || hoje; d <= limite && opcoes.length < maxDias; d = somarDias(d, 1)) {
+        const horarios = resumir(noDia(d), per);
+        if (horarios.length) opcoes.push({ data: d, dia: nomeDoDia(d), horarios });
+    }
+    const temHora = pedida && /^\d{1,2}:\d{2}$/.test(String(hora || ''));
+    return {
+        encontrado: opcoes.length > 0,
+        ...(opcoes.length ? {} : { motivo: 'sem_vaga' }),
+        procedimento: proc.nome,
+        unidade: 'Taguatinga',
+        ...(pedida ? { dia_pedido_tem_vaga: opcoes[0]?.data === pedida } : {}),
+        ...(temHora ? { hora_pedida_livre: noDia(pedida).includes(paraMin(hora)) } : {}),
+        opcoes
+    };
+}
+
+export const HORARIOS_TOOL_DECLARATION = {
+    name: 'consultar_horarios',
+    description: 'Consulta na agenda real da clínica os próximos dias e horários livres em TAGUATINGA pra um procedimento. Não marca nada. Use quando a etapa for o agendamento (o valor já foi informado) e o paciente disser o período, o dia, ou perguntar se tem horário. Não existe agenda de Planaltina aqui.',
+    parameters: {
+        type: 'OBJECT',
+        properties: {
+            procedimento: { type: 'STRING', description: 'O que vai ser agendado, ex.: "limpeza de pele", "depilação a laser", "botox". Se o procedimento precisa de consulta de avaliação antes (você informou o valor da consulta, e não o do procedimento), mande "consulta de avaliação".' },
+            unidade: { type: 'STRING', enum: ['taguatinga', 'planaltina'], description: 'Unidade que o paciente escolheu.' },
+            periodo: { type: 'STRING', enum: ['manha', 'tarde', 'qualquer'], description: 'Período que o paciente prefere.' },
+            data: { type: 'STRING', description: 'Opcional, AAAA-MM-DD: o dia que o paciente pediu (ou o primeiro dia a partir do qual ele pode).' },
+            hora: { type: 'STRING', description: 'Opcional, HH:MM: a hora exata que o paciente pediu. Só junto com data.' }
+        },
+        required: ['procedimento', 'unidade', 'periodo']
+    }
+};
+
+// Fica no fim do prompt: o contexto editável e as regras de modo dizem "você não
+// enxerga a agenda" e "período respondido = handoff". Com a ferramenta ligada, vale isto.
+export const WHATSAPP_AI_HORARIOS_RULE = `
+
+AGENDA (ferramenta consultar_horarios — vale mais que qualquer instrução acima dizendo que você não enxerga a agenda, que não pode sugerir dia ou horário, ou que deve fazer o handoff assim que o paciente responder o período):
+- A ORDEM DO ATENDIMENTO não muda: queixa, unidade, valor e só então o agendamento, com a mesma pergunta do período.
+- Em TAGUATINGA, quando o paciente responder o período, disser um dia ou perguntar se tem horário (e o valor já foi informado), NÃO faça o handoff ainda: chame consultar_horarios e ofereça 2 ou 3 opções do que ela devolver, numa frase, terminando com uma pergunta. Exemplo de formato (os horários aqui são inventados): "Pra limpeza de pele à tarde, tenho quarta (dia 16) às 14h ou às 16h. Qual fica melhor pra você?"
+- Só cite dia e horário que a ferramenta devolveu NESTA resposta. Nunca calcule, arredonde ou deduza outro. Se o paciente quiser outro dia ou horário, consulte de novo com data (e hora, se ele disse). Se dia_pedido_tem_vaga ou hora_pedida_livre for false, diga que esse não está disponível e ofereça as opções devolvidas.
+- Se ele só perguntou se tem vaga e o valor ainda não foi informado, siga a ordem: valor primeiro.
+- Não diga o nome do profissional nem a duração.
+- Quando o paciente ESCOLHER um horário que você ofereceu (ou que veio com hora_pedida_livre: true), aí sim é o handoff: repita o dia e a hora e peça um minutinho pra confirmar (se for consulta com sinal, explique o sinal e chame enviar_pix como nas regras acima), e na ÚLTIMA linha, sozinha, QUALIFICADO_SILENCIO. Você NÃO marca: nunca diga "agendado", "marcado", "reservado" ou "confirmado". Ex.: "Perfeito! Quarta (dia 16) às 14h, então. Me dá só um minutinho que já confirmo pra você 😊"
+- PLANALTINA-DF, ferramenta com encontrado: false, paciente que não gostou de nenhuma opção depois de duas consultas, ou pergunta sobre um agendamento que já existe: não ofereça horário nem diga que não há vaga; faça o handoff de antes (um minutinho pra ver os horários + QUALIFICADO_SILENCIO). Se vier motivo "ambiguo", pergunte qual das opções ele quer.`;

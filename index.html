@@ -1934,6 +1934,20 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                 </div>
 
                 <div class="aix-block">
+                    <div class="aix-block-label">Horários da agenda</div>
+                    <p class="aix-block-help">Quando o paciente diz o período ou o dia, a IA consulta a agenda de Taguatinga
+                        e oferece 2 ou 3 horários livres. Ela não marca: depois que o paciente escolhe, a equipe confirma e
+                        agenda. Dias com recado de folga, férias ou Goiânia, feriados e Planaltina ficam com a equipe.</p>
+                    <label class="aix-toggle-row">
+                        <span class="ui-switch">
+                            <input type="checkbox" id="whatsapp-ai-agenda">
+                            <span class="ui-switch-track"></span>
+                        </span>
+                        <span><span class="aix-toggle-text">A IA consulta a agenda e oferece horários livres</span></span>
+                    </label>
+                </div>
+
+                <div class="aix-block">
                     <div class="aix-block-label">Retorno combinado</div>
                     <p class="aix-block-help">Quando o paciente aceita ser chamado depois ("me chama mês que vem"), a IA
                         programa a mensagem na data combinada. Ela aparece no chat do paciente, onde a equipe pode editar ou
@@ -5873,7 +5887,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.min.js"></script>
     <script src="wa_chat_logic.js?v=65"></script>
     <script src="disparo-lista.js?v=1"></script>
-    <script src="app.js?v=59"></script>
+    <script src="app.js?v=60"></script>
     <script src="hoje.js?v=1"></script>
     <script src="procedimentos.js?v=2"></script>
     <script src="precos-agenda.js?v=1"></script>
