@@ -33,8 +33,8 @@ import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade, regiaoIncompativel, mesmaRegiaoDoCorpo } from './media-match.js';
 import { bloqueioNoHorario, horaTexto } from './agenda-bloqueio.js';
 import { montarHistorico, periodoValido } from './agenda-historico.js';
-import { ehConsultaAvaliacao, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE } from './agenda-marcar.js';
-import { horariosLivres, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
+import { ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE } from './agenda-marcar.js';
+import { acharProcedimento, horariosLivres, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
@@ -2465,6 +2465,13 @@ async function marcarHorarioParaIa(phone, args) {
     const agenda = await lerAgendaParaIa();
     const dados = validarDadosPaciente({ nome: args.nome_completo, nascimento: args.nascimento, textos: textos.filter(x => x.dir === 'in').map(x => x.t), hoje: agenda.hoje });
     if (!dados.ok) return nao(dados.motivo);
+    if (!procedimentoFoiFalado(args.procedimento, textos.map(x => x.t))) {
+        console.warn(`IA: agendar_horario com procedimento fora da conversa ("${args.procedimento}") pra ${phone}`);
+        return nao('procedimento_diferente');
+    }
+    // Nome que a agenda não reconhece não é horário ocupado: vai pra equipe.
+    const proc = acharProcedimento(agenda.historico, args.procedimento);
+    if (proc.motivo) return nao('procedimento_fora_da_agenda');
     if (!horaFoiFalada(hora, textos.slice(0, 16).map(x => x.t))) return nao('horario_nao_combinado');
 
     await iaAgendaTabelas();
@@ -2483,7 +2490,8 @@ async function marcarHorarioParaIa(phone, args) {
         const ag = await lerAgendaParaIa();
         const ja = agendamentoDoFone(ag.futuros, phone);
         if (ja) {
-            const igual = ja.start_date.slice(0, 16) === `${data}T${hora}`;
+            const igual = ja.start_date.slice(0, 16) === `${data}T${hora}` && mesmoProcedimento(ja.agenda_event?.name, avaliacao ? args.procedimento : proc.nome);
+            if (!igual) await schedNotify(`⚠️ ${dados.nome} pediu ${proc.nome} em ${diaBr(data)} às ${hora}, mas já tem ${ja.agenda_event?.name || 'um horário'} em ${diaBr(ja.start_date.slice(0, 10))} às ${ja.start_date.slice(11, 16)}. A Nati não mexeu: confira no Amigo.`, phone).catch(() => {});
             return igual ? { agendado: true, ja_estava_marcado: true, dia: diaBr(data), hora, ...(avaliacao ? { sinal_pendente: true } : {}) } : nao('ja_tem_agendamento');
         }
         const vaga = vagaExata({ ...ag, procedimento: args.procedimento, data, hora });
@@ -2549,7 +2557,7 @@ async function agendamentoIaContexto(phone) {
             [...v, new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })]);
         const a = rows && rows[0];
         if (!a) return { texto: '', avaliacao: false };
-        return { avaliacao: ehConsultaAvaliacao(a.procedimento), texto: `\n\n[JÁ AGENDADO POR VOCÊ] ${a.procedimento}, ${diaBr(a.data)} às ${a.hora}, Taguatinga. Não marque de novo nem ofereça horários pra isso. Se no histórico você ainda não confirmou esse horário ao paciente, confirme agora.${ehConsultaAvaliacao(a.procedimento) ? " O sinal está pendente: se o Pix do sinal ainda não foi enviado nesta conversa, mande agora com enviar_pix (tipo sinal) e termine com QUALIFICADO_SILENCIO." : ""} Se ele quiser mudar ou cancelar, faça o handoff com QUALIFICADO_SILENCIO.` };
+        return { avaliacao: ehConsultaAvaliacao(a.procedimento), texto: `\n\n[JÁ AGENDADO POR VOCÊ] ${a.procedimento}, ${diaBr(a.data)} às ${a.hora}, Taguatinga. Não marque de novo nem ofereça horários pra isso. Se no histórico você ainda não confirmou esse horário ao paciente, confirme agora.${ehConsultaAvaliacao(a.procedimento) ? " O sinal está pendente: se o Pix do sinal ainda não foi enviado nesta conversa, mande agora com enviar_pix (tipo sinal) e termine com QUALIFICADO_SILENCIO." : ""} Se ele quiser mudar ou cancelar, ou disser que algo está errado (procedimento, dia, hora), você não consegue corrigir: não diga que ajustou; peça desculpa, diga que vai verificar e faça o handoff com QUALIFICADO_SILENCIO.` };
     } catch (e) { return { texto: '', avaliacao: false }; }
 }
 
