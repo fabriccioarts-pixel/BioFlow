@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=73">
+    <link rel="stylesheet" href="style.css?v=74">
     <script src="theme.js?v=7"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -2901,6 +2901,14 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                     <option value="canceled">Cancelado</option>
                     <option value="rescheduled">Remarcado</option>
                     <option value="removido">Fora da agenda</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="agh-ordem">Ordem</label>
+                <select class="form-control" id="agh-ordem" onchange="renderAgendamentos()">
+                    <option value="recentes">Marcados por último</option>
+                    <option value="dia_asc">Dia: do mais cedo ao mais tarde</option>
+                    <option value="dia_desc">Dia: do mais tarde ao mais cedo</option>
                 </select>
             </div>
             <div class="form-group agh-busca">
@@ -5950,14 +5958,14 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.min.js"></script>
     <script src="wa_chat_logic.js?v=65"></script>
     <script src="disparo-lista.js?v=1"></script>
-    <script src="app.js?v=61"></script>
+    <script src="app.js?v=62"></script>
     <script src="hoje.js?v=1"></script>
     <script src="procedimentos.js?v=2"></script>
     <script src="precos-agenda.js?v=1"></script>
     <script src="personalizacao.js?v=4"></script>
     <script src="flows.js?v=25"></script>
     <script src="agente.js?v=2"></script>
-    <script src="agendamentos.js?v=1"></script>
+    <script src="agendamentos.js?v=2"></script>
 
     <!-- Menu Flutuante Global de Ações da Mensagem -->
     <!-- Menu de Contexto (botão direito) das conversas: não lido, favorito, fixar, arquivar -->

@@ -3040,6 +3040,14 @@ const AGENDA_SELO = {
     faltou:     { txt: 'Faltou',     icone: 'fa-solid fa-user-xmark',     cor: '#f97316', fundo: 'rgba(249,115,22,0.12)' },
     cancelou:   { txt: 'Cancelou',   icone: 'fa-solid fa-ban',            cor: '#ef4444', fundo: 'rgba(239,68,68,0.12)' }
 };
+// Cor do procedimento na agenda: sempre a mesma pro mesmo nome (variáveis --agenda-c1
+// a c7 do style.css). Usada na Agenda Completa e na aba Agendamentos.
+function corDoProcedimento(nome) {
+    let hash = 0;
+    const t = String(nome || '');
+    for (let i = 0; i < t.length; i++) hash = t.charCodeAt(i) + ((hash << 5) - hash);
+    return 'c' + (Math.abs(hash) % 7 + 1);
+}
 function agendaSeloHTML(lead) {
     const meta = lead && AGENDA_SELO[lead.agenda_status];
     if (!meta || !lead.agenda_em) return '';
@@ -6106,30 +6114,9 @@ async function renderAgendaGrid() {
                     const endTimeStr = `${endHour.toString().padStart(2,'0')}:${endMin.toString().padStart(2,'0')}`;
                     const timeText = `${startTimeStr} - ${endTimeStr}`;
                     
-                    // Gerar cor dinâmica baseada no nome do procedimento via Variáveis CSS (Suporta Tema Claro e Escuro)
-                    const paletteVars = [
-                        { var: 'c1' }, // Rosa Claro
-                        { var: 'c2' }, // Rosa Pastel
-                        { var: 'c3' }, // Rose Salmão
-                        { var: 'c4' }, // Pêssego
-                        { var: 'c5' }, // Dourado Pastel
-                        { var: 'c6' }, // Bege
-                        { var: 'c7' }  // Cinza Neutro
-                    ];
-                    
-                    let colorVar = paletteVars[0].var;
                     const ehBloq = ehBloqueioAgenda(att);
-                    if (ehBloq) {
-                        colorVar = 'block'; // Usar variáveis de bloqueio
-                    } else {
-                        let hash = 0;
-                        for (let i = 0; i < title.length; i++) {
-                            hash = title.charCodeAt(i) + ((hash << 5) - hash);
-                        }
-                        hash = Math.abs(hash);
-                        colorVar = paletteVars[hash % paletteVars.length].var;
-                    }
-                    
+                    const colorVar = ehBloq ? 'block' : corDoProcedimento(title);
+
                     let statusIcon = '<i class="fa-regular fa-clock" title="Agendado"></i>';
                     let extraStyles = `background: var(--agenda-${colorVar}-bg); border: 1px solid var(--agenda-${colorVar}-border-strong); border-left: 4px solid var(--agenda-${colorVar}-border-strong); color: var(--agenda-${colorVar}-text);`;
                     
