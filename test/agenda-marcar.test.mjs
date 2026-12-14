@@ -2,7 +2,7 @@ import test from 'node:test';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { mesmoProcedimento, procedimentoFoiFalado, WHATSAPP_AI_TAXA_RESERVA_RULE, ehConsultaAvaliacao, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, foneCanonico } from '../agenda-marcar.js';
-import { vagaExata, somarDias } from '../agenda-livre.js';
+import { horariosLivres, vagaExata, somarDias } from '../agenda-livre.js';
 
 const hoje = '2026-12-14';
 const val = (nome, nascimento, ...textos) => validarDadosPaciente({ nome, nascimento, textos, hoje });
@@ -92,4 +92,17 @@ test('horário já marcado só conta como "já marcado" se for o mesmo procedime
     assert.equal(mesmoProcedimento('Limpeza de Pele', 'Botox'), false);
     assert.equal(mesmoProcedimento('Botox', 'botox'), true);
     assert.equal(mesmoProcedimento('Consulta Estética', 'consulta de avaliação'), true);
+});
+
+test('vaga exata aceita hora fora da grade de 30 min, e data longe não vira "ocupado"', () => {
+    const historico = [];
+    for (let i = 1; i <= 56; i++) { const d = somarDias(hoje, -i); historico.push(at({ start_date: `${d}T09:00:00.000Z`, end_date: `${d}T10:00:00.000Z` })); }
+    const horario = [{ aberto: false }, ...Array(5).fill({ aberto: true, abre: '08:00', fecha: '18:00' }), { aberto: true, abre: '08:00', fecha: '12:00' }];
+    const base = { historico, procedimento: at().agenda_event.name, data: '2026-12-16', hoje, agoraMin: 540, horario };
+    const futuros = [at({ start_date: '2026-12-16T09:00:00.000Z', end_date: '2026-12-16T10:20:00.000Z' })];
+    assert.ok(vagaExata({ ...base, futuros, hora: '10:20' }));
+    assert.equal(vagaExata({ ...base, futuros, hora: '10:10' }), null);
+    assert.equal(vagaExata({ ...base, futuros, hora: '07:50' }), null);
+    assert.equal(vagaExata({ ...base, futuros, hora: '17:40' }), null);
+    assert.equal(horariosLivres({ ...base, futuros, data: somarDias(hoje, 40) }).motivo, 'data_alem_da_agenda');
 });

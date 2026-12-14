@@ -2139,22 +2139,26 @@ async function fetchMetaMediaBase64(mediaId, fallbackMime = 'image/jpeg') {
 // meta (opcional): objeto que recebe meta.rows = as linhas cruas em ordem
 // cronológica (com timestamp), pra quem precisa olhar a conversa além do
 // "contents" do Gemini (ex.: perguntaPendenteRule).
-async function getWhatsappAiHistory(phone, limit = 12, meta = null) {
+// recentes: só as últimas N podem ter imagem/áudio abertos (custo), e as mais antigas
+// que isso só entram se forem dos últimos 7 dias (conversa atual, não a de meses atrás).
+async function getWhatsappAiHistory(phone, limit = 12, meta = null, recentes = limit) {
     // rowid desempata mensagens gravadas no mesmo segundo (balões da IA saem
     // colados) — sem isso a ordem entre elas no histórico era arbitrária.
     const rows = await queryD1(
         'SELECT direction, message, timestamp FROM wa_messages WHERE phone = ? ORDER BY timestamp DESC, rowid DESC LIMIT ?',
         [phone, limit]
     );
-    const ordered = (rows || []).reverse();
-    if (meta) meta.rows = ordered;
+    const corte = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 19).replace('T', ' ');
+    const ordered = (rows || []).filter((r, i) => i < recentes || String(r.timestamp || '').replace('T', ' ') >= corte).reverse();
+    const iniRecentes = Math.max(0, ordered.length - recentes);
+    if (meta) meta.rows = ordered.slice(iniRecentes);
 
     // Imagens recebidas mais recentes que o agente vai "ver" (base64 inline na chamada).
     const imgRe = /\/api\/whatsapp\/media\/(\d+)\.(jpe?g|png|webp)/i;
     const imgCache = {};
     if (await getWhatsappAiVision()) {
         const idxs = [];
-        for (let i = ordered.length - 1; i >= 0 && idxs.length < AI_MAX_IMAGES; i--) {
+        for (let i = ordered.length - 1; i >= iniRecentes && idxs.length < AI_MAX_IMAGES; i--) {
             const r = ordered[i];
             if (r.direction === 'in' && typeof r.message === 'string' && imgRe.test(r.message)) idxs.push(i);
         }
@@ -2169,7 +2173,7 @@ async function getWhatsappAiHistory(phone, limit = 12, meta = null) {
     const audioCache = {};
     if (await getWhatsappAiAudio()) {
         const idxs = [];
-        for (let i = ordered.length - 1; i >= 0 && idxs.length < AI_MAX_AUDIOS; i--) {
+        for (let i = ordered.length - 1; i >= iniRecentes && idxs.length < AI_MAX_AUDIOS; i--) {
             const r = ordered[i];
             if (r.direction === 'in' && typeof r.message === 'string' && audioRe.test(r.message)) idxs.push(i);
         }
@@ -2472,6 +2476,7 @@ async function marcarHorarioParaIa(phone, args) {
     // Nome que a agenda não reconhece não é horário ocupado: vai pra equipe.
     const proc = acharProcedimento(agenda.historico, args.procedimento);
     if (proc.motivo) return nao('procedimento_fora_da_agenda');
+    if (data > somarDias(agenda.hoje, HORIZONTE_DIAS)) return nao('data_alem_da_agenda');
     if (!horaFoiFalada(hora, textos.slice(0, 16).map(x => x.t))) return nao('horario_nao_combinado');
 
     await iaAgendaTabelas();
@@ -3130,7 +3135,9 @@ async function callGeminiForWhatsappReply(phone) {
     if (!apiKey) throw new Error('GEMINI_API_KEY não configurada no .env.');
 
     const historyMeta = {};
-    const history = await getWhatsappAiHistory(phone, 12, historyMeta);
+    // 40 mensagens: com 12, a Nati pediu de novo o nome que a paciente tinha mandado 16
+    // mensagens antes (14/12/2026). Mesma janela que a marcação confere.
+    const history = await getWhatsappAiHistory(phone, 40, historyMeta, 12);
     const context = await getWhatsappAiContext();
     const nowContext = getNowContextForPrompt(await getHorarioAtendimento());
     const adContext = await getAdContextForPhone(phone);
