@@ -12333,7 +12333,13 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 .sup-centro { justify-content: center; margin-top: 0.75rem; }
 .sup-voltar { margin-top: 1.5rem; }
 .sup-revisar { display: grid; grid-template-columns: 180px 1fr; gap: 0 1.5rem; padding: 1.25rem 0.25rem 0.25rem; line-height: 1.55; }
-.sup-revisar h3 { grid-column: 1 / -1; font-size: 1.1rem; font-weight: 500; margin: 0 0 0.75rem; overflow-wrap: anywhere; }
+.sup-revisar-ficha { padding: 1.25rem 0.25rem; line-height: 1.55; }
+.sup-revisar-ficha .sup-corpo { padding: 0; }
+.sup-sugestao dl { margin: 0 0 1rem; display: grid; grid-template-columns: 8.5rem 1fr; gap: 0.5rem 1rem; }
+.sup-sugestao dt { color: var(--text-muted); }
+.sup-sugestao dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.sup-corpo .sup-sugestao { margin-bottom: 1rem; }
+:is(.sup-revisar, .sup-revisar-ficha) h3 { grid-column: 1 / -1; font-size: 1.1rem; font-weight: 500; margin: 0 0 0.75rem; overflow-wrap: anywhere; }
 .sup-meta, .sup-trecho { grid-column: 2 / -1; font-size: 0.9rem; color: var(--text-muted); line-height: 1.5; }
 .sup-trecho { color: var(--text-main); }
 .sup mark { background: color-mix(in srgb, var(--accent-primary) 34%, transparent); color: inherit; border-radius: 3px; }
@@ -12363,7 +12369,7 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
     .sup h2 { margin-top: 2rem; }
     .sup-revisar { grid-template-columns: 110px 1fr; gap: 0 1rem; }
     .sup-revisar .sup-foto { width: 110px; height: 110px; }
-    .sup-corpo dl { grid-template-columns: 1fr; gap: 0.15rem; }
-    .sup-corpo dd { margin-bottom: 0.6rem; }
+    .sup :is(.sup-corpo, .sup-sugestao) dl { grid-template-columns: 1fr; gap: 0.15rem; }
+    .sup :is(.sup-corpo, .sup-sugestao) dd { margin-bottom: 0.6rem; }
     .sup-campo input { font-size: 1rem; }
 }

@@ -7584,15 +7584,20 @@ async function suplementosTabela() {
     // status: 'sugerida' (veio do site da marca, só administrador vê) ou 'aprovada'.
     await queryD1(`CREATE TABLE IF NOT EXISTS suplementos_fotos (
         chave TEXT PRIMARY KEY, status TEXT NOT NULL, mime TEXT NOT NULL, data_base64 TEXT NOT NULL, fonte TEXT, versao TEXT NOT NULL, enviado_por TEXT)`);
+    // Ficha sugerida a partir do site da marca. Só administrador vê; some quando ele salva ou descarta.
+    await queryD1(`CREATE TABLE IF NOT EXISTS suplementos_sugestoes (
+        chave TEXT PRIMARY KEY, composicao TEXT, indicacao TEXT, uso TEXT, cuidados TEXT, palavras TEXT, assuntos TEXT, fonte TEXT)`);
     _suplementosTabela = true;
 }
 
 app.get('/api/suplementos', async (req, res) => {
     try {
         await suplementosTabela();
-        const [itens, fichas, fotos] = await Promise.all([lerPrecosIaDoBanco(), queryD1('SELECT * FROM suplementos_fichas'),
-            queryD1(`SELECT chave, status, fonte, versao FROM suplementos_fotos${req.user?.role === 'admin' ? '' : " WHERE status = 'aprovada'"}`)]);
-        res.json({ itens: itens.map(({ nome, valor, condicao }) => ({ nome, valor, condicao })), fichas: Object.fromEntries((fichas || []).map(f => [f.chave, f])), fotos: Object.fromEntries((fotos || []).map(f => [f.chave, f])) });
+        const admin = req.user?.role === 'admin';
+        const [itens, fichas, fotos, sugestoes] = await Promise.all([lerPrecosIaDoBanco(), queryD1('SELECT * FROM suplementos_fichas'),
+            queryD1(`SELECT chave, status, fonte, versao FROM suplementos_fotos${admin ? '' : " WHERE status = 'aprovada'"}`),
+            admin ? queryD1('SELECT * FROM suplementos_sugestoes') : []]);
+        res.json({ itens: itens.map(({ nome, valor, condicao }) => ({ nome, valor, condicao })), fichas: Object.fromEntries((fichas || []).map(f => [f.chave, f])), fotos: Object.fromEntries((fotos || []).map(f => [f.chave, f])), sugestoes: Object.fromEntries((sugestoes || []).map(f => [f.chave, f])) });
     } catch (e) {
         console.error('suplementos:', e.message);
         res.status(500).json({ error: 'Não consegui abrir os suplementos agora.' });
@@ -7639,6 +7644,18 @@ app.put('/api/suplementos/foto', async (req, res) => {
     }
 });
 
+app.delete('/api/suplementos/sugestao/:chave', async (req, res) => {
+    if (!req.user || req.user.role !== 'admin') return res.status(403).json({ error: 'Apenas administradores podem descartar a sugestão.' });
+    try {
+        await suplementosTabela();
+        await queryD1('DELETE FROM suplementos_sugestoes WHERE chave = ?', [req.params.chave]);
+        res.json({ success: true });
+    } catch (e) {
+        console.error('suplementos/sugestao:', e.message);
+        res.status(500).json({ error: 'Não consegui descartar a sugestão. Tente de novo.' });
+    }
+});
+
 app.put('/api/suplementos/ficha', async (req, res) => {
     if (!req.user || req.user.role !== 'admin') return res.status(403).json({ error: 'Apenas administradores podem editar a ficha.' });
     try {
@@ -7652,6 +7669,7 @@ app.put('/api/suplementos/ficha', async (req, res) => {
             ON CONFLICT(chave) DO UPDATE SET nome = excluded.nome, composicao = excluded.composicao, indicacao = excluded.indicacao, uso = excluded.uso, cuidados = excluded.cuidados,
             palavras = excluded.palavras, assuntos = excluded.assuntos, mostrar = excluded.mostrar, atualizado_por = excluded.atualizado_por, atualizado_em = excluded.atualizado_em`,
             [chave, item.nome, f.composicao, f.indicacao, f.uso, f.cuidados, f.palavras, f.assuntos, f.mostrar, req.user.name || req.user.username || '']);
+        if (req.body.sugestao) await queryD1('DELETE FROM suplementos_sugestoes WHERE chave = ?', [chave]);
         res.json({ success: true, ficha: (await queryD1('SELECT * FROM suplementos_fichas WHERE chave = ?', [chave]))[0] });
     } catch (e) {
         console.error('suplementos/ficha:', e.message);
