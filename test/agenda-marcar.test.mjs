@@ -1,7 +1,7 @@
 import test from 'node:test';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
-import { telefoneAmigo, mesmoPrimeiroNome, quemAtende, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado, mesmoProcedimento, procedimentoFoiFalado, WHATSAPP_AI_TAXA_RESERVA_RULE, ehConsultaAvaliacao, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, foneCanonico } from '../agenda-marcar.js';
+import { semMarcaNati, telefoneAmigo, mesmoPrimeiroNome, quemAtende, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado, mesmoProcedimento, procedimentoFoiFalado, WHATSAPP_AI_TAXA_RESERVA_RULE, ehConsultaAvaliacao, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, foneCanonico } from '../agenda-marcar.js';
 import { motivoSemVaga, horariosLivres, vagaExata, somarDias } from '../agenda-livre.js';
 
 const hoje = '2026-12-14';
@@ -53,7 +53,7 @@ test('marca só vaga livre, com profissional e tipo certos, no formato do Amigo'
     assert.deepEqual([vaga.eventId, vaga.userId, vaga.duracao], [7, 102962, 90]);
     const p = montarAtendimento({ data: '2026-12-16', hora: '15:30', vaga, nome: 'Ana Lima', nascimento: '1994-07-15', phone: '5561977776666' });
     assert.deepEqual([p.start_date, p.place_id, p.event_id, p.user_id, p.patient_id], ['2026-12-16 15:30', 32337, vaga.eventId, vaga.userId, undefined]);
-    assert.deepEqual(p.patient, { name: 'Ana Lima', cellphone: '61977776666', contact_cellphone: '61977776666', phone: '61977776666', born: '1994-07-15', email: '' });
+    assert.deepEqual(p.patient, { name: 'Ana Lima (Nati)', cellphone: '61977776666', contact_cellphone: '61977776666', phone: '61977776666', born: '1994-07-15', email: '' });
     const ja = montarAtendimento({ data: '2026-12-16', hora: '15:30', vaga, nome: 'Ana Lima', nascimento: '1994-07-15', phone: '5561977776666', pacienteId: 55 });
     assert.deepEqual([ja.patient_id, ja.patient], [55, undefined]);
 });
@@ -177,4 +177,11 @@ test('telefone e nome no formato do Amigo', () => {
     for (const [a, b] of [['556196351852', '61996351852'], ['5561996351852', '61996351852'], ['61996351852', '61996351852'], ['556133334444', '6133334444'], ['(61) 99635-1852', '61996351852']]) assert.equal(telefoneAmigo(a), b);
     assert.equal(mesmoPrimeiroNome('Fabricio Rodrigues Alves', 'Fabrício R. Alves'), true);
     assert.equal(mesmoPrimeiroNome('Maria', 'Joana'), false);
+});
+
+test('marca "(Nati)" sai do nome antes de virar mensagem', () => {
+    assert.equal(semMarcaNati('Ana Lima (Nati)'), 'Ana Lima');
+    assert.equal(semMarcaNati('Natália Nati'), 'Natália Nati');
+    assert.equal(semMarcaNati(undefined), '');
+    assert.equal(mesmoPrimeiroNome('Ana Lima (Nati)', 'Ana Lima'), true);
 });

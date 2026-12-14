@@ -4229,7 +4229,7 @@ function openEditAgendamentoModal() {
         } catch(e) {}
     }
     
-    document.getElementById('ag-patient-name').value = (att.patient && att.patient.name) ? att.patient.name.replace(' [MKT]','') : '';
+    document.getElementById('ag-patient-name').value = (att.patient && att.patient.name) ? att.patient.name.replace(' [MKT]','').replace(/\s*\(Nati\)/i, '') : '';
     document.getElementById('ag-patient-phone').value = (att.patient && att.patient.contact_cellphone) ? att.patient.contact_cellphone : '';
     
     const docSelect = document.getElementById('ag-user');
@@ -5805,7 +5805,7 @@ function pesquisarPacienteDropdown(term) {
             mapNomes.add(nome);
             unicos.push({
                 id: res.id,
-                name: res.patient.name,
+                name: res.patient.name.replace(/\s*\(Nati\)/i, ''),
                 phone: res.patient.phone || res.patient.cellphone || '',
                 source: 'agenda'
             });

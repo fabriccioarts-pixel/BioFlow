@@ -33,7 +33,7 @@ import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade, regiaoIncompativel, mesmaRegiaoDoCorpo } from './media-match.js';
 import { bloqueioNoHorario, horaTexto } from './agenda-bloqueio.js';
 import { montarHistorico, periodoValido } from './agenda-historico.js';
-import { telefoneAmigo, mesmoPrimeiroNome, quemAtende, ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE, PROTOCOLO_TOOL_DECLARATION, PROTOCOLO_TAXA_ATALHO, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado } from './agenda-marcar.js';
+import { semMarcaNati, telefoneAmigo, mesmoPrimeiroNome, quemAtende, ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE, PROTOCOLO_TOOL_DECLARATION, PROTOCOLO_TAXA_ATALHO, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado } from './agenda-marcar.js';
 import { acharProcedimento, horariosLivres, motivoSemVaga, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
@@ -11288,7 +11288,7 @@ app.post('/api/agendar', async (req, res) => {
     const rawPhone = payload.patient_phone || payload.phone || '';
     
     // Nome inteiro em "name" (o Amigo ignora "last_name") e telefone sem o 55.
-    const nomePaciente = (payload.patient_name || '').replace(/\s*\[MKT\]/gi, '').trim().replace(/\s+/g, ' ') || 'Desconhecido';
+    const nomePaciente = semMarcaNati(payload.patient_name).replace(/\s*\[MKT\]/gi, '').trim().replace(/\s+/g, ' ') || 'Desconhecido';
     const fonePaciente = telefoneAmigo(rawPhone);
 
     // Quem agendou vai na observação do Amigo (antes era um texto fixo e a agenda
@@ -13069,7 +13069,7 @@ app.get('/api/relacionamento', async (req, res) => {
             if (!patientsMap.has(pid)) {
                 patientsMap.set(pid, {
                     id: pid,
-                    name: att.patient.name,
+                    name: semMarcaNati(att.patient.name),
                     phone: att.patient.contact_cellphone || '',
                     attendances: []
                 });
@@ -13227,7 +13227,7 @@ app.get('/api/aniversariantes', async (req, res) => {
             // Transformar os dados para o padrão que o front-end espera
             found = data.data.map(p => {
                 return {
-                    name: p.name,
+                    name: semMarcaNati(p.name),
                     phone: p.contact_cellphone ? (p.contact_cellphone_dial_code || '55') + p.contact_cellphone : '',
                     age: p.age,
                     isToday: true // Como filtramos para hoje, todos são hoje
