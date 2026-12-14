@@ -17,6 +17,7 @@
 // - "Atendimentos até 12:00h" encurta o dia da clínica.
 // - O Amigo só tem a agenda de Taguatinga.
 import { ehBloqueio, minutosDoDia } from './agenda-bloqueio.js';
+import { ehPedidoDeSoro, ehPedidoDeInjetavel } from './ia-soroterapia.js';
 
 const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim();
 const hhmm = (min) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
@@ -84,12 +85,58 @@ export function lerRecado(att) {
     const ini = minutosDoDia(att.start_date), fim = minutosDoDia(att.end_date);
     const ate = /\bate (?:as )?(\d{1,2})(?::(\d{2}))?/.exec(nome);
     if (/atendimento/.test(nome) && ate) return { tipo: 'ate', ate: Number(ate[1]) * 60 + Number(ate[2] || 0) };
-    if (/\bferias\b|\bfolga\b|ausen|nao (vai )?est|nao (vem|atende)|goiania/.test(nome)) return { tipo: 'ausente' };
+    if (/\bferias\b|\bfolga\b|ausen|nao (vai )?est|nao (vem|atende)|goiania|\bviag\w*|\bviaj\w*|congresso/.test(nome)) return { tipo: 'ausente' };
     if (/laser em taguatinga|atendimentos? (em )?taguatinga|enviar o laser/.test(nome)) return { tipo: 'neutro' };
     // Bloqueio de verdade ocupa o próprio horário. Um bloqueio curtinho na abertura com
     // texto desconhecido é recado que o código não entende: o dia não é oferecido.
     if (ini != null && fim != null && ini <= 9 * 60 && fim - ini <= 30) return { tipo: 'ausente' };
     return { tipo: 'horario' };
+}
+
+// Ausência de vários dias num bloqueio só: "Viagem até 05/01", "Férias de 26/12 a 05/01",
+// "Viagem de 26 a 30/12", "Viagem até dia 5". Devolve { de, ate } ou null.
+const MAX_DIAS_AUSENCIA = 60;
+export function periodoDoRecado(att) {
+    if (!['ausente', 'horario'].includes(lerRecado(att).tipo)) return null;
+    const dia = String(att.start_date).slice(0, 10), nome = norm(att.patient?.name);
+    const monta = (d, m, a) => {
+        const s = `${a}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`, t = new Date(`${s}T12:00:00Z`);
+        return Number.isNaN(t.getTime()) || t.toISOString().slice(0, 10) !== s ? null : s;
+    };
+    // Sem ano: a próxima vez que essa data acontece, a partir de "base".
+    const aPartir = (d, m, base) => { const a = Number(base.slice(0, 4)); const s = monta(d, m, a); return s && s >= base ? s : monta(d, m, a + 1); };
+    const x = /(?:(\d{1,2})(?:\/(\d{1,2}))?(?:\/\d{2,4})?\s*)?(?:\bate\b|\bao?\b|-)\s*(?:o\s+)?(?:dia\s+)?(\d{1,2})\/(\d{1,2})(?!\d)/.exec(nome);
+    let de = dia, ate = null;
+    if (x) {
+        if (x[1]) de = aPartir(+x[1], +(x[2] || x[4]), dia) || dia;
+        // Bloqueio lançado com a ausência já começada ("de 20/12 a 05/01" no dia 22/12).
+        if (de > somarDias(dia, 180)) de = dia;
+        ate = aPartir(+x[3], +x[4], de);
+    } else {
+        const y = /\bate (?:o )?dia (\d{1,2})(?![\d/:h])/.exec(nome);
+        if (y) {
+            const [a, m] = dia.split('-').map(Number);
+            const s = monta(+y[1], m, a);
+            ate = s && s >= dia ? s : m === 12 ? monta(+y[1], 1, a + 1) : monta(+y[1], m + 1, a);
+        }
+    }
+    return ate && ate >= de && ate <= somarDias(de, MAX_DIAS_AUSENCIA) ? { de, ate } : null;
+}
+
+// Repete o bloqueio de período em cada dia dele, na agenda da mesma pessoa. O histórico
+// entra porque a viagem pode ter começado antes de hoje.
+export function comAusencias(historico, futuros, hoje) {
+    const extras = [], trocados = new Set();
+    for (const a of [...historico, ...futuros]) {
+        if (!a.start_date || !ehBloqueio(a)) continue;
+        const p = periodoDoRecado(a);
+        if (!p) continue;
+        trocados.add(a);
+        for (let d = p.de; d <= p.ate; d = somarDias(d, 1)) {
+            if (d >= hoje) extras.push({ ...a, start_date: `${d}T08:00:00.000Z`, end_date: `${d}T08:20:00.000Z`, patient: { name: 'Ausente' } });
+        }
+    }
+    return futuros.filter(a => !trocados.has(a)).concat(extras);
 }
 
 const PALAVRAS_VAZIAS = new Set(['de', 'da', 'do', 'a', 'o', 'e', 'em', 'com', 'na', 'no', 'para', 'pra', 'sessao', 'procedimento']);
@@ -110,6 +157,17 @@ export function ehLabio(pedido) {
         && !/nariz|queixo|\bmento\b|perfil|glute|olheira|bigode/.test(p);
 }
 
+// Soroterapia (regra da clínica, 14/12/2026): é com a Enfermagem. No Amigo cada ativo é um
+// tipo de atendimento e "soroterapia" não existe, então o nome fica fixo aqui e a equipe
+// escolhe o ativo ao lançar. 72 min: duração mais comum dos soros na veia na agenda. O
+// eventId (Alfa Lipoico, o soro mais feito) serve só pra consultar o /calendar.
+export const SORO = Object.freeze({
+    nome: 'Soroterapia', eventoNome: 'o injetável da prescrição', eventId: 277234, precisaLaser: false,
+    profissionais: [{ nome: 'Enfermagem', id: 98864, duracao: 72 }]
+});
+export const ehInjetavelDaEnfermagem = (pedido) => (ehPedidoDeSoro(pedido) || ehPedidoDeInjetavel(pedido))
+    && !/bioestim|enzima|botox|toxina|preench|hialuron/.test(norm(pedido));
+
 // Os de lábio que a Nati marcou ocupam 2h de verdade, não só o tempo da avaliação: sem
 // isso ela ofereceria o meio do atendimento pra outra pessoa.
 export function comDuracaoDoLabio(futuros, ids) {
@@ -124,6 +182,15 @@ export function comDuracaoDoLabio(futuros, ids) {
 // de fora: são de quem já é paciente, e esses a equipe atende.
 export function acharProcedimento(historico, pedido) {
     if (ehLabio(pedido)) return LABIO;
+    if (ehInjetavelDaEnfermagem(pedido)) {
+        // Ativo com histórico próprio usa a duração dele; o resto vale como soro.
+        const ativo = ehPedidoDeSoro(pedido) ? null : acharNoHistorico(historico, pedido);
+        return ativo && !ativo.motivo && ativo.profissionais.every(p => p.nome === 'Enfermagem') ? ativo : SORO;
+    }
+    return acharNoHistorico(historico, pedido);
+}
+
+function acharNoHistorico(historico, pedido) {
     const alvo = norm(pedido), tokens = palavras(pedido);
     if (!tokens.length) return { motivo: 'nao_encontrado' };
     const eventos = new Map();
