@@ -12274,10 +12274,22 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 .agh-tabela td small { display: block; color: var(--text-muted); margin-top: 0.15rem; }
 .agh-tabela td:first-child, .agh-tag, .agh-status, .agh-conversa { white-space: nowrap; }
 .agh-vazio { text-align: center !important; padding: 2rem !important; color: var(--text-muted); }
-.agh-fraco { color: var(--text-muted); }
+.agh-tabela { border-collapse: separate; border-spacing: 0 6px; }
+.agh-tabela tbody tr.agh-card td { background: var(--c-bg); color: var(--c-tx); border: 1px solid var(--c-bd); border-width: 1px 0; }
+.agh-tabela tbody tr.agh-card td:first-child { border-left: 4px solid var(--c-bd); border-radius: 8px 0 0 8px; }
+.agh-tabela tbody tr.agh-card td:last-child { border-right-width: 1px; border-radius: 0 8px 8px 0; text-align: right; }
+.agh-tabela tbody tr.agh-card td small { color: inherit; opacity: 0.85; }
+.agh-tabela tbody tr.agh-fora td:nth-child(-n+3) { text-decoration: line-through; }
+.agh-tabela tbody tr.agh-fora { opacity: 0.7; }
 .agh-tag { font-weight: 600; }
-.agh-nati { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.2rem 0.55rem; border-radius: 6px; background: var(--accent-purple-tint); color: var(--accent-purple); }
-.agh-status { font-weight: 600; }
-.agh-st-done, .agh-st-confirmed, .agh-st-arrived, .agh-st-in_attendance { color: var(--accent-success); }
-.agh-st-missed, .agh-st-canceled, .agh-st-removido { color: var(--accent-danger); }
-.agh-st-rescheduled { color: var(--accent-warning); }
+/* Nati: cores do card invertidas, pra saltar em qualquer uma das 7 cores. */
+.agh-nati { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.2rem 0.55rem; border-radius: 6px; background: var(--c-tx); color: var(--c-bg); }
+.agh-status { display: inline-block; font-weight: 600; font-size: 0.85em; padding: 0.2rem 0.6rem; border-radius: 999px; border: 1px solid currentColor; }
+.agh-st-confirmed, .agh-st-done, .agh-st-arrived, .agh-st-in_attendance, .agh-st-missed, .agh-st-canceled, .agh-st-removido { color: #fff; border-color: rgba(255, 255, 255, 0.4); }
+.agh-st-confirmed { background: #0f766e; }
+.agh-st-done { background: #047857; }
+.agh-st-arrived, .agh-st-in_attendance { background: #1d4ed8; }
+.agh-st-missed { background: #c2410c; }
+.agh-st-canceled, .agh-st-removido { background: #b91c1c; }
+.agh-conversa { background: transparent; color: inherit; border: 1px solid currentColor; border-radius: 6px; padding: 0.45rem 0.75rem; font: inherit; font-size: 0.85em; font-weight: 600; cursor: pointer; }
+.agh-conversa:hover, .agh-conversa:focus-visible { background: var(--c-tx); color: var(--c-bg); }

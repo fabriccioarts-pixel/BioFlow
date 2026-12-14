@@ -43,6 +43,11 @@
         const busca = semAcento(el('agh-busca').value.trim()), digitos = busca.replace(/\D/g, '');
         const lista = itens.filter(i => (!por || i.por === por) && (!status || i.status === status)
             && (!busca || semAcento(`${i.paciente} ${i.procedimento} ${i.profissional}`).includes(busca) || (digitos.length >= 4 && i.telefone.includes(digitos))));
+        // O número do agendamento no Amigo cresce a cada marcação (a API não devolve a data
+        // em que foi marcado), então o maior número é o marcado por último.
+        const porDia = (x, y) => `${x.data}${x.hora}`.localeCompare(`${y.data}${y.hora}`);
+        const ordem = el('agh-ordem').value;
+        lista.sort(ordem === 'dia_desc' ? (x, y) => porDia(y, x) : ordem === 'dia_asc' ? porDia : (x, y) => Number(y.id) - Number(x.id));
         const daNati = itens.filter(i => i.por === 'nati').length;
         el('agh-resumo').textContent = `${lista.length} ${lista.length === 1 ? 'agendamento' : 'agendamentos'} na lista. No período, a Nati marcou ${daNati}.`;
         if (!lista.length) {
@@ -52,14 +57,14 @@
         const quem = (i) => i.por === 'nati'
             ? `<span class="agh-tag agh-nati"><i class="fa-solid fa-robot" aria-hidden="true"></i> Nati (IA)</span>${marcadoEm(i.marcado_em) ? `<small>marcou em ${marcadoEm(i.marcado_em)}</small>` : ''}`
             : i.por === 'crm' ? `<span class="agh-tag">${escapeHtml(i.por_nome)}</span><small>pelo CRM</small>` : '<span class="agh-fraco">Direto no Amigo</span>';
-        el('list-agendamentos').innerHTML = lista.slice(0, MAX_LINHAS).map(i => `<tr>
+        el('list-agendamentos').innerHTML = lista.slice(0, MAX_LINHAS).map(i => { const c = `var(--agenda-${corDoProcedimento(i.procedimento || 'Procedimento')}`; return `<tr class="agh-card${i.status === 'canceled' || i.status === 'removido' ? ' agh-fora' : ''}" style="--c-bg: ${c}-bg); --c-bd: ${c}-border-strong); --c-tx: ${c}-text)">
             <td><strong>${br(i.data)}</strong><small>${escapeHtml(i.hora)}</small></td>
             <td>${escapeHtml(i.paciente || 'Sem nome')}${i.telefone ? `<small>${escapeHtml(i.telefone)}</small>` : ''}</td>
             <td>${escapeHtml(i.procedimento)}<small>${escapeHtml(i.profissional)}</small></td>
             <td><span class="agh-status agh-st-${escapeHtml(i.status)}">${escapeHtml(i.status_nome)}</span></td>
             <td>${quem(i)}</td>
-            <td>${i.telefone ? `<button type="button" class="btn-secondary agh-conversa" data-fone="${escapeHtml(i.telefone)}" data-nome="${escapeHtml(i.paciente)}">Abrir conversa</button>` : ''}</td>
-        </tr>`).join('') + (lista.length > MAX_LINHAS ? `<tr><td colspan="6" class="agh-vazio">Mostrando os ${MAX_LINHAS} primeiros. Use os filtros pra achar os outros.</td></tr>` : '');
+            <td>${i.telefone ? `<button type="button" class="agh-conversa" data-fone="${escapeHtml(i.telefone)}" data-nome="${escapeHtml(i.paciente)}">Abrir conversa</button>` : ''}</td>
+        </tr>`; }).join('') + (lista.length > MAX_LINHAS ? `<tr><td colspan="6" class="agh-vazio">Mostrando os ${MAX_LINHAS} primeiros. Use os filtros pra achar os outros.</td></tr>` : '');
     };
 
     document.addEventListener('click', (ev) => {
