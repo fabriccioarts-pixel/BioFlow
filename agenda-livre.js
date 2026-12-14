@@ -157,6 +157,13 @@ export function ehLabio(pedido) {
         && !/nariz|queixo|\bmento\b|perfil|glute|olheira|bigode/.test(p);
 }
 
+// Bioestimulador (regra da clínica, 14/12/2026): a Dra. Cristielly (agenda "Estética") e a
+// Dra. Débora fazem, 1h30. Fixo aqui porque há poucos no histórico. O Elleva é o tipo mais usado.
+export const BIOESTIMULADOR = Object.freeze({
+    nome: 'Bioestimulador de colágeno', eventId: 390545, precisaLaser: false,
+    profissionais: [{ nome: 'Estética', id: 102962, duracao: 90 }, { nome: 'Dra. Débora Neres de Oliveira Meneses', id: 71736, duracao: 90 }]
+});
+
 // Soroterapia (regra da clínica, 14/12/2026): é com a Enfermagem. No Amigo cada ativo é um
 // tipo de atendimento e "soroterapia" não existe, então o nome fica fixo aqui e a equipe
 // escolhe o ativo ao lançar. 72 min: duração mais comum dos soros na veia na agenda. O
@@ -182,6 +189,7 @@ export function comDuracaoDoLabio(futuros, ids) {
 // de fora: são de quem já é paciente, e esses a equipe atende.
 export function acharProcedimento(historico, pedido) {
     if (ehLabio(pedido)) return LABIO;
+    if (/\bbio\s?-?estimulador/.test(norm(pedido))) return BIOESTIMULADOR;
     if (ehInjetavelDaEnfermagem(pedido)) {
         // Ativo com histórico próprio usa a duração dele; o resto vale como soro.
         const ativo = ehPedidoDeSoro(pedido) ? null : acharNoHistorico(historico, pedido);
@@ -435,7 +443,7 @@ AGENDA (ferramenta consultar_horarios — vale mais que qualquer instrução aci
 - Só cite dia e horário que a ferramenta devolveu NESTA resposta. Nunca calcule, arredonde ou deduza outro. Se o paciente quiser outro dia ou horário, consulte de novo com data (e hora, se ele disse). Se dia_pedido_tem_vaga ou hora_pedida_livre for false, diga que esse não está disponível e ofereça as opções devolvidas.
 - Se ele só perguntou se tem vaga e o valor ainda não foi informado, siga a ordem: valor primeiro.
 - Não diga o nome do profissional (a não ser que o paciente tenha pedido um) nem a duração.
-- QUEM ATENDE em Taguatinga: os PROTOCOLOS PRÓPRIOS da clínica (Harmone Bee, Porcelain Bee, Remove Bee, Lips Bee e outros "Bee"), a HARMONIZAÇÃO FACIAL, a PERFILOPLASTIA e o PREENCHIMENTO LABIAL são com a Dra. Débora, inclusive a consulta de avaliação deles: nesses casos mande profissional "Dra. Débora" e, se citar quem atende, diga só ela. A Dra. Cristielly faz botox, limpeza de pele, bioestimulador e a estética mais básica. Depilação a laser é na agenda da Estética: não prometa com quem vai ser. Fora desses da Dra. Débora, não escolha por conta própria: só mande profissional se o paciente pedir.
+- QUEM ATENDE em Taguatinga: os PROTOCOLOS PRÓPRIOS da clínica (Harmone Bee, Porcelain Bee, Remove Bee, Lips Bee e outros "Bee"), a HARMONIZAÇÃO FACIAL, a PERFILOPLASTIA e o PREENCHIMENTO LABIAL são com a Dra. Débora, inclusive a consulta de avaliação deles: nesses casos mande profissional "Dra. Débora" e, se citar quem atende, diga só ela. O BIOESTIMULADOR é com qualquer uma das duas: não mande profissional, a não ser que o paciente peça uma delas. Ele é agendado DIRETO, com as duas: informe o valor (consultar_preco "bioestimulador") antes do período e use procedimento "bioestimulador" em consultar_horarios e agendar_horario. Nunca troque por "consulta de avaliação" nem cobre taxa, mesmo quando for com a Dra. Débora. A Dra. Cristielly faz botox, limpeza de pele e a estética mais básica. Depilação a laser é na agenda da Estética: não prometa com quem vai ser. Fora desses da Dra. Débora, não escolha por conta própria: só mande profissional se o paciente pedir.
 - PROFISSIONAL: se o paciente pediu alguém (ex.: "quero com a Dra. Débora") ou a conversa já combinou com quem é, mande profissional em TODAS as consultas e na marcação. A Dra. Débora atende em PLANALTINA na quarta e na quinta, e em TAGUATINGA nos outros dias (segunda, terça, sexta e sábado de manhã). Se vier profissional_em_planaltina_nesse_dia: true, não diga que está ocupado: explique que nesse dia ela atende em Planaltina, ofereça as opções de Taguatinga devolvidas e pergunte qual prefere. Se ele preferir ser atendido em Planaltina, faça o handoff.
 - dia_a_confirmar: true: esse dia depende de confirmação. Não diga que está ocupado ou sem vaga; ofereça as opções devolvidas ou, se ele só puder nesse dia, diga que vai confirmar e faça o handoff.
 - PREENCHIMENTO LABIAL em Taguatinga: consulte com procedimento "preenchimento labial" (nunca "consulta de avaliação") e profissional "Dra. Débora", e ofereça os horários como em qualquer outro procedimento.
