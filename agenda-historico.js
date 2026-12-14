@@ -29,7 +29,9 @@ export function montarHistorico({ atendimentos, daNati, doCrm }) {
             status: st || 'scheduled', status_nome: STATUS[st] || 'Agendado',
             por: n ? 'nati' : c ? 'crm' : 'amigo',
             por_nome: n ? 'Nati (IA)' : c ? (c.agendado_por || 'Equipe') : '',
-            marcado_em: n?.created_at || null
+            marcado_em: n?.created_at || null,
+            // Avaliação marcada pela Nati sai com a taxa por conferir (o Amigo não mostra isso).
+            conferir_pix: !!n && /avalia/i.test(n.procedimento || '') && !['canceled', 'rescheduled', 'done', 'missed'].includes(st)
         });
     }
     // Marcado pela Nati e que não está mais no Amigo: continua no histórico.

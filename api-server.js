@@ -33,7 +33,7 @@ import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade, regiaoIncompativel, mesmaRegiaoDoCorpo } from './media-match.js';
 import { bloqueioNoHorario, horaTexto } from './agenda-bloqueio.js';
 import { montarHistorico, periodoValido } from './agenda-historico.js';
-import { quemAtende, ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE, PROTOCOLO_TOOL_DECLARATION, PROTOCOLO_TAXA_ATALHO, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado } from './agenda-marcar.js';
+import { telefoneAmigo, mesmoPrimeiroNome, quemAtende, ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE, PROTOCOLO_TOOL_DECLARATION, PROTOCOLO_TAXA_ATALHO, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado } from './agenda-marcar.js';
 import { acharProcedimento, horariosLivres, motivoSemVaga, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
@@ -2451,6 +2451,21 @@ const diaBr = (data) => new Date(`${data}T12:00:00Z`).toLocaleDateString('pt-BR'
 
 // Marca de verdade no Amigo. Tudo que o modelo manda é reconferido aqui (ver
 // agenda-marcar.js); sem certeza, devolve agendado: false e a equipe assume.
+// Cadastro que o paciente já tem no Amigo (telefone com e sem o 9, e o mesmo primeiro
+// nome: o número pode ser de mãe e filha). null = não achou ou a busca falhou.
+async function amigoPacienteId(phone, nome, token) {
+    const com9 = telefoneAmigo(phone);
+    if (com9.length < 10) return null;
+    for (const fone of new Set([com9, com9.length === 11 ? com9.slice(0, 2) + com9.slice(3) : com9])) {
+        try {
+            const r = await fetch(`https://amigobot-api.amigoapp.com.br/patients/exists?contact_cellphone=${fone}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) });
+            const p = r.ok ? (await r.json()).data : null;
+            if (p?.id && mesmoPrimeiroNome(p.name, nome)) return Number(p.id);
+        } catch (e) { console.error('Amigo: busca de paciente falhou:', e.message); }
+    }
+    return null;
+}
+
 async function marcarHorarioParaIa(phone, args) {
     const nao = (motivo, extra = {}) => ({ agendado: false, motivo, ...extra });
     const data = String(args.data || '').trim();
@@ -2510,7 +2525,8 @@ async function marcarHorarioParaIa(phone, args) {
         if (/enfermagem/i.test(vaga.profissional)) return nao('so_com_a_equipe');
 
         const token = await getAmigoToken();
-        const corpo = montarAtendimento({ data, hora, vaga, nome: dados.nome, nascimento: dados.nascimento, phone, sinalPendente: avaliacao, pacienteId: pacienteExistente([...ag.futuros, ...ag.historico], phone, dados.nome) });
+        const pacienteId = await amigoPacienteId(phone, dados.nome, token) || pacienteExistente([...ag.futuros, ...ag.historico], phone, dados.nome);
+        const corpo = montarAtendimento({ data, hora, vaga, nome: dados.nome, nascimento: dados.nascimento, phone, sinalPendente: avaliacao, pacienteId });
         const r = await fetch('https://amigobot-api.amigoapp.com.br/attendances', {
             method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
             body: JSON.stringify(corpo), signal: AbortSignal.timeout(15000)
@@ -11271,15 +11287,9 @@ app.post('/api/agendar', async (req, res) => {
     // Convertendo os dados do CRM para o formato estrito do Amigo App
     const rawPhone = payload.patient_phone || payload.phone || '';
     
-    let nameParts = (payload.patient_name || '').trim().split(/\s+/).filter(Boolean);
-    let firstName = nameParts[0] || 'Desconhecido';
-    
-    let lastName = '';
-    if (payload.patient_id) {
-        lastName = nameParts.slice(1).join(' ');
-    } else {
-        lastName = nameParts.length > 1 ? nameParts.slice(1).join(' ') + ' [MKT]' : '[MKT]';
-    }
+    // Nome inteiro em "name" (o Amigo ignora "last_name") e telefone sem o 55.
+    const nomePaciente = (payload.patient_name || '').replace(/\s*\[MKT\]/gi, '').trim().replace(/\s+/g, ' ') || 'Desconhecido';
+    const fonePaciente = telefoneAmigo(rawPhone);
 
     // Quem agendou vai na observação do Amigo (antes era um texto fixo e a agenda
     // só mostrava a integração/chatbot como autor). Nome de exibição do atendente;
@@ -11300,18 +11310,20 @@ app.post('/api/agendar', async (req, res) => {
         user_id: parseInt(payload.user_id) || 102962,
         observation: `Agendado por ${atendente} pelo CRM${cpfValido(payload.patient_cpf) ? ' · CPF ' + String(payload.patient_cpf).replace(/\D/g, '').replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4') : ''}`,
         patient: {
-            name: firstName,
-            last_name: lastName,
-            cellphone: rawPhone.replace(/\D/g, ''),
-            contact_cellphone: rawPhone.replace(/\D/g, ''),
-            phone: rawPhone.replace(/\D/g, ''),
+            name: nomePaciente,
+            cellphone: fonePaciente,
+            contact_cellphone: fonePaciente,
+            phone: fonePaciente,
             born: payload.patient_born || "1990-01-01",
             email: payload.patient_email || ''
         }
     };
     
-    if (payload.patient_id) {
-        amigoPayload.patient.id = parseInt(payload.patient_id);
+    // Quem já tem cadastro entra pelo id, pra não criar paciente repetido.
+    const idPaciente = parseInt(payload.patient_id) || (payload.attendance_id ? null : await amigoPacienteId(rawPhone, nomePaciente, AMIGO_API_TOKEN));
+    if (idPaciente) {
+        amigoPayload.patient_id = idPaciente;
+        delete amigoPayload.patient;
     }
 
     // O Amigo aceita agendamento por cima do bloqueio dele (testado em 11/12/2026) e
