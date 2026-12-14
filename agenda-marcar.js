@@ -21,6 +21,10 @@ export function telefoneAmigo(tel) {
     if (d.length > 11 && d.startsWith('55')) d = d.slice(2);
     return d.length === 10 && /[6-9]/.test(d[2]) ? d.slice(0, 2) + '9' + d.slice(2) : d;
 }
+// "(Nati)" no fim do nome dos pacientes novos: único jeito de ver DENTRO do Amigo quem ela
+// marcou (a API não aceita observação). Tirado antes de o nome virar mensagem ou formulário.
+export const MARCA_NATI = '(Nati)';
+export const semMarcaNati = (nome) => String(nome || '').replace(/\s*\(Nati\)/gi, '').trim();
 export const mesmoPrimeiroNome = (a, b) => !!norm(a) && norm(a).split(' ')[0] === norm(b).split(' ')[0];
 
 // textos: o que o PACIENTE escreveu. Devolve { ok, nome, nascimento } ou { ok: false, motivo }.
@@ -139,7 +143,7 @@ export function montarAtendimento({ data, hora, vaga, nome, nascimento, phone, p
         // Já tem cadastro: só o id, sem mexer nos dados dele. Novo: nome inteiro em "name"
         // (o Amigo não tem campo de sobrenome e ignora "last_name").
         ...(pacienteId ? { patient_id: pacienteId } : {
-            patient: { name: nome, cellphone: fone, contact_cellphone: fone, phone: fone, born: nascimento, email: '' }
+            patient: { name: `${nome} ${MARCA_NATI}`, cellphone: fone, contact_cellphone: fone, phone: fone, born: nascimento, email: '' }
         })
     };
 }

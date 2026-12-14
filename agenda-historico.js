@@ -2,6 +2,7 @@
 // test/agenda-historico.test.mjs. Junta a agenda do Amigo com o que o CRM sabe de
 // quem marcou: a API do Amigo não devolve a observação ("AGENDADO PELA NATI…").
 import { ehBloqueio } from './agenda-bloqueio.js';
+import { semMarcaNati } from './agenda-marcar.js';
 
 const STATUS = {
     scheduled: 'Agendado', confirmed: 'Confirmado', arrived: 'Chegou', in_attendance: 'Em atendimento',
@@ -23,7 +24,7 @@ export function montarHistorico({ atendimentos, daNati, doCrm }) {
         const st = a.canceled ? 'canceled' : a.status;
         itens.push({
             id, data: a.start_date.slice(0, 10), hora: a.start_date.slice(11, 16),
-            paciente: String(a.patient?.name || n?.nome || '').replace(/\s*\[MKT\]/gi, '').trim(),
+            paciente: semMarcaNati(a.patient?.name || n?.nome).replace(/\s*\[MKT\]/gi, '').trim(),
             telefone: String(n?.phone || a.patient?.contact_cellphone || '').replace(/\D/g, ''),
             procedimento: a.agenda_event?.name || '', profissional: a.user?.name || '',
             status: st || 'scheduled', status_nome: STATUS[st] || 'Agendado',
