@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=74">
+    <link rel="stylesheet" href="style.css?v=75">
     <script src="theme.js?v=7"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -1939,8 +1939,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                 <div class="aix-block">
                     <div class="aix-block-label">Horários da agenda</div>
                     <p class="aix-block-help">Quando o paciente diz o período ou o dia, a IA consulta a agenda de Taguatinga
-                        e oferece 2 ou 3 horários livres. Com a segunda opção ligada, ela também marca no Amigo o que tem
-                        valor na tabela e a consulta de avaliação, depois de pedir nome completo e nascimento. A avaliação aparece na aba Agendamentos com "conferir o Pix". Preenchimento labial entra como Avaliação Facial com a Dra. Débora, também com a taxa. Os outros injetáveis, remarcação e cancelamento continuam com a equipe. Dias com recado de folga, férias ou Goiânia, feriados e Planaltina ficam com a equipe.</p>
+                        e oferece 2 ou 3 horários livres. Com a segunda opção ligada, ela combina o horário, pega nome completo e nascimento e avisa a equipe pra lançar no Amigo. Os combinados aparecem na aba Agendamentos como "Lançar no Amigo". Remarcação, cancelamento, feriados e Planaltina ficam com a equipe.</p>
                     <label class="aix-toggle-row">
                         <span class="ui-switch">
                             <input type="checkbox" id="whatsapp-ai-agenda">
@@ -1953,7 +1952,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                             <input type="checkbox" id="whatsapp-ai-agendar">
                             <span class="ui-switch-track"></span>
                         </span>
-                        <span><span class="aix-toggle-text">A IA marca o horário no Amigo (só Taguatinga)</span></span>
+                        <span><span class="aix-toggle-text">A IA combina o horário com o paciente e avisa a equipe pra lançar no Amigo</span></span>
                     </label>
                 </div>
 
@@ -2893,6 +2892,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                 <label for="agh-status">Situação</label>
                 <select class="form-control" id="agh-status" onchange="renderAgendamentos()">
                     <option value="">Todas</option>
+                            <option value="a_lancar">Lançar no Amigo</option>
                     <option value="scheduled">Agendado</option>
                     <option value="confirmed">Confirmado</option>
                     <option value="done">Atendido</option>
@@ -5964,7 +5964,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="personalizacao.js?v=4"></script>
     <script src="flows.js?v=25"></script>
     <script src="agente.js?v=2"></script>
-    <script src="agendamentos.js?v=4"></script>
+    <script src="agendamentos.js?v=5"></script>
 
     <!-- Menu Flutuante Global de Ações da Mensagem -->
     <!-- Menu de Contexto (botão direito) das conversas: não lido, favorito, fixar, arquivar -->

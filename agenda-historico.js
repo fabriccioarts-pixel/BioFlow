@@ -3,7 +3,7 @@
 // quem marcou: a API do Amigo não devolve a observação ("AGENDADO PELA NATI…").
 import { ehBloqueio } from './agenda-bloqueio.js';
 import { LABIO } from './agenda-livre.js';
-import { semMarcaNati } from './agenda-marcar.js';
+import { semMarcaNati, agendamentoDoFone } from './agenda-marcar.js';
 
 const STATUS = {
     scheduled: 'Agendado', confirmed: 'Confirmado', arrived: 'Chegou', in_attendance: 'Em atendimento',
@@ -12,7 +12,7 @@ const STATUS = {
 
 // atendimentos: crus do Amigo (com cancelados). daNati: linhas de ia_agendamentos.
 // doCrm: linhas de agendamentos_financeiro { attendance_id, agendado_por }.
-export function montarHistorico({ atendimentos, daNati, doCrm }) {
+export function montarHistorico({ atendimentos, daNati, doCrm, combinados }) {
     const nati = new Map((daNati || []).map(r => [String(r.attendance_id), r]));
     const crm = new Map((doCrm || []).filter(r => r.attendance_id).map(r => [String(r.attendance_id), r]));
     const vistos = new Set();
@@ -44,6 +44,16 @@ export function montarHistorico({ atendimentos, daNati, doCrm }) {
         itens.push({
             id, data: n.data, hora: n.hora, paciente: n.nome || '', telefone: String(n.phone || ''), procedimento: n.procedimento || '',
             profissional: n.profissional || '', status: 'removido', status_nome: 'Fora da agenda', por: 'nati', por_nome: 'Nati (IA)', marcado_em: n.created_at || null
+        });
+    }
+    // Combinado pela Nati e que a equipe ainda não lançou no Amigo.
+    const doDiaEmDiante = (c) => (atendimentos || []).filter(a => a.start_date && a.start_date.slice(0, 10) >= String(c.created_at || c.data).slice(0, 10));
+    for (const c of combinados || []) {
+        if (agendamentoDoFone(doDiaEmDiante(c), c.phone)) continue;
+        itens.push({
+            id: `combinado-${c.id}`, data: c.data, hora: c.hora, paciente: c.nome || '', telefone: String(c.phone || ''), procedimento: c.procedimento || '',
+            profissional: c.profissional || '', status: 'a_lancar', status_nome: 'Lançar no Amigo', por: 'nati', por_nome: 'Nati (IA)', marcado_em: c.created_at || null,
+            observacao: c.nascimento ? `nascimento ${c.nascimento.split('-').reverse().join('/')}` : ''
         });
     }
     return itens.sort((x, y) => `${y.data}${y.hora}`.localeCompare(`${x.data}${x.hora}`));

@@ -12290,6 +12290,7 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 .agh-st-done { background: #047857; }
 .agh-st-arrived, .agh-st-in_attendance { background: #1d4ed8; }
 .agh-st-missed { background: #c2410c; }
+.agh-st-a_lancar { background: #b45309; color: #fff; border-color: rgba(255, 255, 255, 0.4); }
 .agh-st-canceled, .agh-st-removido { background: #b91c1c; }
 .agh-conversa { background: transparent; color: inherit; border: 1px solid currentColor; border-radius: 6px; padding: 0.45rem 0.75rem; font: inherit; font-size: 0.85em; font-weight: 600; cursor: pointer; }
 .agh-conversa:hover, .agh-conversa:focus-visible { background: var(--c-tx); color: var(--c-bg); }
