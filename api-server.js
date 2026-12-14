@@ -31,6 +31,7 @@ import { montarPedidoEnquete, textoEnqueteHistorico, montarPedidoEvento, textoEv
 import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
 import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade, regiaoIncompativel, mesmaRegiaoDoCorpo } from './media-match.js';
+import { norm as normSuplemento, limparFicha } from './suplementos-busca.js';
 import { bloqueioNoHorario, horaTexto } from './agenda-bloqueio.js';
 import { montarHistorico, periodoValido } from './agenda-historico.js';
 import { WHATSAPP_AI_COMBINAR_RULE, protocoloTaxaLabio, semMarcaNati, telefoneAmigo, mesmoPrimeiroNome, quemAtende, ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE, PROTOCOLO_TOOL_DECLARATION, PROTOCOLO_TAXA_ATALHO, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado } from './agenda-marcar.js';
@@ -7569,6 +7570,48 @@ app.put('/api/precos', async (req, res) => {
     } catch (e) {
         console.error('Erro ao salvar a tabela de preços:', e);
         res.status(500).json({ error: 'Erro interno ao salvar a tabela de preços.' });
+    }
+});
+
+// Aba "Suplementos": itens da tabela de preços + a ficha que a clínica preenche. Quem é
+// suplemento, a busca e a validação da ficha estão em suplementos-busca.js.
+let _suplementosTabela = false;
+async function suplementosTabela() {
+    if (_suplementosTabela) return;
+    await queryD1(`CREATE TABLE IF NOT EXISTS suplementos_fichas (
+        chave TEXT PRIMARY KEY, nome TEXT NOT NULL, composicao TEXT, indicacao TEXT, uso TEXT, cuidados TEXT, palavras TEXT, assuntos TEXT,
+        mostrar INTEGER, atualizado_por TEXT, atualizado_em DATETIME DEFAULT CURRENT_TIMESTAMP)`);
+    _suplementosTabela = true;
+}
+
+app.get('/api/suplementos', async (req, res) => {
+    try {
+        await suplementosTabela();
+        const [itens, fichas] = await Promise.all([lerPrecosIaDoBanco(), queryD1('SELECT * FROM suplementos_fichas')]);
+        res.json({ itens: itens.map(({ nome, valor, condicao }) => ({ nome, valor, condicao })), fichas: Object.fromEntries((fichas || []).map(f => [f.chave, f])) });
+    } catch (e) {
+        console.error('suplementos:', e.message);
+        res.status(500).json({ error: 'Não consegui abrir os suplementos agora.' });
+    }
+});
+
+app.put('/api/suplementos/ficha', async (req, res) => {
+    if (!req.user || req.user.role !== 'admin') return res.status(403).json({ error: 'Apenas administradores podem editar a ficha.' });
+    try {
+        const chave = normSuplemento(req.body?.nome);
+        const item = chave && (await lerPrecosIaDoBanco()).find(i => normSuplemento(i.nome) === chave);
+        if (!item) return res.status(404).json({ error: 'Esse item não está mais na tabela de procedimentos.' });
+        await suplementosTabela();
+        const f = limparFicha(req.body);
+        await queryD1(`INSERT INTO suplementos_fichas (chave, nome, composicao, indicacao, uso, cuidados, palavras, assuntos, mostrar, atualizado_por, atualizado_em)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(chave) DO UPDATE SET nome = excluded.nome, composicao = excluded.composicao, indicacao = excluded.indicacao, uso = excluded.uso, cuidados = excluded.cuidados,
+            palavras = excluded.palavras, assuntos = excluded.assuntos, mostrar = excluded.mostrar, atualizado_por = excluded.atualizado_por, atualizado_em = excluded.atualizado_em`,
+            [chave, item.nome, f.composicao, f.indicacao, f.uso, f.cuidados, f.palavras, f.assuntos, f.mostrar, req.user.name || req.user.username || '']);
+        res.json({ success: true, ficha: (await queryD1('SELECT * FROM suplementos_fichas WHERE chave = ?', [chave]))[0] });
+    } catch (e) {
+        console.error('suplementos/ficha:', e.message);
+        res.status(500).json({ error: 'Não consegui salvar a ficha. Tente de novo.' });
     }
 });
 

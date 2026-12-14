@@ -4528,6 +4528,7 @@ function switchTab(tabId) {
         fluxos: 'Fluxos',
         midias: 'Mídias',
         procedimentos: 'Procedimentos',
+        suplementos: 'Suplementos',
         cerebro: 'Segundo Cérebro',
         agente: 'Agente de IA',
         historico: 'Financeiro',
@@ -4596,6 +4597,8 @@ function switchTab(tabId) {
     document.getElementById('ai-agent-toggle-btn')?.classList.toggle('active', tabId === 'agente');
     const procedimentosView = document.getElementById('view-procedimentos');
     if(procedimentosView) procedimentosView.style.display = 'none';
+    const suplementosView = document.getElementById('view-suplementos');
+    if (suplementosView) suplementosView.style.display = 'none';
 
     // Para polling do chat ao sair da aba
     if (tabId !== 'chat' && window.chatPollingInterval) {
@@ -4717,6 +4720,9 @@ function switchTab(tabId) {
             view.style.display = 'flex';
             if (typeof loadProcedimentos === 'function') loadProcedimentos();
         }
+    } else if (tabId === 'suplementos') {
+        if (suplementosView) suplementosView.style.display = 'flex';
+        if (typeof window.abrirSuplementos === 'function') window.abrirSuplementos();
     } else if (tabId === 'cerebro') {
         const view = document.getElementById('view-cerebro');
         if (view) {
