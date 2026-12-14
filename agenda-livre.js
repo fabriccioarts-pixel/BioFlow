@@ -31,6 +31,10 @@ const MIN_HISTORICO = 3;                 // atendimentos passados pra confiar em
 const MIN_DIAS_DA_SEMANA = 3;            // datas distintas pra dizer que ele atende nesse dia da semana
 export const HORIZONTE_DIAS = 30;
 export const HISTORICO_DIAS = 60;
+// Profissionais cuja agenda o Amigo não libera (ou só em parte) pra marcação pela API: a
+// Nati combina o horário pela rotina deles e a equipe lança no Amigo (14/12/2026). Assim
+// que o Amigo liberar, os horários dele passam a valer sozinhos.
+const EQUIPE_LANCA = /julimar|debora|andreza|enfermagem/;
 const ESPERA_MAX_DIAS = 7;               // se o Amigo só abre muito depois do que a pessoa atende, a equipe confirma
 
 // Resposta do /calendar do Amigo -> "idProfissional|AAAA-MM-DD" -> minutos. É a lista que
@@ -173,6 +177,11 @@ function livresNoDia({ data, prof, historico, doDia, horario, agoraMin, precisaL
     const meus = recados.filter(a => a.user?.name === prof.nome);
     if (meus.some(a => lerRecado(a).tipo === 'ausente')) return [];
     if (dow === 6 && SABADO_SO_COM_RECADO.test(nome) && !temRecado(/atendimentos? (em )?taguatinga/, meus)) return [];
+    // A agenda do Dr. Julimar enche com semanas de antecedência: turno sem nenhum paciente dele
+    // é turno em que não atende, mesmo sem recado. Vale também o recado "Atendimento Taguatinga".
+    const turno = (t) => (t < ALMOCO[0] ? 'manha' : 'tarde');
+    const turnosDele = /julimar/.test(nome) && !temRecado(/atendimentos? (em )?taguatinga/, meus)
+        ? new Set(doDia.filter(a => a.user?.name === prof.nome && !ehBloqueio(a) && !a.combinado).map(a => turno(minutosDoDia(a.start_date)))) : null;
     if (precisaLaser && !temRecado(/laser em taguatinga/, recados)) return [];
 
     let fecha = paraMin(horario.fecha);
@@ -190,7 +199,7 @@ function livresNoDia({ data, prof, historico, doDia, horario, agoraMin, precisaL
     let candidatos = amigo ? amigo.get(`${prof.id}|${data}`) || [] : exato != null ? [exato] : Array.from({ length: 48 }, (_, i) => abre + i * 30);
     if (exato != null) candidatos = candidatos.filter(t => t === exato);
     for (const t of candidatos) {
-        if (t < abre || t + prof.duracao > fecha) continue;
+        if (t < abre || t + prof.duracao > fecha || (turnosDele && !turnosDele.has(turno(t)))) continue;
         if (agoraMin != null && t < agoraMin + ANTECEDENCIA_MIN) continue;
         if (!ocupados.some(([i, f]) => t < f && t + prof.duracao > i)) livres.push(t);
     }
@@ -219,6 +228,7 @@ function diaAberto(d, h, doDia) {
  * hora "HH:MM": o horário exato que o paciente pediu, testado à parte do resumo.
  */
 export function horariosLivres({ historico, futuros, procedimento, profissional, periodo, data, hora, hoje, agoraMin, horario, amigo = null, maxDias = 3 }) {
+    const args = arguments[0];
     const proc = acharProcedimento(historico, procedimento);
     if (proc.motivo) return { encontrado: false, motivo: proc.motivo, ...(proc.opcoes ? { opcoes: proc.opcoes.slice(0, 6) } : {}) };
     const profs = soDoProfissional(proc.profissionais, profissional);
@@ -253,7 +263,14 @@ export function horariosLivres({ historico, futuros, procedimento, profissional,
     if (amigo) {
         let rotina = pedida || hoje;
         while (rotina <= limite && !resumir(noDia(rotina, null), per).length) rotina = somarDias(rotina, 1);
-        if (rotina <= limite && (!opcoes.length || opcoes[0].data > somarDias(rotina, ESPERA_MAX_DIAS))) return { encontrado: false, motivo: 'agenda_a_confirmar', procedimento: proc.nome };
+        if (rotina <= limite && (!opcoes.length || opcoes[0].data > somarDias(rotina, ESPERA_MAX_DIAS))) {
+            const daRotina = profs.every(p => EQUIPE_LANCA.test(norm(p.nome))) && horariosLivres({ ...args, amigo: null, data: pedida || somarDias(hoje, 1) });
+            if (daRotina && daRotina.encontrado) {
+                if (!pedida) delete daRotina.dia_pedido_tem_vaga;
+                return { ...daRotina, equipe_lanca: true };
+            }
+            return { encontrado: false, motivo: 'agenda_a_confirmar', procedimento: proc.nome };
+        }
     }
     const fechadoNoAmigo = !!(amigo && pedida && !noDia(pedida).length && noDia(pedida, null).length);
     const temHora = pedida && /^\d{1,2}:\d{2}$/.test(String(hora || ''));
@@ -286,6 +303,24 @@ export function vagaExata({ historico, futuros, procedimento, profissional, data
         if (livres.includes(paraMin(hora))) return { procedimento: proc.nome, eventId: proc.eventId, userId: prof.id, profissional: prof.nome, duracao: prof.duracao };
     }
     return null;
+}
+
+// Horário que o Amigo não libera nesse dia, mas em que a pessoa atende e está livre: dá
+// pra combinar com o paciente e a equipe lança. null se não for o caso.
+export function vagaParaEquipe({ amigo, ...args }) {
+    if (!amigo) return null;
+    const v = vagaExata(args);
+    return v && EQUIPE_LANCA.test(norm(v.profissional)) && !(amigo.get(`${v.userId}|${args.data}`) || []).length ? v : null;
+}
+
+// Horários combinados que a equipe ainda não lançou, no formato do Amigo: seguram a vaga
+// pra Nati não prometer o mesmo horário a outra pessoa.
+export function combinadosComoAgenda(linhas) {
+    return (linhas || []).map(c => ({
+        id: `combinado-${c.id}`, combinado: true, status: 'scheduled', start_date: `${c.data}T${c.hora}:00.000Z`,
+        end_date: `${c.data}T${hhmm(paraMin(c.hora) + (Number(c.duracao) || 30))}:00.000Z`,
+        user: { name: c.profissional }, agenda_event: { name: c.procedimento }, patient: { name: c.nome, contact_cellphone: c.phone }
+    }));
 }
 
 // Por que vagaExata não deu: "ocupado" só quando é verdade que aquele horário não serve.
@@ -337,5 +372,6 @@ AGENDA (ferramenta consultar_horarios — vale mais que qualquer instrução aci
 - PROFISSIONAL: se o paciente pediu alguém (ex.: "quero com a Dra. Débora") ou a conversa já combinou com quem é, mande profissional em TODAS as consultas e na marcação. A Dra. Débora atende em PLANALTINA na quarta e na quinta, e em TAGUATINGA nos outros dias (segunda, terça, sexta e sábado de manhã). Se vier profissional_em_planaltina_nesse_dia: true, não diga que está ocupado: explique que nesse dia ela atende em Planaltina, ofereça as opções de Taguatinga devolvidas e pergunte qual prefere. Se ele preferir ser atendido em Planaltina, faça o handoff.
 - dia_a_confirmar: true: esse dia depende de confirmação. Não diga que está ocupado ou sem vaga; ofereça as opções devolvidas ou, se ele só puder nesse dia, diga que vai confirmar e faça o handoff.
 - PREENCHIMENTO LABIAL em Taguatinga: consulte com procedimento "preenchimento labial" (nunca "consulta de avaliação") e profissional "Dra. Débora", e ofereça os horários como em qualquer outro procedimento.
+- equipe_lanca: true: ofereça os horários normalmente, do mesmo jeito. A diferença vem só no fim: esse horário fica combinado e precisa ser confirmado, então não diga que está reservado ou garantido.
 - Quando o paciente ESCOLHER um horário que você ofereceu (ou que veio com hora_pedida_livre: true), aí sim é o handoff: repita o dia e a hora e peça um minutinho pra confirmar (se for consulta com sinal, explique o sinal e chame enviar_pix como nas regras acima), e na ÚLTIMA linha, sozinha, QUALIFICADO_SILENCIO. Você NÃO marca: nunca diga "agendado", "marcado", "reservado" ou "confirmado". Ex.: "Perfeito! Quarta (dia 16) às 14h, então. Me dá só um minutinho que já confirmo pra você 😊"
 - PLANALTINA-DF, ferramenta com encontrado: false, paciente que não gostou de nenhuma opção depois de duas consultas, ou pergunta sobre um agendamento que já existe: não ofereça horário nem diga que não há vaga; faça o handoff de antes (um minutinho pra ver os horários + QUALIFICADO_SILENCIO). Se vier motivo "ambiguo", pergunte qual das opções ele quer.`;

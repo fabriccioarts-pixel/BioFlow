@@ -19,9 +19,10 @@ test('só oferece o que o Amigo libera, no minuto dele', () => {
     assert.equal(motivoSemVaga({ ...base, amigo, data: '2026-12-15' }), 'horario_ocupado');
 });
 
-test('agenda fechada no Amigo vai pra equipe, não vira "só em janeiro"', () => {
+test('agenda fechada no Amigo não vira "só em janeiro"', () => {
     const amigo = vagasDoAmigo([dia('2027-01-08', '08:00', '09:00')]);
-    assert.deepEqual(horariosLivres({ ...base, amigo, periodo: 'manha' }), { encontrado: false, motivo: 'agenda_a_confirmar', procedimento: 'Preenchimento labial' });
+    const r = horariosLivres({ ...base, amigo, periodo: 'manha' });
+    assert.deepEqual([r.equipe_lanca, r.opcoes[0].data], [true, '2026-12-15']);
     assert.equal(motivoSemVaga({ ...base, amigo, data: '2026-12-15' }), 'dia_a_confirmar');
 });
 
