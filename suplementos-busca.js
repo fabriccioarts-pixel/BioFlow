@@ -54,7 +54,9 @@ export function assuntosDoItem(nome, ficha) {
     return ASSUNTOS.filter(a => a.nome.test(n)).map(a => a.id);
 }
 
-const CAMPOS = [['composicao', 12], ['indicacao', 14], ['uso', 4], ['cuidados', 4], ['palavras', 30]];
+// "Cuidados" fica fora da busca de propósito: quem digita "pressão alta" veria
+// justamente os produtos que essa pessoa deve evitar.
+const CAMPOS = [['composicao', 12], ['indicacao', 14], ['uso', 4], ['palavras', 30]];
 export function prepararItem({ nome, valor = null, condicao = '', ficha = null }) {
     const assuntos = assuntosDoItem(nome, ficha), n = norm(nome), marca = marcaDoItem(nome);
     const apelido = (APELIDOS.find(([re]) => re.test(n)) || [])[1] || '';
