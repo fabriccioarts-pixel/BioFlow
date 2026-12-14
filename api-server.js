@@ -31,7 +31,7 @@ import { montarPedidoEnquete, textoEnqueteHistorico, montarPedidoEvento, textoEv
 import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
 import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade, regiaoIncompativel, mesmaRegiaoDoCorpo } from './media-match.js';
-import { norm as normSuplemento, limparFicha } from './suplementos-busca.js';
+import { norm as normSuplemento, limparFicha, lerFoto } from './suplementos-busca.js';
 import { bloqueioNoHorario, horaTexto } from './agenda-bloqueio.js';
 import { montarHistorico, periodoValido } from './agenda-historico.js';
 import { WHATSAPP_AI_COMBINAR_RULE, protocoloTaxaLabio, semMarcaNati, telefoneAmigo, mesmoPrimeiroNome, quemAtende, ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE, PROTOCOLO_TOOL_DECLARATION, PROTOCOLO_TAXA_ATALHO, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado } from './agenda-marcar.js';
@@ -7581,17 +7581,61 @@ async function suplementosTabela() {
     await queryD1(`CREATE TABLE IF NOT EXISTS suplementos_fichas (
         chave TEXT PRIMARY KEY, nome TEXT NOT NULL, composicao TEXT, indicacao TEXT, uso TEXT, cuidados TEXT, palavras TEXT, assuntos TEXT,
         mostrar INTEGER, atualizado_por TEXT, atualizado_em DATETIME DEFAULT CURRENT_TIMESTAMP)`);
+    // status: 'sugerida' (veio do site da marca, só administrador vê) ou 'aprovada'.
+    await queryD1(`CREATE TABLE IF NOT EXISTS suplementos_fotos (
+        chave TEXT PRIMARY KEY, status TEXT NOT NULL, mime TEXT NOT NULL, data_base64 TEXT NOT NULL, fonte TEXT, versao TEXT NOT NULL, enviado_por TEXT)`);
     _suplementosTabela = true;
 }
 
 app.get('/api/suplementos', async (req, res) => {
     try {
         await suplementosTabela();
-        const [itens, fichas] = await Promise.all([lerPrecosIaDoBanco(), queryD1('SELECT * FROM suplementos_fichas')]);
-        res.json({ itens: itens.map(({ nome, valor, condicao }) => ({ nome, valor, condicao })), fichas: Object.fromEntries((fichas || []).map(f => [f.chave, f])) });
+        const [itens, fichas, fotos] = await Promise.all([lerPrecosIaDoBanco(), queryD1('SELECT * FROM suplementos_fichas'),
+            queryD1(`SELECT chave, status, fonte, versao FROM suplementos_fotos${req.user?.role === 'admin' ? '' : " WHERE status = 'aprovada'"}`)]);
+        res.json({ itens: itens.map(({ nome, valor, condicao }) => ({ nome, valor, condicao })), fichas: Object.fromEntries((fichas || []).map(f => [f.chave, f])), fotos: Object.fromEntries((fotos || []).map(f => [f.chave, f])) });
     } catch (e) {
         console.error('suplementos:', e.message);
         res.status(500).json({ error: 'Não consegui abrir os suplementos agora.' });
+    }
+});
+
+app.get('/api/suplementos/foto/:chave', async (req, res) => {
+    try {
+        await suplementosTabela();
+        const f = (await queryD1('SELECT status, mime, data_base64 FROM suplementos_fotos WHERE chave = ?', [req.params.chave]))[0];
+        if (!f || (f.status !== 'aprovada' && req.user?.role !== 'admin')) return res.status(404).send('Sem foto.');
+        res.set('Content-Type', f.mime);
+        res.set('X-Content-Type-Options', 'nosniff');
+        res.set('Cache-Control', 'private, max-age=31536000, immutable'); // o endereço muda (?v=) quando a foto muda
+        res.send(Buffer.from(f.data_base64, 'base64'));
+    } catch (e) {
+        console.error('suplementos/foto:', e.message);
+        res.status(500).send('Erro interno.');
+    }
+});
+
+// { nome, data } grava a foto escolhida pelo administrador; { nome, aprovar: versao } aceita a
+// sugerida que ele viu; { nome, tirar: true } apaga.
+app.put('/api/suplementos/foto', async (req, res) => {
+    if (!req.user || req.user.role !== 'admin') return res.status(403).json({ error: 'Apenas administradores podem mudar a foto.' });
+    try {
+        const { nome, data, aprovar, tirar } = req.body || {};
+        const chave = normSuplemento(nome), quem = req.user.name || req.user.username || '';
+        if (!chave || !(await lerPrecosIaDoBanco()).some(i => normSuplemento(i.nome) === chave)) return res.status(404).json({ error: 'Esse item não está mais na tabela de procedimentos.' });
+        await suplementosTabela();
+        if (tirar) await queryD1('DELETE FROM suplementos_fotos WHERE chave = ?', [chave]);
+        else if (aprovar) await queryD1("UPDATE suplementos_fotos SET status = 'aprovada', enviado_por = ? WHERE chave = ? AND versao = ?", [quem, chave, String(aprovar)]);
+        else {
+            const foto = lerFoto(data);
+            if (foto.erro) return res.status(400).json({ error: foto.erro });
+            await queryD1(`INSERT INTO suplementos_fotos (chave, status, mime, data_base64, fonte, versao, enviado_por) VALUES (?, 'aprovada', ?, ?, NULL, ?, ?)
+                ON CONFLICT(chave) DO UPDATE SET status = excluded.status, mime = excluded.mime, data_base64 = excluded.data_base64, fonte = excluded.fonte, versao = excluded.versao, enviado_por = excluded.enviado_por`,
+                [chave, foto.mime, foto.base64, String(Date.now()), quem]);
+        }
+        res.json({ success: true, foto: (await queryD1('SELECT chave, status, fonte, versao FROM suplementos_fotos WHERE chave = ?', [chave]))[0] || null });
+    } catch (e) {
+        console.error('suplementos/foto:', e.message);
+        res.status(500).json({ error: 'Não consegui salvar a foto. Tente de novo.' });
     }
 });
 

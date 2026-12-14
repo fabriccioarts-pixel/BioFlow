@@ -10,9 +10,9 @@
 export const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 
 // Nunca é suplemento, mesmo com uma palavra de suplemento no nome.
-const FORA = /\b(injet\w*|inejt\w*|endoven\w*|im|protetor solar|fps|filtro solar|sun|sunscreen|soap|sabonete|shampoo|creme|cream|lotion|locao|serum|serun|gelly|lips|deodorant|toothgel|tonico (capilar|facial)|tulipia|mesoestetic|aplicacao|sessao|sessoes|pacote|consulta|revitalizacao|peeling|botox|preenchimento|hidroxiapatita|bioestimulador\w*|acido hialuronico|vazia|ozoncare|ovulo|supositorio|tirzepatida|uretal|120 dias|tratamento|analise|exame|diagnose|ozonizado)\b/;
+const FORA = /\b(injet\w*|inejt\w*|endoven\w*|im|protetor solar|fps|filtro solar|sun|sunscreen|soap|sabonete|shampoo|creme|cream|lotion|locao|serum|serun|gelly|aloe activador|lips|deodorant|toothgel|tonico (capilar|facial)|tulipia|mesoestetic|aplicacao|sessao|sessoes|pacote|consulta|revitalizacao|peeling|botox|preenchimento|hidroxiapatita|bioestimulador\w*|acido hialuronico|vazia|ozoncare|ovulo|supositorio|tirzepatida|uretal|120 dias|tratamento|analise|exame|diagnose|ozonizado)\b/;
 
-const DENTRO = /\b(caps?|capsulas?|\d+caps|gotas?|tintura\w*|em po|vitaminas?|metilfolato|suplementos|4life|omnilife|acalentus|aloe (activador|bits|vera gel)|anti alcool|argi|berry nectar|bragurt|calcium|cart 2|carvao ativado|chococalm|coloida(l|is)|cobre quelato|coenzima|curcum|desparasit\w*|digest a|dorfinal|endometrix|femininum|femme|fiber|fibers|floranew|quantic\w*|bioquantico|bioenergetico|fortium|garlic|geleia real|gh aler|histamytox|immumblend|imunidade plus|kest|leite de magnesio|levedo|levegold|linf q|lite ultra|maca (peruana|power)|mag mgold|magnesio|mag pure|magre clinic|menopac|mix malic|mounjaro natural|move forever|nano up factor|nanopropolis|natu c|natudetox|nutri d|propolis|oleo de|oleo essencial|ormus|oxyflower|plus nutrissono|power greens|propomune|proslife|protein balance|psyllium|r3 factor|rinusital|salsip|saw palmeto|selenio|sene|silicio|skinny|soll q\w*|sonapass|spirulina|teston max|tire q|turiita|ultra body|unha de gato|magnositol|uva ursi|v force|vinagre de maca|zinco|picolinato|forever (arctic|bio active|fields|freedom|immune|ivision|kids|royal|therm)|fab energetico)\b/;
+const DENTRO = /\b(caps?|capsulas?|\d+caps|gotas?|tintura\w*|em po|vitaminas?|metilfolato|suplementos|4life|omnilife|acalentus|aloe (bits|vera gel)|anti alcool|argi|berry nectar|bragurt|calcium|cart 2|carvao ativado|chococalm|coloida(l|is)|cobre quelato|coenzima|curcum|desparasit\w*|digest a|dorfinal|endometrix|femininum|femme|fiber|fibers|floranew|quantic\w*|bioquantico|bioenergetico|fortium|garlic|geleia real|gh aler|histamytox|immumblend|imunidade plus|kest|leite de magnesio|levedo|levegold|linf q|lite ultra|maca (peruana|power)|mag mgold|magnesio|mag pure|magre clinic|menopac|mix malic|mounjaro natural|move forever|nano up factor|nanopropolis|natu c|natudetox|nutri d|propolis|oleo de|oleo essencial|ormus|oxyflower|plus nutrissono|power greens|propomune|proslife|protein balance|psyllium|r3 factor|rinusital|salsip|saw palmeto|selenio|sene|silicio|skinny|soll q\w*|sonapass|spirulina|teston max|tire q|turiita|ultra body|unha de gato|magnositol|uva ursi|v force|vinagre de maca|zinco|picolinato|forever (arctic|bio active|fields|freedom|immune|ivision|kids|royal|therm)|fab energetico)\b/;
 
 // Outro nome do mesmo produto, que não está escrito na tabela.
 const APELIDOS = [[/forever arctic/, 'omega 3 oleo de peixe'], [/royal jelly/, 'geleia real'], [/mag pure|mag mgold/, 'magnesio']];
@@ -114,6 +114,15 @@ export function buscar(itens, consulta, assunto = '') {
         achados.push({ item, total });
     }
     return achados.sort((x, y) => y.total - x.total || x.item.nome.length - y.item.nome.length || x.item.nome.localeCompare(y.item.nome, 'pt-BR')).map(x => x.item);
+}
+
+// Foto que a tela manda (já reduzida lá). Só imagem comum: o arquivo volta pro navegador da equipe.
+export const FOTO_MAX_BYTES = 600 * 1024;
+export function lerFoto(data) {
+    const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(String(data || ''));
+    if (!m) return { erro: 'Essa imagem não é JPG, PNG nem WebP.' };
+    if (m[2].length * 0.75 > FOTO_MAX_BYTES) return { erro: 'A imagem ficou grande demais. Tente outra.' };
+    return { mime: m[1], base64: m[2] };
 }
 
 const LIMITES = { composicao: 1000, indicacao: 1000, uso: 600, cuidados: 600, palavras: 300 };
