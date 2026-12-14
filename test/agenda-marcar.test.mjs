@@ -1,8 +1,8 @@
 import test from 'node:test';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
-import { PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado, mesmoProcedimento, procedimentoFoiFalado, WHATSAPP_AI_TAXA_RESERVA_RULE, ehConsultaAvaliacao, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, foneCanonico } from '../agenda-marcar.js';
-import { horariosLivres, vagaExata, somarDias } from '../agenda-livre.js';
+import { quemAtende, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado, mesmoProcedimento, procedimentoFoiFalado, WHATSAPP_AI_TAXA_RESERVA_RULE, ehConsultaAvaliacao, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, foneCanonico } from '../agenda-marcar.js';
+import { motivoSemVaga, horariosLivres, vagaExata, somarDias } from '../agenda-livre.js';
 
 const hoje = '2026-12-14';
 const val = (nome, nascimento, ...textos) => validarDadosPaciente({ nome, nascimento, textos, hoje });
@@ -111,4 +111,61 @@ test('protocolo da taxa: conteúdo certo e não repete na conversa', () => {
     for (const re of [/R\$ 150,00/, /não é uma cobrança a mais/, /no mesmo dia/, /remarcar\?\* Avise até 24 horas antes/, /cancelar\?\* Avise até 24 horas antes e a gente devolve/]) assert.match(PROTOCOLO_TAXA_PADRAO, re);
     assert.equal(protocoloJaEnviado(PROTOCOLO_TAXA_PADRAO, ['Oi', PROTOCOLO_TAXA_PADRAO.replace(/\*/g, '')]), true);
     assert.equal(protocoloJaEnviado(PROTOCOLO_TAXA_PADRAO, ['a taxa de reserva é de R$ 150,00']), false);
+});
+
+test('Dra. Débora: quarta e quinta em Planaltina, resto da semana em Taguatinga, e recusa com o motivo certo', () => {
+    const debora = { id: 71736, name: 'Dra. Débora Neres de Oliveira Meneses' };
+    const ev = { id: 9, name: 'Consulta Estética' };
+    const historico = [];
+    for (let i = 1; i <= 56; i++) {
+        const d = somarDias(hoje, -i);
+        historico.push(at({ start_date: `${d}T09:00:00.000Z`, end_date: `${d}T10:00:00.000Z`, agenda_event: ev }));
+        if (new Date(d + 'T12:00Z').getUTCDay() === 2) historico.push(at({ start_date: `${d}T09:00:00.000Z`, end_date: `${d}T09:30:00.000Z`, agenda_event: ev, user: debora }));
+    }
+    const horario = [{ aberto: false }, ...Array(5).fill({ aberto: true, abre: '08:00', fecha: '18:00' }), { aberto: true, abre: '08:00', fecha: '12:00' }];
+    const marcado = (d, o = {}) => at({ start_date: `${d}T10:00:00.000Z`, end_date: `${d}T10:30:00.000Z`, agenda_event: ev, user: debora, ...o });
+    // 15 ter, 16 qua, 17 qui, 18 sex, 19 sáb, 21 seg
+    const futuros = ['2026-12-15', '2026-12-18', '2026-12-19', '2026-12-21'].map(d => marcado(d)).concat(['2026-12-16', '2026-12-17'].map(d => marcado(d, { user: { id: 102962, name: 'Estética' } })));
+    const b = { historico, futuros, procedimento: 'consulta de avaliação', profissional: 'Dra. Débora', hoje, agoraMin: 540, horario };
+    for (const data of ['2026-12-15', '2026-12-18', '2026-12-19', '2026-12-21']) assert.equal(vagaExata({ ...b, data, hora: '09:00' })?.userId, 71736, data);
+    for (const data of ['2026-12-16', '2026-12-17']) {
+        assert.equal(vagaExata({ ...b, data, hora: '09:00' }), null);
+        assert.equal(motivoSemVaga({ ...b, data }), 'profissional_em_planaltina');
+        assert.equal(horariosLivres({ ...b, data }).profissional_em_planaltina_nesse_dia, true);
+    }
+    assert.equal(vagaExata({ ...b, data: '2026-12-15', hora: '10:00' }), null);
+    assert.equal(motivoSemVaga({ ...b, data: '2026-12-15' }), 'horario_ocupado');
+    assert.equal(motivoSemVaga({ ...b, data: '2026-12-22' }), 'dia_a_confirmar');
+    assert.equal(motivoSemVaga({ ...b, data: '2026-12-20' }), 'clinica_fechada');
+    // Sábado em Goiânia continua fora
+    const goiania = at({ start_date: '2026-12-19T08:00:00.000Z', end_date: '2026-12-19T09:00:00.000Z', agenda_event: { id: 1, name: 'AGENDA BLOQUEADA' }, patient: { name: 'Atendimento em Goiânia' }, user: debora });
+    assert.equal(vagaExata({ ...b, futuros: [...futuros, goiania], data: '2026-12-19', hora: '09:00' }), null);
+    assert.equal(horariosLivres({ ...b, profissional: 'Dra. Fulana' }).motivo, 'profissional_fora_da_agenda');
+});
+
+test('com quem marcar: protocolo Bee é com a Dra. Débora; Cristielly é a agenda Estética', () => {
+    const bee = [{ dir: 'out', t: 'a gente tem o protocolo Porcelain Bee®, que faz o clareamento' }];
+    assert.equal(quemAtende({ procedimento: 'consulta de avaliação', textos: bee }), 'Dra. Débora');
+    assert.equal(quemAtende({ procedimento: 'consulta de avaliação', profissional: 'Cristiely', textos: bee }), 'Dra. Débora');
+    assert.equal(quemAtende({ procedimento: 'Remove bee', textos: [] }), 'Dra. Débora');
+    assert.equal(quemAtende({ procedimento: 'botox', textos: bee }), '');
+    assert.equal(quemAtende({ procedimento: 'consulta ortomolecular', textos: bee }), '');
+    assert.equal(quemAtende({ procedimento: 'botox', textos: [{ dir: 'in', t: 'quero com a Débora' }] }), 'Dra. Débora');
+    assert.equal(quemAtende({ procedimento: 'botox', textos: [{ dir: 'in', t: 'com a cristiely' }] }), 'Dra. Cristielly');
+    const historico = [];
+    for (let i = 1; i <= 56; i++) { const d = somarDias(hoje, -i); historico.push(at({ start_date: `${d}T09:00:00.000Z`, end_date: `${d}T10:00:00.000Z`, agenda_event: { id: 5, name: 'Botox' } })); }
+    const horario = [{ aberto: false }, ...Array(6).fill({ aberto: true, abre: '08:00', fecha: '18:00' })];
+    const r = horariosLivres({ historico, futuros: [at({ start_date: '2026-12-16T09:00:00.000Z', end_date: '2026-12-16T10:00:00.000Z' })], procedimento: 'botox', profissional: 'Cristiely', hoje, agoraMin: 540, horario });
+    assert.deepEqual([r.encontrado, r.profissional], [true, 'Dra. Cristielly']);
+});
+
+test('harmonização facial, perfiloplastia e preenchimento labial são com a Dra. Débora', () => {
+    const q = (t) => quemAtende({ procedimento: 'consulta de avaliação', textos: [{ dir: 'in', t }] });
+    for (const t of ['quero harmonização facial', 'quanto custa a perfiloplastia?', 'preenchimento labial', 'queria preencher os lábios', 'fazer preenchimento na boca']) assert.equal(q(t), 'Dra. Débora', t);
+    for (const t of ['Quero saber sobre tratamentos para o rosto (HIPRO, botox, lábios).', 'harmonização de glúteos', 'preenchimento de olheira']) assert.equal(q(t), '', t);
+    assert.equal(quemAtende({ procedimento: 'preenchimento labial', textos: [] }), 'Dra. Débora');
+});
+
+test('depilação a laser é sempre na agenda Estética', () => {
+    assert.equal(quemAtende({ procedimento: 'Depilação a Laser', profissional: 'Dra. Débora', textos: [{ dir: 'in', t: 'com a Débora' }] }), 'Estética');
 });
