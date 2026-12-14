@@ -29,21 +29,21 @@ export const marcaDoItem = (nome) => (MARCAS.find(([re]) => re.test(norm(nome)))
 
 // busca: como a equipe ou o paciente fala. nome: o que precisa estar escrito no produto.
 export const ASSUNTOS = [
-    { id: 'sono', rotulo: 'Sono e relaxamento', busca: 'dormir sono insonia ansiedade ansiosa ansioso relaxar relaxamento calma calmante nervoso estresse', nome: /triptofano|melatonina|acalentus|sonapass|nutrissono|calm/ },
-    { id: 'intestino', rotulo: 'Intestino e digestão', busca: 'intestino intestinal digestao digestivo prisao ventre constipacao gases estomago azia barriga flora fibra', nome: /probiotic|floranew|intestino|psyllium|\bsene\b|digest|\bfibers?\b|fibra|carvao ativado|leite de magnesio|aloe vera gel/ },
-    { id: 'imunidade', rotulo: 'Imunidade', busca: 'imunidade gripe gripada gripado resfriado imune defesa infeccao garganta', nome: /imunidade|immu|propolis|propomune|transfer factor|vitamina c\b|natu c\b|zinco/ },
-    { id: 'energia', rotulo: 'Energia e disposição', busca: 'energia cansaco cansada cansado disposicao fadiga fraqueza animo pre treino foco', nome: /\benerg(y|etico)\b|guarana|\bmaca (peruana|power)|b12|coenzima q10|\bargi|l arginina/ },
-    { id: 'ossos', rotulo: 'Ossos e articulações', busca: 'osso ossos articulacao articulacoes joelho coluna artrose artrite osteoporose junta juntas', nome: /calcium|calcio|colageno tipo 2|move forever|forever freedom|menaquinona|vitamina d3|\bk2\b/ },
-    { id: 'dor', rotulo: 'Dor e inflamação', busca: 'dor dores inflamacao inflamado anti inflamatorio fibromialgia', nome: /curcum|\bdor|unha de gato/ },
-    { id: 'peso', rotulo: 'Peso e metabolismo', busca: 'emagrecer emagrecimento peso metabolismo gordura apetite fome compulsao doce dieta', nome: /cromo|skinny|magre|metabolico|ultra body|forever therm|lite ultra|mounjaro|slim/ },
-    { id: 'mulher', rotulo: 'Saúde da mulher', busca: 'mulher feminino menopausa tpm colica menstruacao endometriose ovario', nome: /femme|\bfem\b|femin|menopac|endometri|\btpm\b/ },
-    { id: 'homem', rotulo: 'Saúde do homem', busca: 'homem masculino prostata testosterona', nome: /masculino|\bhomo\b|licopeno|saw palmeto/ },
-    { id: 'cabelo', rotulo: 'Cabelo, pele e unhas', busca: 'cabelo queda unha unhas pele colageno', nome: /vitamina b7|biotina|silicio/ },
-    { id: 'visao', rotulo: 'Visão', busca: 'visao olho olhos vista enxergar', nome: /ivision|luteina|lutemax/ },
-    { id: 'parasitas', rotulo: 'Desparasitação', busca: 'verme vermes parasita parasitas desparasitar lombriga', nome: /parasit/ },
-    { id: 'detox', rotulo: 'Detox', busca: 'detox desintoxicar figado limpeza', nome: /detox/ },
-    { id: 'infantil', rotulo: 'Infantil', busca: 'crianca criancas infantil bebe filho filha kids', nome: /\bkids\b|infantil/ },
-    { id: 'vitaminas', rotulo: 'Vitaminas e minerais', busca: 'vitamina vitaminas mineral minerais', nome: /vitamina|metilfolato|magnes|\bmag\b|zinco|selenio|cobre|calcium|cromo|iodo|nutri d|silicio|levedo/ }
+    { id: 'sono', icone: 'fa-moon', rotulo: 'Sono e relaxamento', busca: 'dormir sono insonia ansiedade ansiosa ansioso relaxar relaxamento calma calmante nervoso estresse', nome: /triptofano|melatonina|acalentus|sonapass|nutrissono|calm/ },
+    { id: 'intestino', icone: 'fa-seedling', rotulo: 'Intestino e digestão', busca: 'intestino intestinal digestao digestivo prisao ventre constipacao gases estomago azia barriga flora fibra', nome: /probiotic|floranew|intestino|psyllium|\bsene\b|digest|\bfibers?\b|fibra|carvao ativado|leite de magnesio|aloe vera gel/ },
+    { id: 'imunidade', icone: 'fa-shield-halved', rotulo: 'Imunidade', busca: 'imunidade gripe gripada gripado resfriado imune defesa infeccao garganta', nome: /imunidade|immu|propolis|propomune|transfer factor|vitamina c\b|natu c\b|zinco/ },
+    { id: 'energia', icone: 'fa-bolt', rotulo: 'Energia e disposição', busca: 'energia cansaco cansada cansado disposicao fadiga fraqueza animo pre treino foco', nome: /\benerg(y|etico)\b|guarana|\bmaca (peruana|power)|b12|coenzima q10|\bargi|l arginina/ },
+    { id: 'ossos', icone: 'fa-bone', rotulo: 'Ossos e articulações', busca: 'osso ossos articulacao articulacoes joelho coluna artrose artrite osteoporose junta juntas', nome: /calcium|calcio|colageno tipo 2|move forever|forever freedom|menaquinona|vitamina d3|\bk2\b/ },
+    { id: 'dor', icone: 'fa-hand-holding-medical', rotulo: 'Dor e inflamação', busca: 'dor dores inflamacao inflamado anti inflamatorio fibromialgia', nome: /curcum|\bdor|unha de gato/ },
+    { id: 'peso', icone: 'fa-weight-scale', rotulo: 'Peso e metabolismo', busca: 'emagrecer emagrecimento peso metabolismo gordura apetite fome compulsao doce dieta', nome: /cromo|skinny|magre|metabolico|ultra body|forever therm|lite ultra|mounjaro|slim/ },
+    { id: 'mulher', icone: 'fa-venus', rotulo: 'Saúde da mulher', busca: 'mulher feminino menopausa tpm colica menstruacao endometriose ovario', nome: /femme|\bfem\b|femin|menopac|endometri|\btpm\b/ },
+    { id: 'homem', icone: 'fa-mars', rotulo: 'Saúde do homem', busca: 'homem masculino prostata testosterona', nome: /masculino|\bhomo\b|licopeno|saw palmeto/ },
+    { id: 'cabelo', icone: 'fa-spa', rotulo: 'Cabelo, pele e unhas', busca: 'cabelo queda unha unhas pele colageno', nome: /vitamina b7|biotina|silicio/ },
+    { id: 'visao', icone: 'fa-eye', rotulo: 'Visão', busca: 'visao olho olhos vista enxergar', nome: /ivision|luteina|lutemax/ },
+    { id: 'parasitas', icone: 'fa-bug-slash', rotulo: 'Desparasitação', busca: 'verme vermes parasita parasitas desparasitar lombriga', nome: /parasit/ },
+    { id: 'detox', icone: 'fa-droplet', rotulo: 'Detox', busca: 'detox desintoxicar figado limpeza', nome: /detox/ },
+    { id: 'infantil', icone: 'fa-child-reaching', rotulo: 'Infantil', busca: 'crianca criancas infantil bebe filho filha kids', nome: /\bkids\b|infantil/ },
+    { id: 'vitaminas', icone: 'fa-lemon', rotulo: 'Vitaminas e minerais', busca: 'vitamina vitaminas mineral minerais', nome: /vitamina|metilfolato|magnes|\bmag\b|zinco|selenio|cobre|calcium|cromo|iodo|nutri d|silicio|levedo/ }
 ].map(a => ({ ...a, termos: a.busca.split(' ') }));
 
 // Assuntos que a ficha marcou valem no lugar dos sugeridos pelo nome.
@@ -133,4 +133,68 @@ export function limparFicha(f) {
     r.assuntos = [...new Set((Array.isArray(f?.assuntos) ? f.assuntos : []).map(String))].filter(id => ASSUNTOS.some(a => a.id === id)).join(',');
     r.mostrar = f?.mostrar === 1 || f?.mostrar === 0 ? f.mostrar : null;
     return r;
+}
+
+// ---------- Vitrine
+const MIUDAS = new Set(['de', 'da', 'do', 'das', 'dos', 'com', 'em', 'e', 'por', 'sem', 'ou', 'a', 'o', 'para']);
+// "CHOCOCALM EM PÓ" vira "Chococalm em Pó"; siglas e doses (NXC, B12, 500ML) ficam como estão.
+function semGritar(s) {
+    const letras = s.replace(/[^\p{L}]/gu, '');
+    if (!letras || letras.replace(/[^\p{Lu}]/gu, '').length / letras.length < 0.6) return s;
+    return s.split(' ').map((p, i, t) => {
+        const b = p.toLowerCase();
+        if (i && MIUDAS.has(b) && !/^vitamina/i.test(t[i - 1])) return b; // "Vitamina E" não é "e"
+        if (/\d/.test(p) || (p.replace(/[^\p{L}]/gu, '').length <= 3 && b !== 'pó')) return p;
+        return b.replace(/\p{L}/u, (l) => l.toUpperCase());
+    }).join(' ');
+}
+const marcaSozinha = (s) => MARCAS.some(([, m]) => norm(m) === norm(s));
+// "ARGI + (L-arginina e vitaminas) em pó." vira título curto + detalhe.
+export function nomeVitrine(nome) {
+    const limpo = String(nome || '').replace(/\s+/g, ' ').trim().replace(/[.*\s]+$/, '');
+    const p = /^([^(]{3,}?)\s*\((.*)$/.exec(limpo);
+    const inteiro = semGritar(p ? p[1].replace(/[\s-]+$/, '') : limpo);
+    let titulo = inteiro, detalhe = p ? p[2].replace(/\)/g, ' ').replace(/\s+/g, ' ').trim() : '';
+    const t = /^(.{4,}?)\s*-\s+(.+)$/.exec(inteiro);
+    if (t && !marcaSozinha(t[1])) { titulo = semGritar(t[1].trim()); detalhe = [t[2], detalhe].filter(Boolean).join(', '); }
+    return { titulo, detalhe: semGritar(detalhe), inteiro };
+}
+
+// Assunto que dá o ícone do cartão sem foto: "Vitaminas e minerais" só quando não há outro.
+export const assuntoPrincipal = (item) => item.assuntos.find(a => a !== 'vitaminas') || item.assuntos[0] || '';
+
+// Ícone do cartão sem foto: a forma do produto, quando o nome diz; senão, o assunto.
+const FORMAS = [[/\bkit\b/, 'fa-box-open'], [/\bgotas?\b|tintura|\boleo\b/, 'fa-bottle-droplet'], [/em po\b|\d ?gr?\b|levedo/, 'fa-jar'], [/\d ?(ml|l)\b|coloidal|elixir|vinagre/, 'fa-flask'], [/caps?\b|capsulas?|\d+caps|comprimidos?/, 'fa-capsules']];
+export const iconeDoItem = (item) => (FORMAS.find(([re]) => re.test(norm(item.nome))) || [])[1] || ASSUNTOS.find(a => a.id === assuntoPrincipal(item))?.icone || 'fa-leaf';
+
+// Faixas da tela inicial. Cada produto aparece uma vez só; os que têm foto vêm na frente.
+export function faixas(itens, temFoto, porFaixa = 12) {
+    const usados = new Set(), r = [];
+    for (const a of ASSUNTOS) {
+        const todos = itens.filter(i => i.assuntos.includes(a.id));
+        const novos = todos.filter(i => !usados.has(i.nome)).sort((x, y) => (temFoto(y) ? 1 : 0) - (temFoto(x) ? 1 : 0)).slice(0, porFaixa);
+        if (novos.length < 3) continue;
+        novos.forEach(i => usados.add(i.nome));
+        r.push({ id: a.id, rotulo: a.rotulo, total: todos.length, itens: novos });
+    }
+    const comFoto = (f) => f.itens.filter(temFoto).length;
+    return r.sort((x, y) => comFoto(y) - comFoto(x)); // a faixa com mais fotos abre a tela
+}
+
+// Sugestões do campo: assuntos que combinam com o que foi digitado + primeiros produtos.
+export function sugerir(itens, consulta) {
+    const t = termosDaBusca(consulta);
+    if (norm(consulta).length < 2 || !t.length) return { assuntos: [], produtos: [] };
+    // Sinônimo só com 4 letras ou igual: "dor" não é "dormir".
+    const combina = (a) => t.every(x => norm(a.rotulo).split(' ').some(w => w.length > 2 && w.startsWith(x)) || a.termos.some(w => w === x || (x.length >= 4 && w.startsWith(x))));
+    return { assuntos: ASSUNTOS.filter(a => combina(a) && itens.some(i => i.assuntos.includes(a.id))).slice(0, 2), produtos: buscar(itens, consulta).slice(0, 6) };
+}
+
+const emReais = (v) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }).replace(/ /g, ' ');
+const temValor = (l) => typeof l.item.valor === 'number';
+export const totalDaLista = (linhas) => Math.round(linhas.reduce((s, l) => s + (temValor(l) ? l.item.valor * l.qtd : 0), 0) * 100) / 100;
+// Texto pronto pro WhatsApp. Produto sem valor aparece como "valor a consultar" e fica fora do total.
+export function textoDaLista(linhas) {
+    const linha = (l) => `• ${nomeVitrine(l.item.nome).inteiro}${l.qtd > 1 ? ` (${l.qtd} unidades)` : ''}: ${temValor(l) ? emReais(l.item.valor * l.qtd) : 'valor a consultar'}`;
+    return ['*Suplementos*', '', ...linhas.map(linha), '', `*Total${linhas.every(temValor) ? '' : ' dos itens com valor'}: ${emReais(totalDaLista(linhas))}*`].join('\n');
 }

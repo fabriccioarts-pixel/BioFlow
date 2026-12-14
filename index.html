@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=78">
+    <link rel="stylesheet" href="style.css?v=79">
     <script src="theme.js?v=7"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -2658,12 +2658,17 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
             <div class="sup-campo" role="search">
                 <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
                 <input type="text" id="sup-q" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-label="Buscar suplemento"
+                    role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="sup-dica"
                     placeholder="Nome, ingrediente ou o que a pessoa sente">
                 <button type="button" id="sup-limpar" aria-label="Limpar a busca" hidden><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+                <div class="sup-dica" id="sup-dica" role="listbox" aria-label="Sugestões" hidden></div>
             </div>
             <div class="sup-assuntos" id="sup-assuntos" role="group" aria-label="Assuntos"></div>
             <p class="sup-resumo" id="sup-resumo" role="status"></p>
             <div id="sup-lista"></div>
+            <button type="button" class="sup-cesta" id="sup-cesta" data-acao="ver-lista" hidden></button>
+            <div class="sup-veu" id="sup-veu" hidden></div>
+            <aside class="sup-painel" id="sup-painel" tabindex="-1" hidden></aside>
         </div>
     </main>
 
@@ -5984,7 +5989,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="flows.js?v=25"></script>
     <script src="agente.js?v=2"></script>
     <script src="agendamentos.js?v=5"></script>
-    <script type="module" src="suplementos.js?v=3"></script>
+    <script type="module" src="suplementos.js?v=4"></script>
 
     <!-- Menu Flutuante Global de Ações da Mensagem -->
     <!-- Menu de Contexto (botão direito) das conversas: não lido, favorito, fixar, arquivar -->
