@@ -67,9 +67,18 @@ export function pacienteExistente(atendimentos, phone, nome) {
 
 // Aparece na observação do atendimento dentro do Amigo. Sem emoji: campo de outro sistema.
 export const OBSERVACAO_NATI = 'AGENDADO PELA NATI (IA) - WhatsApp / CRM';
+export const OBSERVACAO_SINAL = 'SINAL PENDENTE (conferir o Pix)';
+
+// Consulta de avaliação estética: a Nati marca com o sinal pendente e a equipe confere
+// o Pix depois (decisão da clínica, 14/12/2026). Exige "avaliação" no pedido: "consulta
+// com a Dra. Erica" ou consulta médica não são ela.
+export function ehConsultaAvaliacao(procedimento) {
+    const p = norm(procedimento);
+    return /\bavaliacao\b/.test(p) && !/ortomolecular|medic|nutri|capilar|online|esportiv|erica|julimar/.test(p);
+}
 
 // Mesmo formato do /api/agendar (tela da equipe).
-export function montarAtendimento({ data, hora, vaga, nome, nascimento, phone, pacienteId, placeId = 32337 }) {
+export function montarAtendimento({ data, hora, vaga, nome, nascimento, phone, pacienteId, sinalPendente = false, placeId = 32337 }) {
     const [primeiro, ...resto] = nome.split(' ');
     const fone = String(phone || '').replace(/\D/g, '');
     return {
@@ -77,7 +86,7 @@ export function montarAtendimento({ data, hora, vaga, nome, nascimento, phone, p
         place_id: placeId,
         event_id: vaga.eventId,
         user_id: vaga.userId,
-        observation: OBSERVACAO_NATI,
+        observation: sinalPendente ? `${OBSERVACAO_SINAL} - ${OBSERVACAO_NATI}` : OBSERVACAO_NATI,
         patient: {
             ...(pacienteId ? { id: pacienteId } : {}),
             name: primeiro,
@@ -90,11 +99,11 @@ export function montarAtendimento({ data, hora, vaga, nome, nascimento, phone, p
 
 export const AGENDAR_TOOL_DECLARATION = {
     name: 'agendar_horario',
-    description: 'MARCA de verdade o horário na agenda de TAGUATINGA. Só chame depois que o paciente escolheu um dia e horário livre E escreveu o nome completo e a data de nascimento. Não use pra consulta de avaliação, injetáveis, Planaltina, remarcação ou cancelamento.',
+    description: 'MARCA de verdade o horário na agenda de TAGUATINGA. Só chame depois que o paciente escolheu um dia e horário livre E escreveu o nome completo e a data de nascimento. Não use pra injetáveis, Planaltina, remarcação ou cancelamento.',
     parameters: {
         type: 'OBJECT',
         properties: {
-            procedimento: { type: 'STRING', description: 'O mesmo procedimento usado em consultar_horarios.' },
+            procedimento: { type: 'STRING', description: 'O mesmo procedimento usado em consultar_horarios ("consulta de avaliação" quando o que se agenda é a consulta).' },
             data: { type: 'STRING', description: 'AAAA-MM-DD do horário que o paciente escolheu.' },
             hora: { type: 'STRING', description: 'HH:MM do horário que o paciente escolheu.' },
             nome_completo: { type: 'STRING', description: 'Nome e sobrenome exatamente como o paciente escreveu.' },
@@ -107,8 +116,9 @@ export const AGENDAR_TOOL_DECLARATION = {
 export const WHATSAPP_AI_AGENDAR_RULE = `
 
 MARCAR O HORÁRIO (ferramenta agendar_horario — vale mais que a regra AGENDA acima quando ela diz que você não marca e que a escolha do horário já é handoff):
-- Vale SÓ em Taguatinga e pra procedimento com valor da tabela que você já informou (limpeza de pele, depilação a laser, botox, drenagem, consulta ortomolecular etc.). Consulta de avaliação com sinal, injetáveis, Planaltina, remarcar e cancelar continuam como antes: handoff com QUALIFICADO_SILENCIO, sem chamar agendar_horario.
+- Vale SÓ em Taguatinga, pra procedimento com valor da tabela que você já informou (limpeza de pele, depilação a laser, botox, drenagem, consulta ortomolecular etc.) e pra consulta de avaliação estética (procedimento "consulta de avaliação"). Injetáveis, Planaltina, remarcar e cancelar continuam como antes: handoff com QUALIFICADO_SILENCIO, sem chamar agendar_horario.
 - 1) Quando o paciente ESCOLHER o horário, não faça handoff: repita dia e hora e peça, numa mensagem só, o nome completo e a data de nascimento dele, "pra eu já deixar marcado". Se ele já escreveu algum dos dois nesta conversa, peça só o que falta.
 - 2) Com os dois dados escritos por ele, chame agendar_horario. Nunca chame com dado que ele não escreveu.
 - 3) agendado: true → confirme em uma mensagem curta: procedimento, dia e hora, e o endereço de Taguatinga. Aqui (e só aqui) pode dizer "agendado". NÃO escreva QUALIFICADO_SILENCIO e não faça outra pergunta de agendamento.
+- CONSULTA DE AVALIAÇÃO (vale mais que a regra do sinal acima, que manda o Pix antes de marcar): siga os mesmos passos 1 e 2, SEM falar do Pix ainda. Quando agendar_horario devolver agendado: true com sinal_pendente: true, chame enviar_pix com tipo "sinal" e o valor da consulta. Na mensagem final: diga que o horário ficou reservado (dia, hora e endereço), que o sinal é o valor da consulta, garante esse horário e é abatido do procedimento como já combinado, e peça o comprovante aqui. Nunca diga que o pagamento foi recebido. Na ÚLTIMA linha, sozinha, QUALIFICADO_SILENCIO (a equipe confere o Pix). Se agendado for false, NÃO mande o Pix.
 - agendado: false → NUNCA diga que marcou. motivo "horario_ocupado": diga que esse horário acabou de ser preenchido e ofereça as "opcoes" devolvidas. "falta_nome_completo" ou "falta_nascimento": peça só esse dado. Qualquer outro motivo: faça o handoff (um minutinho pra confirmar + QUALIFICADO_SILENCIO), sem explicar o motivo.`;
