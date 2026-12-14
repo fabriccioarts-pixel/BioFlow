@@ -33,8 +33,8 @@ import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade, regiaoIncompativel, mesmaRegiaoDoCorpo } from './media-match.js';
 import { bloqueioNoHorario, horaTexto } from './agenda-bloqueio.js';
 import { montarHistorico, periodoValido } from './agenda-historico.js';
-import { semMarcaNati, telefoneAmigo, mesmoPrimeiroNome, quemAtende, ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE, PROTOCOLO_TOOL_DECLARATION, PROTOCOLO_TAXA_ATALHO, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado } from './agenda-marcar.js';
-import { comDuracaoDoLabio, LABIO, acharProcedimento, horariosLivres, motivoSemVaga, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
+import { protocoloTaxaLabio, semMarcaNati, telefoneAmigo, mesmoPrimeiroNome, quemAtende, ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE, PROTOCOLO_TOOL_DECLARATION, PROTOCOLO_TAXA_ATALHO, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado } from './agenda-marcar.js';
+import { comDuracaoDoLabio, ehLabio, LABIO, acharProcedimento, horariosLivres, motivoSemVaga, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
@@ -2478,6 +2478,8 @@ async function marcarHorarioParaIa(phone, args) {
     // Só a consulta de avaliação (entra com o sinal pendente, a equipe confere o Pix) e
     // o que tem valor liberado na tabela. Injetável depende de prescrição.
     const avaliacao = ehConsultaAvaliacao(args.procedimento);
+    // Preenchimento labial também entra com a taxa de reserva (decisão da clínica, 14/12/2026).
+    const comTaxa = avaliacao || ehLabio(args.procedimento);
     const preco = avaliacao ? null : await consultarPrecoParaIa(args.procedimento);
     if (!avaliacao && (!preco || preco.encontrado !== true || preco.valor_autorizado === false || preco.soroterapia || preco.consulta_avaliacao)) return nao('so_com_a_equipe');
 
@@ -2517,7 +2519,7 @@ async function marcarHorarioParaIa(phone, args) {
         if (ja) {
             const igual = ja.start_date.slice(0, 16) === `${data}T${hora}` && mesmoProcedimento(ja.agenda_event?.name, avaliacao ? args.procedimento : proc.eventoNome || proc.nome);
             if (!igual) await schedNotify(`⚠️ ${dados.nome} pediu ${proc.nome} em ${diaBr(data)} às ${hora}, mas já tem ${ja.agenda_event?.name || 'um horário'} em ${diaBr(ja.start_date.slice(0, 10))} às ${ja.start_date.slice(11, 16)}. A Nati não mexeu: confira no Amigo.`, phone).catch(() => {});
-            return igual ? { agendado: true, ja_estava_marcado: true, dia: diaBr(data), hora, ...(avaliacao ? { sinal_pendente: true } : {}) } : nao('ja_tem_agendamento');
+            return igual ? { agendado: true, ja_estava_marcado: true, dia: diaBr(data), hora, ...(comTaxa ? { procedimento: proc.nome, sinal_pendente: true } : {}) } : nao('ja_tem_agendamento');
         }
         const vaga = vagaExata({ ...ag, procedimento: args.procedimento, profissional, data, hora });
         if (!vaga) {
@@ -2529,7 +2531,7 @@ async function marcarHorarioParaIa(phone, args) {
 
         const token = await getAmigoToken();
         const pacienteId = await amigoPacienteId(phone, dados.nome, token) || pacienteExistente([...ag.futuros, ...ag.historico], phone, dados.nome);
-        const corpo = montarAtendimento({ data, hora, vaga, nome: dados.nome, nascimento: dados.nascimento, phone, sinalPendente: avaliacao, pacienteId });
+        const corpo = montarAtendimento({ data, hora, vaga, nome: dados.nome, nascimento: dados.nascimento, phone, sinalPendente: comTaxa, pacienteId });
         const r = await fetch('https://amigobot-api.amigoapp.com.br/attendances', {
             method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
             body: JSON.stringify(corpo), signal: AbortSignal.timeout(15000)
@@ -2555,20 +2557,20 @@ async function marcarHorarioParaIa(phone, args) {
             const quando = `${diaBr(data)} às ${hora}`;
             await queryD1('INSERT OR IGNORE INTO ia_agendamentos (attendance_id, lead_id, phone, data, hora, procedimento, profissional, nome) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
                 [String(criado.id), lead?.id || null, phone, data, hora, vaga.procedimento, vaga.profissional, dados.nome]);
-            await schedNotify(`📅 Nati agendou ${nomeNotif}: ${vaga.procedimento}${proc.eventoNome ? ` (no Amigo: ${proc.eventoNome})` : ''}, ${quando} (${vaga.profissional})${avaliacao ? ' 💰 SINAL PENDENTE, conferir o Pix' : ''}${encavalou ? ' ⚠️ encosta em outro atendimento, confira no Amigo' : ''}`, phone);
+            await schedNotify(`📅 Nati agendou ${nomeNotif}: ${vaga.procedimento}${proc.eventoNome ? ` (no Amigo: ${proc.eventoNome})` : ''}, ${quando} (${vaga.profissional})${comTaxa ? ' 💰 SINAL PENDENTE, conferir o Pix' : ''}${encavalou ? ' ⚠️ encosta em outro atendimento, confira no Amigo' : ''}`, phone);
             if (lead?.id) {
                 await queryD1(`INSERT INTO agendamentos_financeiro (lead_id, data_agendamento, nome_paciente, procedimento, unidade, origem, valor_primario, valor_secundario, status_pagamento, agendado_por, attendance_id)
                     VALUES (?, ?, ?, ?, ?, ?, '', '', 'Pendente', 'Nati (IA)', ?)`,
                     [lead.id, `${data} ${hora}`, dados.nome, vaga.procedimento, 'Taguatinga', 'WhatsApp', String(criado.id)]);
                 await queryD1("UPDATE leads SET born = COALESCE(NULLIF(born, ''), ?), notas = COALESCE(NULLIF(notas, '') || char(10), '') || ? WHERE id = ?",
-                    [dados.nascimento, `📅 Nati agendou ${vaga.procedimento} em ${quando} (${dados.nome}).${avaliacao ? ' Sinal pendente: conferir o Pix.' : ''}`, lead.id]);
+                    [dados.nascimento, `📅 Nati agendou ${vaga.procedimento} em ${quando} (${dados.nome}).${comTaxa ? ' Sinal pendente: conferir o Pix.' : ''}`, lead.id]);
                 logLeadEvent(lead.id, 'agendado_ia', 'ia', `${quando} · ${vaga.procedimento}`);
                 // Mover pra "Agendado", evento Schedule e lembrete: a leitura da agenda do
                 // Amigo (apptReminderSync, a cada 15 min) já faz pra qualquer agendamento.
                 await fireCapiForLead(lead.id, 'Lead').catch(() => {});
             }
         } catch (e) { console.error('agendar_horario: marcado, mas falhou o registro no CRM:', e.message); }
-        return { agendado: true, procedimento: vaga.procedimento, dia: diaBr(data), hora, unidade: 'Taguatinga', ...(avaliacao ? { sinal_pendente: true, sinal: CONSULTA_AVALIACAO.valor } : {}) };
+        return { agendado: true, procedimento: vaga.procedimento, dia: diaBr(data), hora, unidade: 'Taguatinga', ...(comTaxa ? { sinal_pendente: true, sinal: CONSULTA_AVALIACAO.valor } : {}) };
     } finally {
         await queryD1('DELETE FROM ia_agenda_travas WHERE chave = ?', [chave]).catch(() => {});
     }
@@ -2584,7 +2586,8 @@ async function agendamentoIaContexto(phone) {
             [...v, new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })]);
         const a = rows && rows[0];
         if (!a) return { texto: '', avaliacao: false };
-        return { avaliacao: ehConsultaAvaliacao(a.procedimento), texto: `\n\n[JÁ AGENDADO POR VOCÊ] ${a.procedimento}, ${diaBr(a.data)} às ${a.hora}, Taguatinga. Não marque de novo nem ofereça horários pra isso. Se no histórico você ainda não confirmou esse horário ao paciente, confirme agora.${ehConsultaAvaliacao(a.procedimento) ? " O sinal está pendente: se o Pix do sinal ainda não foi enviado nesta conversa, mande agora com enviar_pix (tipo sinal) e termine com QUALIFICADO_SILENCIO." : ""} Se ele quiser mudar ou cancelar, ou disser que algo está errado (procedimento, dia, hora), você não consegue corrigir: não diga que ajustou; peça desculpa, diga que vai verificar e faça o handoff com QUALIFICADO_SILENCIO.` };
+        const taxa = ehConsultaAvaliacao(a.procedimento) || ehLabio(a.procedimento);
+        return { avaliacao: taxa, labio: ehLabio(a.procedimento), texto: `\n\n[JÁ AGENDADO POR VOCÊ] ${a.procedimento}, ${diaBr(a.data)} às ${a.hora}, Taguatinga. Não marque de novo nem ofereça horários pra isso. Se no histórico você ainda não confirmou esse horário ao paciente, confirme agora.${taxa ? " O sinal está pendente: se o Pix do sinal ainda não foi enviado nesta conversa, mande agora com enviar_pix (tipo sinal) e termine com QUALIFICADO_SILENCIO." : ""} Se ele quiser mudar ou cancelar, ou disser que algo está errado (procedimento, dia, hora), você não consegue corrigir: não diga que ajustou; peça desculpa, diga que vai verificar e faça o handoff com QUALIFICADO_SILENCIO.` };
     } catch (e) { return { texto: '', avaliacao: false }; }
 }
 
@@ -3220,8 +3223,12 @@ async function callGeminiForWhatsappReply(phone) {
     let protocoloTaxa = null;
     const pedirProtocolo = async () => {
         if (protocoloTaxa) return { enviado: true };
-        const texto = await getProtocoloTaxa();
         const daClinica = (history || []).filter(m => m.role === 'model').map(m => (m.parts || []).map(p => p.text || '').join(' '));
+        // A taxa é do lábio? Pelo que foi marcado; antes de marcar, pelo que a clínica falou.
+        const labio = agendou ? ehLabio(agendou.procedimento) : jaAgendado.texto ? jaAgendado.labio
+            : daClinica.some(ehLabio) && !daClinica.some(t => /consulta de avalia/i.test(t));
+        const base = await getProtocoloTaxa();
+        const texto = labio ? protocoloTaxaLabio(base) : base;
         if (protocoloJaEnviado(texto, daClinica)) return { enviado: false, ja_enviado: true, motivo: 'A explicação da taxa já foi enviada nesta conversa. Só responda a dúvida, sem dizer que mandou de novo.' };
         protocoloTaxa = texto;
         return { enviado: true, aviso: 'A explicação completa vai logo depois da sua mensagem. Não repita o conteúdo dela.' };
@@ -3245,7 +3252,7 @@ async function callGeminiForWhatsappReply(phone) {
                 const permitidos = valoresPermitidos(await getPrecosIa(), podeInformarValor, [CONSULTA_AVALIACAO.valor, 150]);
                 const r = validarPixDaIa({ valor: args.valor, textosPaciente: doPaciente, mensagensDaClinica: daClinica.filter(m => !m.startsWith('💠')), permitidos, pixRecentes, tipo: args.tipo === 'sinal' ? 'sinal' : 'pagamento', sinalValor: CONSULTA_AVALIACAO.valor });
                 if (!r.ok) return { enviado: false, motivo: r.motivo, ...(r.ja_enviado ? { ja_enviado: true } : {}) };
-                pixPedido = { valor: r.valor, item: String(args.referente || '').slice(0, 60) || (args.tipo === 'sinal' ? 'Sinal da consulta de avaliação' : 'Atendimento Natuclinic') };
+                pixPedido = { valor: r.valor, item: String(args.referente || '').slice(0, 60) || (args.tipo === 'sinal' ? 'Taxa de reserva' : 'Atendimento Natuclinic') };
                 const comProtocolo = agendarAtivo && args.tipo === 'sinal' && (await pedirProtocolo()).enviado;
                 return { enviado: true, valor: r.valor, aviso: comProtocolo
                     ? 'Logo depois da sua mensagem vão a explicação da taxa de reserva e o cartão do Pix. Confirme o horário, avise que os dois estão abaixo e peça o comprovante, sem repetir a explicação.'
