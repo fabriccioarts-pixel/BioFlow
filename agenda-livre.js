@@ -81,9 +81,33 @@ const palavras = (s) => norm(s).split(/[^a-z0-9]+/).filter(p => p && !PALAVRAS_V
 const ehAvaliacao = (p) => /\bavaliacao\b|\bconsulta\b/.test(p) && !/ortomolecular|medic|nutri|capilar|online/.test(p);
 const EVENTOS_AVALIACAO = new Set(['consulta estetica', 'avaliacao estetica', 'avaliacao facial']);
 
+// Preenchimento labial (regra da clínica, 14/12/2026): entra no Amigo como "Avaliação
+// Facial", com a Dra. Débora. Fixo aqui porque o histórico de 60 dias quase não tem esse
+// tipo. 120 min: duração mais comum dele na agenda (o Amigo só reserva a da avaliação).
+export const LABIO = Object.freeze({
+    nome: 'Preenchimento labial', eventoNome: 'Avaliação Facial', eventId: 182542, precisaLaser: false,
+    profissionais: [{ nome: 'Dra. Débora Neres de Oliveira Meneses', id: 71736, duracao: 120 }]
+});
+export function ehLabio(pedido) {
+    const p = norm(pedido);
+    return (/\blips\s?bee\b/.test(p) || (/\bpreench/.test(p) && /\b(labial|labios?|boca)\b/.test(p)))
+        && !/nariz|queixo|\bmento\b|perfil|glute|olheira|bigode/.test(p);
+}
+
+// Os de lábio que a Nati marcou ocupam 2h de verdade, não só o tempo da avaliação: sem
+// isso ela ofereceria o meio do atendimento pra outra pessoa.
+export function comDuracaoDoLabio(futuros, ids) {
+    const set = new Set((ids || []).map(String));
+    return futuros.map(a => {
+        const ini = minutosDoDia(a.start_date), fim = minutosDoDia(a.end_date), dur = LABIO.profissionais[0].duracao;
+        return set.has(String(a.id)) && ini != null && fim - ini < dur ? { ...a, end_date: `${a.start_date.slice(0, 11)}${hhmm(ini + dur)}:00.000Z` } : a;
+    });
+}
+
 // Quem faz o procedimento pedido e quanto dura, pelo histórico. Retorno e online ficam
 // de fora: são de quem já é paciente, e esses a equipe atende.
 export function acharProcedimento(historico, pedido) {
+    if (ehLabio(pedido)) return LABIO;
     const alvo = norm(pedido), tokens = palavras(pedido);
     if (!tokens.length) return { motivo: 'nao_encontrado' };
     const eventos = new Map();
@@ -285,5 +309,6 @@ AGENDA (ferramenta consultar_horarios — vale mais que qualquer instrução aci
 - QUEM ATENDE em Taguatinga: os PROTOCOLOS PRÓPRIOS da clínica (Harmone Bee, Porcelain Bee, Remove Bee, Lips Bee e outros "Bee"), a HARMONIZAÇÃO FACIAL, a PERFILOPLASTIA e o PREENCHIMENTO LABIAL são com a Dra. Débora, inclusive a consulta de avaliação deles: nesses casos mande profissional "Dra. Débora" e, se citar quem atende, diga só ela. A Dra. Cristielly faz botox, limpeza de pele, bioestimulador e a estética mais básica. Depilação a laser é na agenda da Estética: não prometa com quem vai ser. Fora desses da Dra. Débora, não escolha por conta própria: só mande profissional se o paciente pedir.
 - PROFISSIONAL: se o paciente pediu alguém (ex.: "quero com a Dra. Débora") ou a conversa já combinou com quem é, mande profissional em TODAS as consultas e na marcação. A Dra. Débora atende em PLANALTINA na quarta e na quinta, e em TAGUATINGA nos outros dias (segunda, terça, sexta e sábado de manhã). Se vier profissional_em_planaltina_nesse_dia: true, não diga que está ocupado: explique que nesse dia ela atende em Planaltina, ofereça as opções de Taguatinga devolvidas e pergunte qual prefere. Se ele preferir ser atendido em Planaltina, faça o handoff.
 - dia_a_confirmar: true: esse dia depende de confirmação. Não diga que está ocupado ou sem vaga; ofereça as opções devolvidas ou, se ele só puder nesse dia, diga que vai confirmar e faça o handoff.
+- PREENCHIMENTO LABIAL em Taguatinga: consulte com procedimento "preenchimento labial" (nunca "consulta de avaliação") e profissional "Dra. Débora", e ofereça os horários como em qualquer outro procedimento.
 - Quando o paciente ESCOLHER um horário que você ofereceu (ou que veio com hora_pedida_livre: true), aí sim é o handoff: repita o dia e a hora e peça um minutinho pra confirmar (se for consulta com sinal, explique o sinal e chame enviar_pix como nas regras acima), e na ÚLTIMA linha, sozinha, QUALIFICADO_SILENCIO. Você NÃO marca: nunca diga "agendado", "marcado", "reservado" ou "confirmado". Ex.: "Perfeito! Quarta (dia 16) às 14h, então. Me dá só um minutinho que já confirmo pra você 😊"
 - PLANALTINA-DF, ferramenta com encontrado: false, paciente que não gostou de nenhuma opção depois de duas consultas, ou pergunta sobre um agendamento que já existe: não ofereça horário nem diga que não há vaga; faça o handoff de antes (um minutinho pra ver os horários + QUALIFICADO_SILENCIO). Se vier motivo "ambiguo", pergunte qual das opções ele quer.`;

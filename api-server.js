@@ -34,7 +34,7 @@ import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idade
 import { bloqueioNoHorario, horaTexto } from './agenda-bloqueio.js';
 import { montarHistorico, periodoValido } from './agenda-historico.js';
 import { semMarcaNati, telefoneAmigo, mesmoPrimeiroNome, quemAtende, ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE, PROTOCOLO_TOOL_DECLARATION, PROTOCOLO_TAXA_ATALHO, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado } from './agenda-marcar.js';
-import { acharProcedimento, horariosLivres, motivoSemVaga, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
+import { comDuracaoDoLabio, LABIO, acharProcedimento, horariosLivres, motivoSemVaga, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
@@ -2428,7 +2428,8 @@ async function lerAgendaParaIa() {
             getHorarioAtendimento()
         ])]);
         if (!cacheOk) agendaHistoricoCache = { dia: hoje, at: Date.now(), rows: historico };
-        return { historico, futuros, hoje, agoraMin: Number(agora.hour) * 60 + Number(agora.minute), horario };
+        const labios = await queryD1('SELECT attendance_id FROM ia_agendamentos WHERE procedimento = ? AND data >= ?', [LABIO.nome, hoje]).catch(() => []);
+        return { historico, futuros: comDuracaoDoLabio(futuros, (Array.isArray(labios) ? labios : []).map(x => x.attendance_id)), hoje, agoraMin: Number(agora.hour) * 60 + Number(agora.minute), horario };
     } finally { clearTimeout(timer); }
 }
 
@@ -2514,7 +2515,7 @@ async function marcarHorarioParaIa(phone, args) {
         const ag = await lerAgendaParaIa();
         const ja = agendamentoDoFone(ag.futuros, phone);
         if (ja) {
-            const igual = ja.start_date.slice(0, 16) === `${data}T${hora}` && mesmoProcedimento(ja.agenda_event?.name, avaliacao ? args.procedimento : proc.nome);
+            const igual = ja.start_date.slice(0, 16) === `${data}T${hora}` && mesmoProcedimento(ja.agenda_event?.name, avaliacao ? args.procedimento : proc.eventoNome || proc.nome);
             if (!igual) await schedNotify(`⚠️ ${dados.nome} pediu ${proc.nome} em ${diaBr(data)} às ${hora}, mas já tem ${ja.agenda_event?.name || 'um horário'} em ${diaBr(ja.start_date.slice(0, 10))} às ${ja.start_date.slice(11, 16)}. A Nati não mexeu: confira no Amigo.`, phone).catch(() => {});
             return igual ? { agendado: true, ja_estava_marcado: true, dia: diaBr(data), hora, ...(avaliacao ? { sinal_pendente: true } : {}) } : nao('ja_tem_agendamento');
         }
@@ -2554,7 +2555,7 @@ async function marcarHorarioParaIa(phone, args) {
             const quando = `${diaBr(data)} às ${hora}`;
             await queryD1('INSERT OR IGNORE INTO ia_agendamentos (attendance_id, lead_id, phone, data, hora, procedimento, profissional, nome) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
                 [String(criado.id), lead?.id || null, phone, data, hora, vaga.procedimento, vaga.profissional, dados.nome]);
-            await schedNotify(`📅 Nati agendou ${nomeNotif}: ${vaga.procedimento}, ${quando} (${vaga.profissional})${avaliacao ? ' 💰 SINAL PENDENTE, conferir o Pix' : ''}${encavalou ? ' ⚠️ encosta em outro atendimento, confira no Amigo' : ''}`, phone);
+            await schedNotify(`📅 Nati agendou ${nomeNotif}: ${vaga.procedimento}${proc.eventoNome ? ` (no Amigo: ${proc.eventoNome})` : ''}, ${quando} (${vaga.profissional})${avaliacao ? ' 💰 SINAL PENDENTE, conferir o Pix' : ''}${encavalou ? ' ⚠️ encosta em outro atendimento, confira no Amigo' : ''}`, phone);
             if (lead?.id) {
                 await queryD1(`INSERT INTO agendamentos_financeiro (lead_id, data_agendamento, nome_paciente, procedimento, unidade, origem, valor_primario, valor_secundario, status_pagamento, agendado_por, attendance_id)
                     VALUES (?, ?, ?, ?, ?, ?, '', '', 'Pendente', 'Nati (IA)', ?)`,
