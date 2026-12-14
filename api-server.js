@@ -33,7 +33,7 @@ import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade, regiaoIncompativel, mesmaRegiaoDoCorpo } from './media-match.js';
 import { bloqueioNoHorario, horaTexto } from './agenda-bloqueio.js';
 import { montarHistorico, periodoValido } from './agenda-historico.js';
-import { ehConsultaAvaliacao, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE } from './agenda-marcar.js';
+import { ehConsultaAvaliacao, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE } from './agenda-marcar.js';
 import { horariosLivres, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
@@ -2548,8 +2548,9 @@ async function agendamentoIaContexto(phone) {
         const rows = await queryD1(`SELECT data, hora, procedimento FROM ia_agendamentos WHERE phone IN (${v.map(() => '?').join(', ')}) AND data >= ? ORDER BY created_at DESC LIMIT 1`,
             [...v, new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })]);
         const a = rows && rows[0];
-        return a ? `\n\n[JÁ AGENDADO POR VOCÊ] ${a.procedimento}, ${diaBr(a.data)} às ${a.hora}, Taguatinga. Não marque de novo nem ofereça horários pra isso. Se no histórico você ainda não confirmou esse horário ao paciente, confirme agora.${ehConsultaAvaliacao(a.procedimento) ? " O sinal está pendente: se o Pix do sinal ainda não foi enviado nesta conversa, mande agora com enviar_pix (tipo sinal) e termine com QUALIFICADO_SILENCIO." : ""} Se ele quiser mudar ou cancelar, faça o handoff com QUALIFICADO_SILENCIO.` : '';
-    } catch (e) { return ''; }
+        if (!a) return { texto: '', avaliacao: false };
+        return { avaliacao: ehConsultaAvaliacao(a.procedimento), texto: `\n\n[JÁ AGENDADO POR VOCÊ] ${a.procedimento}, ${diaBr(a.data)} às ${a.hora}, Taguatinga. Não marque de novo nem ofereça horários pra isso. Se no histórico você ainda não confirmou esse horário ao paciente, confirme agora.${ehConsultaAvaliacao(a.procedimento) ? " O sinal está pendente: se o Pix do sinal ainda não foi enviado nesta conversa, mande agora com enviar_pix (tipo sinal) e termine com QUALIFICADO_SILENCIO." : ""} Se ele quiser mudar ou cancelar, faça o handoff com QUALIFICADO_SILENCIO.` };
+    } catch (e) { return { texto: '', avaliacao: false }; }
 }
 
 const AGENDA_TOOL_DECLARATION = {
@@ -3139,6 +3140,7 @@ async function callGeminiForWhatsappReply(phone) {
     const pixAtivo = !!(await getPixConfig());
     const agendaAtiva = await getWhatsappAiAgendaEnabled();
     const agendarAtivo = agendaAtiva && await getWhatsappAiAgendarEnabled();
+    const jaAgendado = agendarAtivo ? await agendamentoIaContexto(phone) : { texto: '', avaliacao: false };
     const valorRule = valorAntesDeAgendarRule({ temFerramentaPreco: precoAtivo, temFerramentaFoto: mediaEnabled, temFerramentaPix: pixAtivo });
     // DDD depois das regras de valor: vale sobre o "você é de Brasília ou região?" do contexto.
     const pixRule = pixAtivo ? whatsappAiPixRule({ sinalValor: CONSULTA_AVALIACAO.valor, abatimento: CONSULTA_AVALIACAO.abatimento }) : '';
@@ -3147,7 +3149,7 @@ async function callGeminiForWhatsappReply(phone) {
         // Fatos: no fim, pra pesar mais que os exemplos do contexto (ver ia-fatos.js).
         + WHATSAPP_AI_FATOS_RULE
         + (agendaAtiva ? WHATSAPP_AI_HORARIOS_RULE : '')
-        + (agendarAtivo ? WHATSAPP_AI_AGENDAR_RULE + await agendamentoIaContexto(phone) : '');
+        + (agendarAtivo ? WHATSAPP_AI_AGENDAR_RULE + WHATSAPP_AI_TAXA_RESERVA_RULE + jaAgendado.texto : '');
 
     const body = {
         systemInstruction: { parts: [{ text: systemPrompt }] },
@@ -3183,6 +3185,10 @@ async function callGeminiForWhatsappReply(phone) {
         if (fnCall.name === 'enviar_pix') {
             try {
                 if (pixPedido) return { enviado: true, aviso: 'O Pix já vai nesta resposta. Não chame de novo.' };
+                // A taxa de reserva só é cobrada com o horário já escolhido e marcado.
+                if (agendarAtivo && args.tipo === 'sinal' && !agendou?.sinal_pendente && !jaAgendado.avaliacao) {
+                    return { enviado: false, motivo: 'Ainda não há horário marcado: a taxa de reserva só é cobrada depois. Em Taguatinga, siga pra escolha do horário e agendar_horario. Em Planaltina, ou se a marcação falhou, faça o handoff (um minutinho pra ver os horários + QUALIFICADO_SILENCIO) SEM falar de Pix nem de taxa.' };
+                }
                 // Mesma conversa que o modelo está lendo (últimas mensagens, mais nova por último).
                 const msgs = (history || []).map(m => ({ out: m.role === 'model', texto: (m.parts || []).map(p => p.text || '').join(' ') }));
                 const doPaciente = [];

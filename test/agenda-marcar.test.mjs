@@ -1,6 +1,7 @@
 import test from 'node:test';
+import fs from 'node:fs';
 import assert from 'node:assert/strict';
-import { ehConsultaAvaliacao, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, foneCanonico } from '../agenda-marcar.js';
+import { WHATSAPP_AI_TAXA_RESERVA_RULE, ehConsultaAvaliacao, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, foneCanonico } from '../agenda-marcar.js';
 import { vagaExata, somarDias } from '../agenda-livre.js';
 
 const hoje = '2026-12-14';
@@ -69,4 +70,10 @@ test('consulta de avaliação: marca como Consulta Estética, com o sinal penden
     const base = { data: '2026-12-16', hora: '09:00', vaga, nome: 'Ana Lima', nascimento: '1994-07-15', phone: '5561977776666' };
     assert.match(montarAtendimento({ ...base, sinalPendente: true }).observation, /^SINAL PENDENTE.*NATI/);
     assert.doesNotMatch(montarAtendimento(base).observation, /SINAL/);
+});
+
+test('taxa de reserva: cobra só depois do horário, com remarcação e devolução', () => {
+    for (const re of [/a cobrança vem só DEPOIS/, /procura está alta/, /não paga de novo/, /devolve o valor/, /Nunca invente número de vagas/]) assert.match(WHATSAPP_AI_TAXA_RESERVA_RULE, re);
+    const api = fs.readFileSync(new URL('../api-server.js', import.meta.url), 'utf8');
+    assert.match(api, /args\.tipo === 'sinal' && !agendou\?\.sinal_pendente && !jaAgendado\.avaliacao/);
 });
