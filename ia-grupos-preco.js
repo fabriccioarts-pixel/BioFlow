@@ -45,6 +45,22 @@ export function respostaGrupoParaIa(tabela, pedido, { formatar, podeInformar }) 
     };
 }
 
+// Bioestimulador facial (decisão da clínica, 14/12/2026): o primeiro valor é sempre "a partir
+// de R$ 1.200". Antes a busca caía no item do Radiesse (R$ 2.200) ou variava a cada conversa.
+// Produto citado pelo nome segue a tabela; corpo não entra, porque o valor é do facial.
+export const BIOESTIMULADOR_A_PARTIR_DE = 1200;
+export function respostaBioestimuladorParaIa(pedido, { formatar }) {
+    const p = norm(pedido);
+    if (!/\bbio ?estimulador/.test(p) || /radiesse|elleva|sculptra|nctc|iprf|mescla|revive|regenerativ/.test(p)) return null;
+    if (/glute|bumbum|corpo|corpora|abdom|barriga|coxa|braco|perna|culote/.test(p)) return null;
+    return {
+        encontrado: true,
+        procedimento: 'Bioestimulador de colágeno facial',
+        valor: `a partir de ${formatar(BIOESTIMULADOR_A_PARTIR_DE)}`,
+        instrucao: 'Informe sempre com o "a partir de" e diga que o valor exato depende das áreas e da quantidade, que a profissional define com ele no atendimento. Não consulte nem cite o valor de um produto específico (ex.: Radiesse), a não ser que o paciente peça esse produto pelo nome. Não invente parcelamento nem desconto. Não troque por consulta de avaliação: siga pro agendamento do próprio bioestimulador.'
+    };
+}
+
 // Depilação a laser (Acruss): a tabela tem um item por região ("Laser Axilas") e os
 // pacotes em linhas próprias ("Laser Axilas — 5 sessões", "Laser Axilas — 10 sessões").
 // Sem isto, "depilação na axila" casava com o item genérico "Depilação a Laser"
