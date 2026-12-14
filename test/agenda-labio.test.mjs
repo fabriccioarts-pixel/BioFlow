@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ehLabio, LABIO, comDuracaoDoLabio, horariosLivres, vagaExata } from '../agenda-livre.js';
 import { montarHistorico } from '../agenda-historico.js';
-import { mesmoProcedimento } from '../agenda-marcar.js';
+import { mesmoProcedimento, protocoloTaxaLabio, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado } from '../agenda-marcar.js';
 
 const DEB = { id: 71736, name: 'Dra. Débora Neres de Oliveira Meneses' };
 const at = (id, dia, ini, fim, extra = {}) => ({ id, start_date: `${dia}T${ini}:00.000Z`, end_date: `${dia}T${fim}:00.000Z`, status: 'scheduled', user: DEB, agenda_event: { id: 182542, name: 'Avaliação Facial' }, patient: { id: 1, name: 'Ana' }, ...extra });
@@ -29,8 +29,17 @@ test('lábio marcado pela Nati segura as 2h', () => {
     assert.deepEqual([a.end_date, b.end_date], ['2026-12-18T10:00:00.000Z', '2026-12-18T14:30:00.000Z']);
 });
 
-test('aba Agendamentos mostra a observação e não pede Pix', () => {
+test('aba Agendamentos mostra a observação e pede pra conferir o Pix', () => {
     const [i] = montarHistorico({ atendimentos: [at(7, '2026-12-18', '08:00', '08:30')], daNati: [{ attendance_id: '7', procedimento: LABIO.nome, phone: '5561999998888' }] });
-    assert.deepEqual([i.procedimento, i.observacao, i.conferir_pix], ['Avaliação Facial', 'Preenchimento labial', false]);
+    assert.deepEqual([i.procedimento, i.observacao, i.conferir_pix], ['Avaliação Facial', 'Preenchimento labial', true]);
     assert.equal(mesmoProcedimento('Avaliação Facial', LABIO.eventoNome), true);
+});
+
+test('protocolo da taxa no lábio: abate do preenchimento, sem falar de consulta', () => {
+    const t = protocoloTaxaLabio(PROTOCOLO_TAXA_PADRAO);
+    assert.doesNotMatch(t, /consulta|avaliação/);
+    assert.match(t, /✅ \*Valor:\* R\$ 150,00\. Já faz parte/);
+    assert.match(t, /✅ \*Volta pra você:\* os R\$ 150,00 são 100% abatidos/);
+    assert.match(t, /24 horas antes e a gente devolve/);
+    assert.equal(protocoloJaEnviado(t, [t]), true);
 });

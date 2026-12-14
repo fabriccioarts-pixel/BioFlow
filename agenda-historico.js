@@ -34,8 +34,8 @@ export function montarHistorico({ atendimentos, daNati, doCrm }) {
             marcado_em: n?.created_at || null,
             // Entrou no Amigo com outro nome (lábio = Avaliação Facial): diz o que é de verdade.
             observacao: n?.procedimento === LABIO.nome && a.agenda_event?.name === LABIO.eventoNome ? n.procedimento : '',
-            // Avaliação marcada pela Nati sai com a taxa por conferir (o Amigo não mostra isso).
-            conferir_pix: !!n && /avalia/i.test(n.procedimento || '') && !['canceled', 'rescheduled', 'done', 'missed'].includes(st)
+            // Avaliação e lábio marcados pela Nati saem com a taxa por conferir (o Amigo não mostra isso).
+            conferir_pix: !!n && (n.procedimento === LABIO.nome || /avalia/i.test(n.procedimento || '')) && !['canceled', 'rescheduled', 'done', 'missed'].includes(st)
         });
     }
     // Marcado pela Nati e que não está mais no Amigo: continua no histórico.

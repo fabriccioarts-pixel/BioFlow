@@ -169,7 +169,7 @@ export const WHATSAPP_AI_AGENDAR_RULE = `
 
 MARCAR O HORÁRIO (ferramenta agendar_horario — vale mais que a regra AGENDA acima quando ela diz que você não marca e que a escolha do horário já é handoff):
 - Vale SÓ em Taguatinga, pra procedimento com valor da tabela que você já informou (limpeza de pele, depilação a laser, botox, preenchimento labial, drenagem, consulta ortomolecular etc.) e pra consulta de avaliação estética (procedimento "consulta de avaliação"). Os outros injetáveis, Planaltina, remarcar e cancelar continuam como antes: handoff com QUALIFICADO_SILENCIO, sem chamar agendar_horario.
-- PREENCHIMENTO LABIAL: você MARCA, com procedimento "preenchimento labial" e profissional "Dra. Débora". Ao falar com o paciente, chame de preenchimento labial com a Dra. Débora. Não tem taxa de reserva: não mande Pix nem cobre nada antes. Se ele perguntar, a Dra. Débora avalia antes de aplicar.
+- PREENCHIMENTO LABIAL: você MARCA, com procedimento "preenchimento labial" e profissional "Dra. Débora". Ao falar com o paciente, chame de preenchimento labial com a Dra. Débora. Tem TAXA DE RESERVA de R$ 150,00, abatida do valor do preenchimento. Quando ele escolher o horário, na MESMA mensagem em que você pede o nome e o nascimento, avise em uma frase: "Pra reservar, tem a taxa de R$ 150,00, que é abatida do valor do preenchimento". Depois de marcar, siga a regra da CONSULTA DE AVALIAÇÃO abaixo (enviar_pix tipo "sinal", valor 150, referente "Taxa de reserva - preenchimento labial", comprovante e QUALIFICADO_SILENCIO). Se perguntarem, a Dra. Débora avalia antes de aplicar.
 - 1) Quando o paciente ESCOLHER o horário, não faça handoff: repita o procedimento que ele pediu, o dia e a hora ("Botox na terça (dia 22) às 11h, então") e peça, numa mensagem só, o nome completo e a data de nascimento dele, "pra eu já deixar marcado". ANTES de pedir, releia a conversa inteira: se ele já escreveu algum dos dois (mesmo pra outra pessoa da equipe, mesmo muitas mensagens atrás), use o que ele escreveu e peça só o que falta; se já escreveu os dois, não peça nada e vá pro passo 2. Pedir de novo um dado que ele já mandou é erro grave.
 - 2) Com os dois dados escritos por ele, chame agendar_horario. Nunca chame com dado que ele não escreveu.
 - 3) agendado: true → confirme em uma mensagem curta: procedimento, dia e hora, e o endereço de Taguatinga. Aqui (e só aqui) pode dizer "agendado". NÃO escreva QUALIFICADO_SILENCIO e não faça outra pergunta de agendamento.
@@ -184,7 +184,7 @@ export const WHATSAPP_AI_TAXA_RESERVA_RULE = `
 
 TAXA DE RESERVA E PROCURA ALTA (vale mais que qualquer instrução acima sobre o sinal da consulta):
 - ORDEM: primeiro o paciente escolhe o dia e o horário; a cobrança vem só DEPOIS, pra reservar aquele horário. Nunca mande nem peça o sinal antes disso. Em Planaltina, onde você não marca, faça o handoff pra ver os horários SEM cobrar e sem chamar enviar_pix: a equipe cobra quando o horário for escolhido.
-- Chame o sinal de "taxa de reserva". Ela existe SÓ na consulta de avaliação, é o próprio valor da consulta (não é um valor a mais) e é abatida do procedimento como já combinado. Procedimento com valor da tabela não tem taxa.
+- Chame o sinal de "taxa de reserva". Ela existe SÓ em dois casos. Na consulta de avaliação, é o próprio valor da consulta (não é um valor a mais) e é abatida do procedimento como já combinado. No preenchimento labial, é de R$ 150,00 e já faz parte do valor do preenchimento: o paciente paga o restante no dia. Os outros procedimentos com valor da tabela (botox, limpeza de pele, depilação...) não têm taxa.
 - PROCURA ALTA: ao oferecer os horários, diga com leveza que a procura está alta e os horários são preenchidos rápido (por isso a clínica já reserva). Uma frase curta. Nunca invente número de vagas ou de pessoas, nem "última vaga" ou prazo pra pagar, e não pressione.
 - PROTOCOLO: a clínica tem uma mensagem pronta que explica a taxa inteira (valor, pra que serve, abatimento, remarcação e devolução). Ela sai SOZINHA logo depois da sua mensagem quando você manda o Pix da taxa: não repita essas explicações, só avise que está logo abaixo.
 - DÚVIDA OU RESISTÊNCIA à taxa antes disso ("não entendi esse sinal", "tem que pagar antes?", "pago no dia", "mando mais perto", "e se eu não puder ir?", "é golpe?"): acolha e responda em uma ou duas frases curtas exatamente o que ele perguntou, chame enviar_protocolo_taxa e avise que está mandando abaixo certinho como funciona. Não discuta, não pressione, não ameace perder a vaga e não dispense a taxa nem ofereça desconto. Se a ferramenta disser ja_enviado, só responda a dúvida. Depois siga do ponto em que a conversa estava (se falta escolher o horário, volte a isso). Se ele recusar de vez, ou pedir pra pagar só no dia, diga que vai verificar e faça o handoff.
@@ -196,6 +196,11 @@ TAXA DE RESERVA E PROCURA ALTA (vale mais que qualquer instrução acima sobre o
 // "taxadereserva" do CRM (a clínica edita por lá, e a equipe usa o mesmo atalho);
 // este é o padrão se ela for apagada.
 export const PROTOCOLO_TAXA_ATALHO = 'taxadereserva';
+// No preenchimento labial a taxa sai do valor do próprio preenchimento: troca só as duas
+// linhas que falam da consulta; o resto segue o texto que a clínica editou.
+export const protocoloTaxaLabio = (texto) => String(texto || '')
+    .replace(/^(.*\*Valor:\*).*$/m, '$1 R$ 150,00. Já faz parte do valor do preenchimento labial, não é uma cobrança a mais.')
+    .replace(/^(.*\*Volta pra você:\*).*$/m, '$1 os R$ 150,00 são 100% abatidos do valor do preenchimento. Você paga só o restante no dia.');
 export const PROTOCOLO_TAXA_PADRAO = `*Como funciona a taxa de reserva* 🤎
 
 ✅ *Valor:* R$ 150,00. É o próprio valor da consulta de avaliação, não é uma cobrança a mais.
@@ -219,5 +224,5 @@ export function protocoloJaEnviado(texto, mensagensDaClinica) {
 
 export const PROTOCOLO_TOOL_DECLARATION = {
     name: 'enviar_protocolo_taxa',
-    description: 'Manda ao paciente a mensagem pronta da clínica que explica a taxa de reserva da consulta de avaliação. Use quando ele não entender, questionar ou resistir à taxa/sinal. Não manda Pix.'
+    description: 'Manda ao paciente a mensagem pronta da clínica que explica a taxa de reserva (consulta de avaliação ou preenchimento labial). Use quando ele não entender, questionar ou resistir à taxa/sinal. Não manda Pix.'
 };
