@@ -114,7 +114,8 @@ export function acharProcedimento(historico, pedido) {
     return { nome: avaliacao ? 'Consulta de avaliação' : ev.nome, eventId: avaliacao ? eventos.get('consulta estetica')?.id || null : ev.id, profissionais, precisaLaser: /depilacao/.test(chaves[0]) };
 }
 
-function livresNoDia({ data, prof, historico, doDia, horario, agoraMin, precisaLaser }) {
+// exato: testa só aquele minuto (a equipe combina horários como 11h20, fora da grade de 30).
+function livresNoDia({ data, prof, historico, doDia, horario, agoraMin, precisaLaser, exato = null }) {
     const dow = diaDaSemana(data), nome = norm(prof.nome);
     if (FORA_DE_TAGUATINGA.some(f => f.nome.test(nome) && f.dias.includes(dow))) return [];
     const datas = new Set(historico.filter(a => a.user?.name === prof.nome && !ehBloqueio(a)).map(a => a.start_date.slice(0, 10)).filter(d => diaDaSemana(d) === dow));
@@ -136,7 +137,8 @@ function livresNoDia({ data, prof, historico, doDia, horario, agoraMin, precisaL
         .filter(([i, f]) => i != null && f != null);
     ocupados.push(ALMOCO);
     const livres = [];
-    for (let t = paraMin(horario.abre); t + prof.duracao <= fecha; t += 30) {
+    const abre = paraMin(horario.abre);
+    for (let t = exato ?? abre; t >= abre && t + prof.duracao <= fecha; t += exato == null ? 30 : Infinity) {
         if (agoraMin != null && t < agoraMin + ANTECEDENCIA_MIN) continue;
         if (!ocupados.some(([i, f]) => t < f && t + prof.duracao > i)) livres.push(t);
     }
@@ -185,6 +187,8 @@ export function horariosLivres({ historico, futuros, procedimento, periodo, data
     const limite = somarDias(hoje, HORIZONTE_DIAS);
     const pedida = /^\d{4}-\d{2}-\d{2}$/.test(String(data || '')) && !Number.isNaN(Date.parse(data)) && data >= hoje ? data : null;
     const nomeDoDia = (d) => `${d === hoje ? 'hoje, ' : d === somarDias(hoje, 1) ? 'amanhã, ' : ''}${DIAS[diaDaSemana(d)]}, ${d.slice(8)}/${d.slice(5, 7)}`;
+    // Longe demais: a agenda ainda não tem as folgas e viagens lançadas. Não é "sem vaga".
+    if (pedida && pedida > limite) return { encontrado: false, motivo: 'data_alem_da_agenda' };
     const opcoes = [];
     for (let d = pedida || hoje; d <= limite && opcoes.length < maxDias; d = somarDias(d, 1)) {
         const horarios = resumir(noDia(d), per);
@@ -212,7 +216,7 @@ export function vagaExata({ historico, futuros, procedimento, data, hora, hoje, 
     if (!diaAberto(data, h, doDia)) return null;
     for (const prof of proc.profissionais) {
         if (!prof.id) continue;
-        const livres = livresNoDia({ data, prof, historico, doDia, horario: h, agoraMin: data === hoje ? agoraMin : null, precisaLaser: proc.precisaLaser });
+        const livres = livresNoDia({ data, prof, historico, doDia, horario: h, agoraMin: data === hoje ? agoraMin : null, precisaLaser: proc.precisaLaser, exato: paraMin(hora) });
         if (livres.includes(paraMin(hora))) return { procedimento: proc.nome, eventId: proc.eventId, userId: prof.id, profissional: prof.nome, duracao: prof.duracao };
     }
     return null;
