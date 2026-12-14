@@ -36,7 +36,7 @@ import { montarHistorico, periodoValido } from './agenda-historico.js';
 import { WHATSAPP_AI_COMBINAR_RULE, protocoloTaxaLabio, semMarcaNati, telefoneAmigo, mesmoPrimeiroNome, quemAtende, ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE, PROTOCOLO_TOOL_DECLARATION, PROTOCOLO_TAXA_ATALHO, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado } from './agenda-marcar.js';
 import { comAusencias, ehInjetavelDaEnfermagem, vagaParaEquipe, combinadosComoAgenda, vagasDoAmigo, comDuracaoDoLabio, ehLabio, LABIO, acharProcedimento, horariosLivres, motivoSemVaga, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
 import { regraDddParaIa } from './ddd-regiao.js';
-import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
+import { respostaBioestimuladorParaIa, respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
 import { gerarPixCopiaECola, normalizarChavePix, montarPedidoPixWhatsapp } from './pix.js';
 import { PIX_TOOL_DECLARATION, whatsappAiPixRule, validarPixDaIa, valoresPermitidos, valorDoPixNoHistorico } from './ia-pix.js';
@@ -3035,6 +3035,8 @@ async function consultarPrecoParaIa(procedimento) {
     // "quanto custa o botox?" sem região: as opções principais com valor (ver ia-grupos-preco.js).
     const grupo = respostaGrupoParaIa(tabela, procedimento, soro);
     if (grupo) return grupo;
+    const bio = respostaBioestimuladorParaIa(procedimento, soro);
+    if (bio) return bio;
     const depilacao = respostaDepilacaoParaIa(tabela, procedimento, soro);
     if (depilacao) return depilacao;
     const busca = buscarPrecoNaTabela(tabela, procedimento);
