@@ -20,6 +20,7 @@ import { montarPrompt as perfilMontarPrompt, validarPerfil, perfilSemResposta, r
 import { AGENTES, ETAPAS, ETAPAS_QUE_O_AGENTE_MOVE, TELAS, FERRAMENTAS as AGENTE_FERRAMENTAS, limparFiltros, leadPassaFiltro, descreverFiltros, validarTemplate, componentesDoTemplate, parseTags as agenteParseTags, promptDoAgente } from './agente-gestor.js';
 import { respostaPrecoParaIa, valorAntesDeAgendarRule, separarHandoff, formatarReais, podeInformarValor, CONSULTA_AVALIACAO } from './ia-valor.js';
 import { ehPedidoDeSoro, ehPedidoDeInjetavel, respostaSoroterapiaParaIa, foraDeLinha } from './ia-soroterapia.js';
+import { lerJsonDaIa, recuoAposErro } from './ia-json.js';
 import { iaRelClassificar, iaRelTs, IA_REL_ORDEM } from './ia-relatorio.js';
 import { pediuParaParar } from './followup-optout.js';
 import { pediuExclusaoDeDados, RESPOSTA_PEDIDO_EXCLUSAO } from './pedido-exclusao.js';
@@ -3517,7 +3518,9 @@ async function copilotTranscript(phone, limit = 20) {
         .join('\n');
 }
 
-async function callGeminiCopilot(systemPrompt, userText) {
+// cru: devolve o texto como veio. Obrigatório pra quem espera JSON — o
+// normalizeAiReply transforma array em texto de balões e estraga a leitura.
+async function callGeminiCopilot(systemPrompt, userText, { cru = false, maxTokens = 2048 } = {}) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) throw new Error('GEMINI_API_KEY não configurada no servidor.');
     const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${COPILOT_MODEL}:generateContent`, {
@@ -3532,7 +3535,7 @@ async function callGeminiCopilot(systemPrompt, userText) {
             // INVALID_ARGUMENT.
             generationConfig: {
                 temperature: 0.6,
-                maxOutputTokens: 2048
+                maxOutputTokens: maxTokens
             }
         })
     });
@@ -3543,7 +3546,7 @@ async function callGeminiCopilot(systemPrompt, userText) {
     if (!text && candidate?.finishReason && candidate.finishReason !== 'STOP') {
         throw new Error(`Gemini interrompeu a resposta (${candidate.finishReason})`);
     }
-    return normalizeAiReply(text);
+    return cru ? text : normalizeAiReply(text);
 }
 
 // true = pode seguir; false = já respondeu 429.
@@ -15161,10 +15164,10 @@ async function opportunitiesTick(opts = {}) {
         } catch (e) {}
     }
 
-    const stampLastRun = () => queryD1(
+    const stampLastRun = (recuoMs = 0) => queryD1(
         "INSERT INTO crm_settings (key, value) VALUES ('opps_last_run', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        [flowDbTime()]
-    ).catch(() => {});
+        [flowDbTime(recuoMs)]
+    );
 
     // ---- Camada 1: peneira SQL barata (1 SELECT, ~60 linhas) ----
     const cutoffRecent = flowDbTime(-(cfg.gap_min_horas || 2) * 3600000);
@@ -15217,10 +15220,8 @@ async function opportunitiesTick(opts = {}) {
     if (!promissores.length) { await stampLastRun(); return dbg; }
 
     // ---- Camada 2: 1 chamada Gemini flash pra o lote inteiro ----
-    const contexto = await getWhatsappAiContext();
-    const sys = `${contexto}
-
-Você é um analista de vendas. Vou te passar VÁRIAS conversas de WhatsApp entre a clínica e leads. Para CADA conversa, decida se AGORA existe uma oportunidade de venda real que a equipe está deixando passar: o lead demonstrou intenção clara (perguntou preço, quis agendar, pediu horário, disse que quer fazer o procedimento, etc.) e a clínica NÃO deu um encaminhamento adequado — ficou sem resposta, ou respondeu de forma genérica/incompleta.
+    // Sem o contexto da Nati (~14 mil tokens): pra julgar intenção bastam as conversas.
+    const sys = `Você é um analista de vendas da Natuclinic, clínica de estética, nutrição e saúde em Brasília-DF. Vou te passar VÁRIAS conversas de WhatsApp entre a clínica e leads. Para CADA conversa, decida se AGORA existe uma oportunidade de venda real que a equipe está deixando passar: o lead demonstrou intenção clara (perguntou preço, quis agendar, pediu horário, disse que quer fazer o procedimento, etc.) e a clínica NÃO deu um encaminhamento adequado — ficou sem resposta, ou respondeu de forma genérica/incompleta.
 
 Responda SOMENTE com um array JSON, sem nenhum texto antes ou depois, no formato:
 [{"i": <número da conversa>, "oportunidade": true|false, "motivo": "<no máximo 1 linha, direto>", "proximo_passo": "<no máximo 1 linha, ação concreta pro atendente>"}]
@@ -15231,14 +15232,18 @@ Seja RIGOROSO: se a conversa já foi bem encaminhada, se o lead só agradeceu/de
         `### CONVERSA ${idx + 1} (lead: ${p.lead.nome || 'sem nome'})\n${p.transcript}`
     ).join('\n\n');
 
+    // Registra a tentativa ANTES de gastar IA: se der erro (ou a função morrer no
+    // meio), a próxima é daqui a 1h, nunca no minuto seguinte. Se nem isso gravar,
+    // o erro sobe e a IA não é chamada.
+    await stampLastRun(recuoAposErro(cfg.intervalo_horas));
+
     let veredito = [];
     try {
-        const raw = await callGeminiCopilot(sys, userText);
-        const m = String(raw || '').match(/\[[\s\S]*\]/);
-        if (m) veredito = JSON.parse(m[0]);
+        veredito = lerJsonDaIa(await callGeminiCopilot(sys, userText, { cru: true, maxTokens: 8192 }), 'array');
     } catch (e) {
         console.error('opps: leitura da IA falhou:', e.message);
-        return dbg; // NÃO carimba opps_last_run — tenta de novo no próximo tick
+        dbg.erro = e.message;
+        return dbg; // já registrado acima: tenta de novo em 1h
     }
     dbg.analisados = promissores.length;
 
@@ -15355,10 +15360,10 @@ async function aiInsightsTick(opts = {}) {
         } catch (e) {}
     }
 
-    const stampLastRun = () => queryD1(
+    const stampLastRun = (recuoMs = 0) => queryD1(
         "INSERT INTO crm_settings (key, value) VALUES ('ai_insights_last_run', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        [flowDbTime()]
-    ).catch(() => {});
+        [flowDbTime(recuoMs)]
+    );
 
     // ---- Amostra: leads parados/perdidos mais recentes (1 SELECT) ----
     const cutoffOld = flowDbTime(-(cfg.idade_max_dias || 45) * 86400000);
@@ -15400,14 +15405,15 @@ Regras: cada item das listas em no máximo 1 linha direta; no máximo 5 itens po
         `### CONVERSA ${idx + 1} (lead: ${t.lead.nome || 'sem nome'})\n${t.transcript}`
     ).join('\n\n');
 
+    // Registra a tentativa antes de gastar IA (mesmo motivo do detector de oportunidades).
+    await stampLastRun(recuoAposErro(cfg.intervalo_horas));
+
     let digest = null;
     try {
-        const raw = await callGeminiCopilot(sys, userText);
-        const m = String(raw || '').match(/\{[\s\S]*\}/);
-        if (m) digest = JSON.parse(m[0]);
+        digest = lerJsonDaIa(await callGeminiCopilot(sys, userText, { cru: true, maxTokens: 8192 }));
     } catch (e) {
         console.error('ai-insights: geração do digest falhou:', e.message);
-        return dbg; // não carimba last_run — tenta de novo no próximo tick
+        return dbg; // já registrado acima: tenta de novo em 1h
     }
     if (!digest) { return dbg; }
 
