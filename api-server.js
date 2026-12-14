@@ -33,7 +33,7 @@ import { separarEsperando } from './conversas-esperando.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade, regiaoIncompativel, mesmaRegiaoDoCorpo } from './media-match.js';
 import { bloqueioNoHorario, horaTexto } from './agenda-bloqueio.js';
 import { montarHistorico, periodoValido } from './agenda-historico.js';
-import { ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE } from './agenda-marcar.js';
+import { ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE, PROTOCOLO_TOOL_DECLARATION, PROTOCOLO_TAXA_ATALHO, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado } from './agenda-marcar.js';
 import { acharProcedimento, horariosLivres, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
@@ -3177,7 +3177,7 @@ async function callGeminiForWhatsappReply(phone) {
         ...(precoAtivo ? [PRECO_TOOL_DECLARATION] : []),
         ...(pixAtivo ? [PIX_TOOL_DECLARATION] : []),
         ...(agendaAtiva ? [HORARIOS_TOOL_DECLARATION] : []),
-        ...(agendarAtivo ? [AGENDAR_TOOL_DECLARATION] : [])
+        ...(agendarAtivo ? [AGENDAR_TOOL_DECLARATION, PROTOCOLO_TOOL_DECLARATION] : [])
     ] }];
 
     const call = async (b) => {
@@ -3194,6 +3194,16 @@ async function callGeminiForWhatsappReply(phone) {
     // Roda UMA ferramenta e devolve o que o modelo recebe de volta.
     let mediaId = null;
     let pixPedido = null;
+    // Protocolo da taxa de reserva: sai depois do texto e antes do Pix.
+    let protocoloTaxa = null;
+    const pedirProtocolo = async () => {
+        if (protocoloTaxa) return { enviado: true };
+        const texto = await getProtocoloTaxa();
+        const daClinica = (history || []).filter(m => m.role === 'model').map(m => (m.parts || []).map(p => p.text || '').join(' '));
+        if (protocoloJaEnviado(texto, daClinica)) return { enviado: false, ja_enviado: true, motivo: 'A explicação da taxa já foi enviada nesta conversa. Só responda a dúvida, sem dizer que mandou de novo.' };
+        protocoloTaxa = texto;
+        return { enviado: true, aviso: 'A explicação completa vai logo depois da sua mensagem. Não repita o conteúdo dela.' };
+    };
     let agendou = null;
     const rodarFerramenta = async (fnCall) => {
         const args = fnCall.args || {};
@@ -3214,7 +3224,10 @@ async function callGeminiForWhatsappReply(phone) {
                 const r = validarPixDaIa({ valor: args.valor, textosPaciente: doPaciente, mensagensDaClinica: daClinica.filter(m => !m.startsWith('💠')), permitidos, pixRecentes, tipo: args.tipo === 'sinal' ? 'sinal' : 'pagamento', sinalValor: CONSULTA_AVALIACAO.valor });
                 if (!r.ok) return { enviado: false, motivo: r.motivo, ...(r.ja_enviado ? { ja_enviado: true } : {}) };
                 pixPedido = { valor: r.valor, item: String(args.referente || '').slice(0, 60) || (args.tipo === 'sinal' ? 'Sinal da consulta de avaliação' : 'Atendimento Natuclinic') };
-                return { enviado: true, valor: r.valor, aviso: 'O cartão do Pix vai logo depois da sua mensagem. Escreva só o aviso curto de como pagar.' };
+                const comProtocolo = agendarAtivo && args.tipo === 'sinal' && (await pedirProtocolo()).enviado;
+                return { enviado: true, valor: r.valor, aviso: comProtocolo
+                    ? 'Logo depois da sua mensagem vão a explicação da taxa de reserva e o cartão do Pix. Confirme o horário, avise que os dois estão abaixo e peça o comprovante, sem repetir a explicação.'
+                    : 'O cartão do Pix vai logo depois da sua mensagem. Escreva só o aviso curto de como pagar.' };
             } catch (e) {
                 return { enviado: false, motivo: 'Não foi possível gerar o Pix agora. Diga que já envia o Pix em seguida e peça só um instante (não diga que a equipe vai enviar).' };
             }
@@ -3230,6 +3243,7 @@ async function callGeminiForWhatsappReply(phone) {
                 return { encontrado: false, motivo: 'erro' };
             }
         }
+        if (fnCall.name === 'enviar_protocolo_taxa' && agendarAtivo) return pedirProtocolo();
         if (fnCall.name === 'agendar_horario' && agendarAtivo) {
             if (agendou) return agendou;
             try {
@@ -3285,7 +3299,7 @@ async function callGeminiForWhatsappReply(phone) {
         if (!fnParts.length || rodada >= AI_MAX_TOOL_ROUNDS) {
             const text = parts.map(p => p.text || '').join('').trim()
                 || (agendou ? `Prontinho, ficou agendado: ${agendou.dia} às ${agendou.hora}, na unidade de Taguatinga 😊` : '');
-            return { text: normalizeAiReply(text), mediaId, pixPedido };
+            return { text: normalizeAiReply(text), mediaId, pixPedido, protocoloTaxa };
         }
         const respostas = [];
         for (const p of fnParts) {
@@ -4312,6 +4326,22 @@ async function iaRespostasAtrasadasTick() {
     return { enviadas: minhas.length };
 }
 
+async function getProtocoloTaxa() {
+    try {
+        const r = await queryD1('SELECT content FROM wa_quick_replies WHERE shortcut IN (?, ?) LIMIT 1', [PROTOCOLO_TAXA_ATALHO, '/' + PROTOCOLO_TAXA_ATALHO]);
+        return String(r?.[0]?.content || '').trim() || PROTOCOLO_TAXA_PADRAO;
+    } catch (e) { return PROTOCOLO_TAXA_PADRAO; }
+}
+
+// Uma mensagem só (não passa pela quebra em balões). Falha aqui não segura o Pix.
+async function enviarProtocoloTaxa(phone, texto) {
+    if (!texto) return;
+    try {
+        await new Promise(r => setTimeout(r, 1500));
+        await sendWhatsappTextInternal(phone, texto);
+    } catch (e) { console.error('IA: falha ao mandar o protocolo da taxa:', e.message); }
+}
+
 async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs = null) {
     let estadoToken = null; // "Nati está digitando…" no chat (ver iaEstadoMarcar)
     try {
@@ -4361,7 +4391,7 @@ async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs
         // Meta etc.), desiste na hora — a invocação da mensagem mais nova cuida.
         if (await aiReplySupersededBy(phone, incomingWamid, triggerTs)) return;
 
-        const { text: replyText, mediaId, pixPedido } = await callGeminiForWhatsappReply(phone);
+        const { text: replyText, mediaId, pixPedido, protocoloTaxa } = await callGeminiForWhatsappReply(phone);
         if (!replyText) return;
 
         // A chamada ao Gemini acima já deu tempo de uma mensagem-irmã da mesma
@@ -4380,6 +4410,7 @@ async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs
                     () => aiReplySupersededBy(phone, incomingWamid, triggerTs));
                 // Chegou mensagem nova no meio: a execução dela decide o handoff já lendo tudo.
                 if (!enviou) return;
+                await enviarProtocoloTaxa(phone, protocoloTaxa);
                 if (pixPedido) {
                     try { await sendWhatsappPixInternal(phone, pixPedido, 'ia'); }
                     catch (e) { console.error('IA: falha ao mandar o Pix:', e.message); }
@@ -4441,6 +4472,7 @@ async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs
         // mensagem nova e outra execução assumiu), a foto vai junto com a resposta
         // de quem assumiu — mandar aqui também era o que duplicava a imagem.
         // Cobrança Pix pedida pela IA (já validada em rodarFerramenta): depois do texto.
+        if (textoCompleto) await enviarProtocoloTaxa(phone, protocoloTaxa);
         if (pixPedido && textoCompleto) {
             try { await sendWhatsappPixInternal(phone, pixPedido, 'ia'); }
             catch (e) { console.error('IA: falha ao mandar o Pix:', e.message); }
