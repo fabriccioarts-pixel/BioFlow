@@ -73,3 +73,9 @@ test('sugestão de assunto não confunde dor com dormir; ícone vem da forma do 
     assert.deepEqual(sugerir(l, 'dor').assuntos.map(a => a.id), ['dor']);
     assert.deepEqual(['Vitamina B12 Gotas', 'Maca Peruana em pó 120g', 'Zinco 60 capsulas.', 'Curcum Alivia'].map(nome => iconeDoItem(prepararItem({ nome }))), ['fa-bottle-droplet', 'fa-jar', 'fa-capsules', 'fa-hand-holding-medical']);
 });
+
+test('busca não lê o campo Cuidados: "pressão alta" não traz o que a pessoa deve evitar', () => {
+    const l = [prepararItem({ nome: 'Fab Energético', ficha: { indicacao: 'Bebida energética', cuidados: 'Evitar em quem tem pressão alta' } })];
+    assert.equal(buscar(l, 'pressao alta').length, 0);
+    assert.equal(buscar(l, 'bebida').length, 1);
+});

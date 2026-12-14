@@ -1,6 +1,6 @@
 // Aba "Suplementos": vitrine com busca em cima da tabela de preços. A lógica da busca está em
 // suplementos-busca.js. A ficha (para que serve, composição...) é preenchida pelo administrador.
-import { ASSUNTOS, assuntoPrincipal, buscar, faixas, iconeDoItem, nomeVitrine, norm, prepararItem, sugerir, termosDaBusca, textoDaLista, totalDaLista } from './suplementos-busca.js?v=3';
+import { ASSUNTOS, assuntoPrincipal, buscar, faixas, iconeDoItem, nomeVitrine, norm, prepararItem, sugerir, termosDaBusca, textoDaLista, totalDaLista } from './suplementos-busca.js?v=4';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -90,7 +90,7 @@ function palco(i, preguicosa = true) {
 // Quando a busca bateu no texto da ficha, mostra o pedaço que bateu.
 function trechoAchado(i, termos) {
     if (!termos.length || termos.every(t => i._p.some(p => p.startsWith(t)))) return '';
-    for (const c of ['indicacao', 'composicao', 'cuidados', 'uso']) {
+    for (const c of ['indicacao', 'composicao', 'uso']) {
         const palavras = (i.ficha?.[c] || '').split(' ');
         const k = palavras.findIndex(p => norm(p).split(' ').some(n => termos.some(t => t.length >= 3 && n.startsWith(t))));
         if (k >= 0) return `${k > 3 ? '…' : ''}${palavras.slice(Math.max(0, k - 3), k + 8).join(' ')}${k + 8 < palavras.length ? '…' : ''}`;
