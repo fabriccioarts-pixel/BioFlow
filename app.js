@@ -9786,6 +9786,8 @@ async function openWhatsappAiSettingsModal() {
         if (visionEl) visionEl.checked = toggleJson.vision !== false;
         if (audioEl) audioEl.checked = toggleJson.audio !== false;
         if (mediaEl) mediaEl.checked = !!toggleJson.media;            // desliga por padrão
+        const agendaEl = document.getElementById('whatsapp-ai-agenda');
+        if (agendaEl) agendaEl.checked = !!toggleJson.agenda;         // desliga por padrão
         renderRetomadaTemplateSelect(toggleJson.retornoTemplate || '', 'whatsapp-ai-retorno-template');
 
         try {
@@ -9822,6 +9824,7 @@ async function saveWhatsappAiSettings() {
     const vision = !!(document.getElementById('whatsapp-ai-vision') || {}).checked;
     const audio = !!(document.getElementById('whatsapp-ai-audio') || {}).checked;
     const media = !!(document.getElementById('whatsapp-ai-media') || {}).checked;
+    const agenda = !!(document.getElementById('whatsapp-ai-agenda') || {}).checked;
     const retornoTemplate = (document.getElementById('whatsapp-ai-retorno-template') || {}).value || '';
     const oppsAtivo = !!(document.getElementById('opps-ativo') || {}).checked;
     const oppsIntervalo = parseInt((document.getElementById('opps-intervalo') || {}).value, 10) || 8;
@@ -9837,7 +9840,7 @@ async function saveWhatsappAiSettings() {
             fetch('/api/settings/whatsapp-ai', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ enabled, delaySeconds, mode, human, typing, vision, audio, media, retornoTemplate })
+                body: JSON.stringify({ enabled, delaySeconds, mode, human, typing, vision, audio, media, agenda, retornoTemplate })
             }),
             fetch('/api/settings/whatsapp-ai-context', {
                 method: 'PUT',
