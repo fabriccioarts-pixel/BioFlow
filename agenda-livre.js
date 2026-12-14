@@ -97,6 +97,8 @@ export function acharProcedimento(historico, pedido) {
         chaves = nomes.filter(k => { const p = palavras(k); return tokens.every(t => p.includes(t)); });
         // "limpeza de pele profunda" -> "Limpeza de Pele" (só nomes com 2+ palavras)
         if (!chaves.length) chaves = nomes.filter(k => { const p = palavras(k); return p.length > 1 && p.every(t => tokens.includes(t)); });
+        // "toxina botulínica", "botox na testa" -> "Botox"
+        if (!chaves.length && /\bbotox\b|\btoxina\b/.test(alvo) && !/capilar/.test(alvo) && eventos.has('botox')) chaves = ['botox'];
         if (chaves.length > 1) return { motivo: 'ambiguo', opcoes: chaves.map(k => eventos.get(k).nome) };
     }
     if (!chaves.length) return { motivo: 'nao_encontrado' };

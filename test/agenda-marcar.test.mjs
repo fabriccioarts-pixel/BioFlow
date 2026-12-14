@@ -1,7 +1,7 @@
 import test from 'node:test';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
-import { WHATSAPP_AI_TAXA_RESERVA_RULE, ehConsultaAvaliacao, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, foneCanonico } from '../agenda-marcar.js';
+import { mesmoProcedimento, procedimentoFoiFalado, WHATSAPP_AI_TAXA_RESERVA_RULE, ehConsultaAvaliacao, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, foneCanonico } from '../agenda-marcar.js';
 import { vagaExata, somarDias } from '../agenda-livre.js';
 
 const hoje = '2026-12-14';
@@ -76,4 +76,20 @@ test('taxa de reserva: cobra só depois do horário, com remarcação e devoluç
     for (const re of [/a cobrança vem só DEPOIS/, /procura está alta/, /até 24 horas antes do horário que não paga de novo/, /devolve o valor/, /Nunca invente número de vagas/]) assert.match(WHATSAPP_AI_TAXA_RESERVA_RULE, re);
     const api = fs.readFileSync(new URL('../api-server.js', import.meta.url), 'utf8');
     assert.match(api, /args\.tipo === 'sinal' && !agendou\?\.sinal_pendente && !jaAgendado\.avaliacao/);
+});
+
+test('só marca o procedimento da conversa (caso real: pediu botox, saiu limpeza de pele)', () => {
+    const conversa = ['Quero agendar um botox', 'A linha horizontal da testa', 'suaviza e deixa a pele mais lisinha'];
+    assert.equal(procedimentoFoiFalado('limpeza de pele', conversa), false);
+    assert.equal(procedimentoFoiFalado('Botox', conversa), true);
+    assert.equal(procedimentoFoiFalado('toxina botulínica', conversa), true);
+    assert.equal(procedimentoFoiFalado('Depilação a Laser', ['quero depilar a axila']), true);
+    assert.equal(procedimentoFoiFalado('Consulta Ortomolecular', ['quero uma consulta', 'a limpeza']), false);
+    assert.equal(procedimentoFoiFalado('consulta de avaliação', ['a consulta fica R$ 150,00']), true);
+});
+
+test('horário já marcado só conta como "já marcado" se for o mesmo procedimento', () => {
+    assert.equal(mesmoProcedimento('Limpeza de Pele', 'Botox'), false);
+    assert.equal(mesmoProcedimento('Botox', 'botox'), true);
+    assert.equal(mesmoProcedimento('Consulta Estética', 'consulta de avaliação'), true);
 });

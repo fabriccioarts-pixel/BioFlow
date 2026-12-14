@@ -46,6 +46,27 @@ export function horaFoiFalada(hora, textos) {
     }));
 }
 
+// O procedimento que a Nati quer marcar apareceu na conversa? Em 14/12/2026 ela marcou
+// limpeza de pele numa conversa só de botox. Compara pela palavra que distingue o
+// procedimento ("limpeza", "botox"), não pelas genéricas ("pele", "laser").
+const GENERICAS = new Set(['pele', 'facial', 'corporal', 'laser', 'consulta', 'sessao', 'estetica', 'tratamento', 'aplicacao', 'para', 'com']);
+const radical = (p) => p.slice(0, 6);
+export function procedimentoFoiFalado(procedimento, textos) {
+    const p = norm(procedimento), tudo = (textos || []).map(norm).join(' \n ');
+    if (ehConsultaAvaliacao(p)) return /avalia|consulta/.test(tudo);
+    if (/\bbotox\b|\btoxina\b/.test(p)) return /botox|toxina/.test(tudo);
+    const ps = p.split(/[^a-z0-9]+/).filter(x => x.length > 2);
+    const fortes = ps.filter(x => x.length > 3 && !GENERICAS.has(x));
+    const ditas = tudo.split(/[^a-z0-9]+/).map(radical);
+    return (fortes.length ? fortes : ps).some(x => ditas.includes(radical(x)));
+}
+
+// O horário que o paciente já tem é deste mesmo procedimento?
+export function mesmoProcedimento(nomeNoAmigo, procedimento) {
+    if (ehConsultaAvaliacao(procedimento)) return /avaliacao|consulta estetica/.test(norm(nomeNoAmigo));
+    return norm(nomeNoAmigo) === norm(procedimento);
+}
+
 // Próximo horário que esse telefone já tem marcado (remarcado/cancelado não conta).
 export function agendamentoDoFone(futuros, phone) {
     const alvo = foneCanonico(phone);
@@ -103,7 +124,7 @@ export const AGENDAR_TOOL_DECLARATION = {
     parameters: {
         type: 'OBJECT',
         properties: {
-            procedimento: { type: 'STRING', description: 'O mesmo procedimento usado em consultar_horarios ("consulta de avaliação" quando o que se agenda é a consulta).' },
+            procedimento: { type: 'STRING', description: 'O procedimento que O PACIENTE pediu nesta conversa, o mesmo usado em consultar_horarios ("consulta de avaliação" quando o que se agenda é a consulta).' },
             data: { type: 'STRING', description: 'AAAA-MM-DD do horário que o paciente escolheu.' },
             hora: { type: 'STRING', description: 'HH:MM do horário que o paciente escolheu.' },
             nome_completo: { type: 'STRING', description: 'Nome e sobrenome exatamente como o paciente escreveu.' },
@@ -117,11 +138,12 @@ export const WHATSAPP_AI_AGENDAR_RULE = `
 
 MARCAR O HORÁRIO (ferramenta agendar_horario — vale mais que a regra AGENDA acima quando ela diz que você não marca e que a escolha do horário já é handoff):
 - Vale SÓ em Taguatinga, pra procedimento com valor da tabela que você já informou (limpeza de pele, depilação a laser, botox, drenagem, consulta ortomolecular etc.) e pra consulta de avaliação estética (procedimento "consulta de avaliação"). Injetáveis, Planaltina, remarcar e cancelar continuam como antes: handoff com QUALIFICADO_SILENCIO, sem chamar agendar_horario.
-- 1) Quando o paciente ESCOLHER o horário, não faça handoff: repita dia e hora e peça, numa mensagem só, o nome completo e a data de nascimento dele, "pra eu já deixar marcado". Se ele já escreveu algum dos dois nesta conversa, peça só o que falta.
+- 1) Quando o paciente ESCOLHER o horário, não faça handoff: repita o procedimento que ele pediu, o dia e a hora ("Botox na terça (dia 22) às 11h, então") e peça, numa mensagem só, o nome completo e a data de nascimento dele, "pra eu já deixar marcado". Se ele já escreveu algum dos dois nesta conversa, peça só o que falta.
 - 2) Com os dois dados escritos por ele, chame agendar_horario. Nunca chame com dado que ele não escreveu.
 - 3) agendado: true → confirme em uma mensagem curta: procedimento, dia e hora, e o endereço de Taguatinga. Aqui (e só aqui) pode dizer "agendado". NÃO escreva QUALIFICADO_SILENCIO e não faça outra pergunta de agendamento.
 - CONSULTA DE AVALIAÇÃO (vale mais que a regra do sinal acima, que manda o Pix antes de marcar): siga os mesmos passos 1 e 2, SEM falar do Pix ainda. Quando agendar_horario devolver agendado: true com sinal_pendente: true, chame enviar_pix com tipo "sinal" e o valor da consulta. Na mensagem final: diga que o horário ficou reservado (dia, hora e endereço), explique a taxa de reserva (regra TAXA DE RESERVA abaixo) e peça o comprovante aqui. Nunca diga que o pagamento foi recebido. Na ÚLTIMA linha, sozinha, QUALIFICADO_SILENCIO (a equipe confere o Pix). Se agendado for false, NÃO mande o Pix.
-- agendado: false → NUNCA diga que marcou. motivo "horario_ocupado": diga que esse horário acabou de ser preenchido e ofereça as "opcoes" devolvidas. "falta_nome_completo" ou "falta_nascimento": peça só esse dado. Qualquer outro motivo: faça o handoff (um minutinho pra confirmar + QUALIFICADO_SILENCIO), sem explicar o motivo.`;
+- Se depois de marcado o paciente disser que o procedimento, o dia ou qualquer dado está errado, você NÃO consegue corrigir: nunca diga que ajustou, trocou ou corrigiu. Peça desculpa, diga que vai verificar a correção e faça o handoff (QUALIFICADO_SILENCIO).
+- agendado: false → NUNCA diga que marcou. motivo "horario_ocupado": diga que esse horário acabou de ser preenchido e ofereça as "opcoes" devolvidas. "falta_nome_completo" ou "falta_nascimento": peça só esse dado. "procedimento_diferente": você mandou um procedimento que não foi falado na conversa; releia o que o paciente pediu e chame de novo com o certo, sem comentar com ele. Qualquer outro motivo: faça o handoff (um minutinho pra confirmar + QUALIFICADO_SILENCIO), sem explicar o motivo.`;
 
 // Pedido da doutora (áudios de 14/12/2026): cobrar só depois do horário escolhido,
 // falar da procura alta e explicar remarcação e devolução. Vai depois da regra de
