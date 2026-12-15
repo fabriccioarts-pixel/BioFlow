@@ -11384,6 +11384,18 @@ header { border-right: 1px solid hsl(16 28% 14%); }
 .chat-row:has(+ .chat-row:hover) .chat-row__body,
 .chat-row:has(+ .chat-row.is-active) .chat-row__body { border-bottom-color: transparent; }
 
+/* Espaçamento do WhatsApp: cada conversa é um bloco de 76px, sem linha
+   divisória, com um respiro de 2px entre um e outro (o destaque arredondado
+   do mouse/selecionada fica solto, como no app). */
+#chat-contacts-list { padding: 0.3rem 0; }
+.chat-row { min-height: 76px; margin-bottom: 2px; }
+.chat-row__body {
+    border-bottom: 0;
+    padding-top: 0.75rem;
+    padding-bottom: 0.75rem;
+    gap: 0.2rem;
+}
+
 
 /* ===== IA escrevendo a resposta (caixa de mensagem) ===== */
 @property --ia-giro { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
