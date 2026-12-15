@@ -15,6 +15,7 @@ import path from 'path';
 import { Readable } from 'stream';
 import webpush from 'web-push';
 import { WHATSAPP_AI_NAO_REPETIR_RULE, perguntaPendenteRule } from './ia-anti-repeticao.js';
+import { retomadaDaConversa, marcarRetomadaNoHistorico, retomadaRule } from './ia-retomada.js';
 import { WHATSAPP_AI_FATOS_RULE } from './ia-fatos.js';
 import { montarPrompt as perfilMontarPrompt, validarPerfil, perfilSemResposta, resumirPerfis, ESQUEMA_RESPOSTA as PERFIL_ESQUEMA, SITUACOES as PERFIL_SITUACOES } from './perfil-lead.js';
 import { AGENTES, ETAPAS, ETAPAS_QUE_O_AGENTE_MOVE, TELAS, FERRAMENTAS as AGENTE_FERRAMENTAS, limparFiltros, leadPassaFiltro, descreverFiltros, validarTemplate, componentesDoTemplate, parseTags as agenteParseTags, promptDoAgente } from './agente-gestor.js';
@@ -2164,6 +2165,8 @@ async function getWhatsappAiHistory(phone, limit = 12, meta = null, recentes = l
     const ordered = (rows || []).filter((r, i) => i < recentes || String(r.timestamp || '').replace('T', ' ') >= corte).reverse();
     const iniRecentes = Math.max(0, ordered.length - recentes);
     if (meta) meta.rows = ordered.slice(iniRecentes);
+    // Todas as linhas, na mesma ordem e índice do contents devolvido (ver ia-retomada.js).
+    if (meta) meta.todas = ordered;
 
     // Imagens recebidas mais recentes que o agente vai "ver" (base64 inline na chamada).
     const imgRe = /\/api\/whatsapp\/media\/(\d+)\.(jpe?g|png|webp)/i;
@@ -2228,11 +2231,12 @@ async function getWhatsappAiHistory(phone, limit = 12, meta = null, recentes = l
 // Contexto do anúncio de Click-to-WhatsApp que o lead clicou. O agente não
 // enxergava isso — via só "Posso ter mais informações sobre isso?" sem saber o
 // que era "isso" — e chutava o procedimento errado (anúncio de depilação a
-// laser, resposta oferecendo HiPRO). Pega o referral da 1ª mensagem com anúncio.
+// laser, resposta oferecendo HiPRO). Pega o referral do anúncio MAIS RECENTE:
+// quem volta meses depois por outro anúncio fala do anúncio novo.
 async function getAdContextForPhone(phone) {
     try {
         const rows = await queryD1(
-            "SELECT referral FROM wa_messages WHERE phone = ? AND referral IS NOT NULL AND referral != '' ORDER BY timestamp ASC LIMIT 1",
+            "SELECT referral FROM wa_messages WHERE phone = ? AND referral IS NOT NULL AND referral != '' ORDER BY timestamp DESC LIMIT 1",
             [phone]
         );
         const raw = rows && rows[0] && rows[0].referral;
@@ -3224,6 +3228,10 @@ async function callGeminiForWhatsappReply(phone) {
     // 40 mensagens: com 12, a Nati pediu de novo o nome que a paciente tinha mandado 16
     // mensagens antes (14/12/2026). Mesma janela que a marcação confere.
     const history = await getWhatsappAiHistory(phone, 40, historyMeta, 12);
+    // Paciente que volta depois de dias/meses: marca a pausa, senão a IA responde
+    // à objeção antiga ("deixa pra depois") como se fosse da mensagem anterior.
+    const retomada = retomadaDaConversa(historyMeta.todas);
+    marcarRetomadaNoHistorico(history, retomada);
     const context = await getWhatsappAiContext();
     const nowContext = getNowContextForPrompt(await getHorarioAtendimento());
     const adContext = await getAdContextForPhone(phone);
@@ -3247,7 +3255,7 @@ async function callGeminiForWhatsappReply(phone) {
     // DDD depois das regras de valor: vale sobre o "você é de Brasília ou região?" do contexto.
     const pixRule = pixAtivo ? whatsappAiPixRule({ sinalValor: CONSULTA_AVALIACAO.valor, abatimento: CONSULTA_AVALIACAO.abatimento }) : '';
     const systemPrompt = context + nowContext + adContext + brainRule + behaviorRule + mediaRule + precoRule + pixRule + valorRule + regraDddParaIa(phone) + WHATSAPP_AI_RETORNO_RULE + WHATSAPP_AI_FORMAT_RULE
-        + WHATSAPP_AI_NAO_REPETIR_RULE + perguntaPendenteRule(historyMeta.rows)
+        + WHATSAPP_AI_NAO_REPETIR_RULE + perguntaPendenteRule(historyMeta.rows) + retomadaRule(retomada)
         // Fatos: no fim, pra pesar mais que os exemplos do contexto (ver ia-fatos.js).
         + WHATSAPP_AI_FATOS_RULE
         + (agendaAtiva ? WHATSAPP_AI_HORARIOS_RULE : '')
