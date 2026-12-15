@@ -82,3 +82,10 @@ test('despedida do handoff nunca fala em passar pra equipe', () => {
     assert.ok(!/Vou passar pra equipe/.test(valorAntesDeAgendarRule({ temFerramentaPix: true })));
     assert.ok(!/Vou passar pra equipe/.test(valorAntesDeAgendarRule()));
 });
+
+test('depilação: benefícios ligados à lâmina/cera antes do preço', () => {
+    const r = valorAntesDeAgendarRule({ temFerramentaPreco: true });
+    assert.match(r, /DEPILAÇÃO A LASER: o valor percebido vem do que muda na rotina/);
+    assert.match(r, /lâmina ou cera/);
+    assert.match(r, /Não prometa resultado definitivo/);
+});
