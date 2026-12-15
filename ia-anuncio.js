@@ -1,0 +1,32 @@
+// Promessa do anúncio. Só lógica pura: test/ia-anuncio.test.mjs.
+//
+// Caso real (15/12/2026): o anúncio de depilação a laser dizia "sua primeira
+// depilação a laser vem com presente!". A paciente clicou, recebeu os valores e
+// o convite pro horário, e a Nati nunca citou o presente, que era o gancho do
+// anúncio. O texto do anúncio já ia no prompt ([ORIGEM DO LEAD]), mas nada
+// mandava usar a promessa dele.
+
+// Palavras de promessa comercial num anúncio.
+const PROMESSA_RE = /\b(presente|presentes|brinde|brindes|b[oô]nus|gr[aá]tis|gratuit[ao]s?|cortesia|desconto|descontos|promo[cç][aã]o|promocional|oferta|condi[cç][aã]o especial|ganh[ae]|ganhar[aá]?|sai por|de gra[cç]a|off)\b|\d+\s?%/i;
+
+const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+
+// Frases do anúncio que trazem a promessa (no máximo 2), pra citar no prompt.
+export function promessasDoAnuncio(...textos) {
+    const frases = textos
+        .flatMap(t => String(t || '').split(/(?<=[.!?])\s+|\n+/))
+        .map(norm)
+        .map(f => f.replace(/^[^\p{L}\p{N}]+/u, '').trim())
+        .filter(f => f && PROMESSA_RE.test(f));
+    return [...new Set(frases)].slice(0, 2);
+}
+
+// Bloco extra do [ORIGEM DO LEAD]. '' quando o anúncio não promete nada.
+export function promessaDoAnuncioRule(headline, body) {
+    const frases = promessasDoAnuncio(headline, body);
+    if (!frases.length) return '';
+    return `
+PROMESSA DO ANÚNCIO: ${frases.map(f => `"${f.slice(0, 220)}"`).join(' / ')}
+- Foi isso que fez o paciente clicar. Cite essa promessa, com as palavras do anúncio, na mesma resposta em que você passar o valor ou convidar pro agendamento (uma frase curta, ex.: "e a sua primeira sessão vem com o presente do anúncio ✨"). Não precisa repetir depois, a não ser que ele pergunte.
+- Não invente o que é o presente/brinde, o tamanho do desconto ou regras que o anúncio e o contexto não dizem. Se ele perguntar e isso não estiver escrito, diga que vai confirmar certinho e já te fala, sem dizer que vai passar pra equipe.`;
+}
