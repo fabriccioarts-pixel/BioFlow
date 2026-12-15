@@ -42,6 +42,7 @@ import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaBioestimuladorParaIa, respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
 import { promessaDoAnuncioRule } from './ia-anuncio.js';
 import { compraDoAtendimento } from './capi-atendimento.js';
+import { WHATSAPP_AI_ADIAMENTO_RULE, ehReacaoPositiva, ehPropostaDeRetorno, mensagemDeConfirmacao, pedidoDeRetorno } from './ia-retorno.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
 import { gerarPixCopiaECola, normalizarChavePix, montarPedidoPixWhatsapp } from './pix.js';
 import { PIX_TOOL_DECLARATION, whatsappAiPixRule, validarPixDaIa, valoresPermitidos, valorDoPixNoHistorico } from './ia-pix.js';
@@ -676,6 +677,12 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                     if (!handledByFlow) {
                         await responderOuAgendarIa(resolvedLeadId, from, msg_id, msgTimestamp).catch(e => console.error('Erro no agente de IA:', e));
                     }
+                }
+
+                // 👍 (ou ❤️, 🙏...) na nossa proposta de chamar depois: vale como "sim".
+                // Reação não faz a IA responder, então sem isto o retorno nunca era programado.
+                if (!pediuParar && msg_type === 'reaction' && quoted_id && resolvedLeadId && ehReacaoPositiva(message_obj.reaction && message_obj.reaction.emoji)) {
+                    await retornoPorReacao(resolvedLeadId, from, quoted_id).catch(e => console.error('retorno por reação falhou:', e.message));
                 }
 
                 // Clique no botão de um template: manda a mensagem que o atendente
@@ -3259,7 +3266,7 @@ async function callGeminiForWhatsappReply(phone) {
     const valorRule = valorAntesDeAgendarRule({ temFerramentaPreco: precoAtivo, temFerramentaFoto: mediaEnabled, temFerramentaPix: pixAtivo });
     // DDD depois das regras de valor: vale sobre o "você é de Brasília ou região?" do contexto.
     const pixRule = pixAtivo ? whatsappAiPixRule({ sinalValor: CONSULTA_AVALIACAO.valor, abatimento: CONSULTA_AVALIACAO.abatimento }) : '';
-    const systemPrompt = context + nowContext + adContext + brainRule + behaviorRule + mediaRule + precoRule + pixRule + valorRule + regraDddParaIa(phone) + WHATSAPP_AI_RETORNO_RULE + WHATSAPP_AI_FORMAT_RULE
+    const systemPrompt = context + nowContext + adContext + brainRule + behaviorRule + mediaRule + precoRule + pixRule + valorRule + regraDddParaIa(phone) + WHATSAPP_AI_ADIAMENTO_RULE + WHATSAPP_AI_RETORNO_RULE + WHATSAPP_AI_FORMAT_RULE
         + WHATSAPP_AI_NAO_REPETIR_RULE + perguntaPendenteRule(historyMeta.rows) + retomadaRule(retomada)
         // Fatos: no fim, pra pesar mais que os exemplos do contexto (ver ia-fatos.js).
         + WHATSAPP_AI_FATOS_RULE
@@ -14311,6 +14318,50 @@ async function aiAgendarRetorno(phone, args) {
     const lead = await schedLeadForPhone(phone);
     await schedNotify(`🗓️ IA programou retorno para ${(lead && lead.nome) || phone} em ${schedFmtBr(sendAt)}`, phone);
     return { agendado: true, data_hora: schedFmtBr(sendAt) };
+}
+
+// Paciente reagiu com 👍 à nossa proposta de retorno (ver ia-retorno.js): programa
+// o retorno como se ela tivesse escrito "pode" e confirma a data pra ela.
+async function retornoPorReacao(leadId, phone, quotedId) {
+    const g = await queryD1("SELECT value FROM crm_settings WHERE key = 'whatsapp_ai_enabled'");
+    if (g && g[0] && g[0].value !== '1') return;
+    const lr = await queryD1('SELECT nome, ai_enabled FROM leads WHERE id = ?', [leadId]);
+    const lead = lr && lr[0];
+    if (!lead || Number(lead.ai_enabled) !== 1) return;
+    const v = phoneVariants(phone);
+    const ph = v.map(() => '?').join(', ');
+    // Tem que ser a NOSSA última mensagem, e uma proposta de retorno.
+    const ult = await queryD1(`SELECT id, message, timestamp FROM wa_messages WHERE phone IN (${ph}) AND direction = 'out' AND substr(message, 1, 12) <> '[Reagiu com:' ORDER BY timestamp DESC, rowid DESC LIMIT 1`, v);
+    const prop = ult && ult[0];
+    if (!prop || prop.id !== quotedId || !ehPropostaDeRetorno(prop.message)) return;
+    // Já respondeu por escrito depois da proposta (a IA cuida) ou já tem retorno: nada.
+    const depois = await queryD1(`SELECT 1 FROM wa_messages WHERE phone IN (${ph}) AND direction = 'in' AND timestamp > ? AND substr(message, 1, 12) <> '[Reagiu com:' LIMIT 1`, [...v, prop.timestamp]);
+    if (depois && depois.length) return;
+    const ja = await queryD1(`SELECT 1 FROM crm_scheduled_msgs WHERE phone IN (${ph}) AND origem = 'ia' AND status = 'agendada' AND created_at >= ? LIMIT 1`, [...v, String(prop.timestamp).replace('T', ' ').slice(0, 19)]);
+    if (ja && ja.length) return;
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) return;
+    const perfil = await queryD1('SELECT interesse FROM lead_perfil_ia WHERE lead_id = ?', [leadId]).catch(() => []);
+    const procedimento = (perfil && perfil[0] && perfil[0].interesse) || '';
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${COPILOT_MODEL}:generateContent`, {
+        method: 'POST', signal: AbortSignal.timeout(20000),
+        headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
+        body: JSON.stringify({
+            systemInstruction: { parts: [{ text: getNowContextForPrompt(await getHorarioAtendimento()) }] },
+            contents: [{ role: 'user', parts: [{ text: pedidoDeRetorno({ proposta: prop.message, nome: safeLeadFirstName(lead.nome), procedimento }) }] }],
+            generationConfig: { responseMimeType: 'application/json' },
+        }),
+    });
+    const j = await r.json().catch(() => ({}));
+    let args = null;
+    try { args = JSON.parse((j.candidates?.[0]?.content?.parts || []).map(x => x.text || '').join('')); } catch (e) {}
+    if (!args || !args.data || !args.mensagem) { console.warn('retorno por reação: a IA não devolveu a data'); return; }
+    const res = await aiAgendarRetorno(phone, args);
+    if (!res.agendado) { console.warn('retorno por reação não programado:', res.motivo); return; }
+    logLeadEvent(leadId, 'retorno_combinado', 'ia', `paciente concordou com 👍; retorno em ${res.data_hora}`);
+    await sendWhatsappTextInternal(phone, mensagemDeConfirmacao(safeLeadFirstName(lead.nome), res.data_hora), 'ia')
+        .catch(e => console.error('retorno por reação: confirmação falhou:', e.message));
 }
 
 // Roda em todo /api/flow-tick (pinger de 1 em 1 min).
