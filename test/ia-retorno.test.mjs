@@ -25,8 +25,17 @@ test('confirmação com o dia combinado', () => {
 test('pedido e regra de adiamento', () => {
     const p = pedidoDeRetorno({ proposta: 'posso te mandar no início do mês que vem?', nome: 'Alessandra Souza', procedimento: 'depilação a laser' });
     assert.match(p, /JSON/);
+    assert.match(p, /"procedimento"/);
     assert.match(p, /\(Alessandra\)/);
     assert.match(p, /depilação a laser/);
     assert.match(WHATSAPP_AI_ADIAMENTO_RULE, /UMA pergunta leve/);
     assert.match(WHATSAPP_AI_ADIAMENTO_RULE, /Nunca invente desconto/);
+});
+
+test('variáveis do template de retorno', async () => {
+    const { varsDoTemplateRetorno } = await import('../ia-retorno.js');
+    assert.deepEqual(varsDoTemplateRetorno(['1', '2'], { nome: 'Alessandra', procedimento: 'depilação a laser nas axilas' }), ['Alessandra', 'depilação a laser nas axilas']);
+    assert.deepEqual(varsDoTemplateRetorno(['1', '2'], { nome: '', procedimento: '' }), ['tudo bem', 'seu atendimento']);
+    assert.deepEqual(varsDoTemplateRetorno(['procedimento', 'customer_name'], { nome: 'Ana', procedimento: 'botox' }), ['botox', 'Ana']);
+    assert.deepEqual(varsDoTemplateRetorno(['1', '2', '3'], { nome: 'Ana', procedimento: 'botox' }), ['Ana', 'botox', '-']);
 });
