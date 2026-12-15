@@ -42,7 +42,7 @@ import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaBioestimuladorParaIa, respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
 import { promessaDoAnuncioRule } from './ia-anuncio.js';
 import { compraDoAtendimento } from './capi-atendimento.js';
-import { WHATSAPP_AI_ADIAMENTO_RULE, ehReacaoPositiva, ehPropostaDeRetorno, mensagemDeConfirmacao, pedidoDeRetorno } from './ia-retorno.js';
+import { WHATSAPP_AI_ADIAMENTO_RULE, ehReacaoPositiva, ehPropostaDeRetorno, mensagemDeConfirmacao, pedidoDeRetorno, varsDoTemplateRetorno } from './ia-retorno.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
 import { gerarPixCopiaECola, normalizarChavePix, montarPedidoPixWhatsapp } from './pix.js';
 import { PIX_TOOL_DECLARATION, whatsappAiPixRule, validarPixDaIa, valoresPermitidos, valorDoPixNoHistorico } from './ia-pix.js';
@@ -2867,7 +2867,8 @@ const RETORNO_TOOL_DECLARATION = {
             data: { type: 'STRING', description: 'Data do envio no formato AAAA-MM-DD (horário de Brasília). "Início do mês que vem" = um dia útil entre os dias 1 e 3 do mês seguinte.' },
             hora: { type: 'STRING', description: 'Hora do envio, HH:MM, dentro do horário de atendimento. Se o paciente não disse, use 09:30.' },
             mensagem: { type: 'STRING', description: 'Texto que será enviado na data: curto, chamando pelo nome e retomando o combinado. Ex.: "Oi Tay! Tudo bem? Como combinamos, tô passando pra gente ver um horário pra sua limpeza de pele 😊"' },
-            motivo: { type: 'STRING', description: 'Resumo em uma frase do que foi combinado, para a equipe.' }
+            motivo: { type: 'STRING', description: 'Resumo em uma frase do que foi combinado, para a equipe.' },
+            procedimento: { type: 'STRING', description: 'O que o paciente procura, curto e em minúsculas, como ele falaria (ex.: "depilação a laser nas axilas", "preenchimento labial"). Vai no template de retorno quando a janela de 24h já fechou.' }
         },
         required: ['data', 'mensagem', 'motivo']
     }
@@ -14272,7 +14273,14 @@ function schedValidar({ texto, sendAt }) {
     return t;
 }
 
-async function createScheduledMsg({ phone, texto, templateName, sendAt, cancelarSeResponder = true, origem = 'manual', motivo = null, createdBy = null }) {
+let _schedProcColOk = false;
+async function schedProcCol() {
+    if (_schedProcColOk) return;
+    try { await queryD1('ALTER TABLE crm_scheduled_msgs ADD COLUMN procedimento TEXT'); } catch (e) { /* já existe */ }
+    _schedProcColOk = true;
+}
+
+async function createScheduledMsg({ phone, texto, templateName, sendAt, cancelarSeResponder = true, origem = 'manual', motivo = null, createdBy = null, procedimento = null }) {
     const t = schedValidar({ texto, sendAt });
     const tel = String(phone || '').replace(/\D/g, '');
     if (!tel) throw new Error('Telefone não informado.');
@@ -14283,6 +14291,11 @@ async function createScheduledMsg({ phone, texto, templateName, sendAt, cancelar
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [id, tel, lead ? lead.id : null, t, String(templateName || '').trim() || null, followupAtSql(sendAt), cancelarSeResponder ? 1 : 0, origem, motivo, createdBy]
     );
+    const proc = String(procedimento || '').trim().slice(0, 80);
+    if (proc) {
+        await schedProcCol();
+        await queryD1('UPDATE crm_scheduled_msgs SET procedimento = ? WHERE id = ?', [proc, id]).catch(e => console.error('retorno: procedimento não salvo:', e.message));
+    }
     if (lead) logLeadEvent(lead.id, 'mensagem_programada', createdBy || origem, `para ${schedFmtBr(sendAt)}${motivo ? ' — ' + motivo : ''}`);
     return { id, send_at: followupAtSql(sendAt) };
 }
@@ -14313,7 +14326,8 @@ async function aiAgendarRetorno(phone, args) {
         `UPDATE crm_scheduled_msgs SET status = 'cancelada', erro = 'substituída por novo retorno combinado' WHERE status = 'agendada' AND origem = 'ia' AND phone IN (${v.map(() => '?').join(', ')})`, v);
     await createScheduledMsg({
         phone, texto: args.mensagem, templateName: await getRetornoTemplateIa(), sendAt,
-        cancelarSeResponder: true, origem: 'ia', motivo: String(args.motivo || '').slice(0, 300) || null, createdBy: 'ia'
+        cancelarSeResponder: true, origem: 'ia', motivo: String(args.motivo || '').slice(0, 300) || null, createdBy: 'ia',
+        procedimento: args.procedimento || null
     });
     const lead = await schedLeadForPhone(phone);
     await schedNotify(`🗓️ IA programou retorno para ${(lead && lead.nome) || phone} em ${schedFmtBr(sendAt)}`, phone);
@@ -14387,7 +14401,10 @@ async function scheduledMsgsTick() {
                 const nomeRow = lead ? await queryD1('SELECT nome FROM leads WHERE id = ?', [lead.id]) : null;
                 const nome = String((nomeRow && nomeRow[0] && nomeRow[0].nome) || '').trim();
                 const primeiro = nome && nome !== 'Lead WhatsApp' ? nome.split(/\s+/)[0] : 'tudo bem';
-                await sendWhatsappTemplateInternal(m.phone, m.template_name, { nome: primeiro, sentBy: 'programada' });
+                // Template de 2+ variáveis: nome e o procedimento combinado (ver ia-retorno.js).
+                const tplMeta = await getWhatsappTemplateMeta(m.template_name);
+                const vars = tplMeta.bodyVarCount > 1 ? varsDoTemplateRetorno(tplMeta.bodyVarNames, { nome: primeiro, procedimento: m.procedimento }) : undefined;
+                await sendWhatsappTemplateInternal(m.phone, m.template_name, { nome: primeiro, vars, sentBy: 'programada' });
                 via = 'template ' + m.template_name;
             } else {
                 throw new Error('Fora da janela de 24h do WhatsApp e sem template de reserva.');

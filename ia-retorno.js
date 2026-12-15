@@ -49,9 +49,29 @@ export function mensagemDeConfirmacao(nome, dataHoraBr) {
 // Pedido pro Gemini transformar a proposta em data/hora/mensagem do agendar_retorno.
 export function pedidoDeRetorno({ proposta, nome, procedimento }) {
     return `A clínica propôs ao paciente: "${String(proposta || '').slice(0, 500)}". O paciente concordou (reagiu com um joinha). Programe esse retorno.
-Responda SÓ um JSON: {"data":"AAAA-MM-DD","hora":"HH:MM","mensagem":"...","motivo":"..."}
+Responda SÓ um JSON: {"data":"AAAA-MM-DD","hora":"HH:MM","mensagem":"...","motivo":"...","procedimento":"..."}
 - data: o dia que a proposta indica, num dia útil (segunda a sábado). "Início do mês que vem" = dia útil entre 1 e 3 do mês seguinte (evite 1º de janeiro). Nunca domingo, no máximo 60 dias à frente.
 - hora: a que a proposta disser; senão 09:30.
 - mensagem: curta, chamando pelo primeiro nome${nome ? ` (${String(nome).split(/\s+/)[0]})` : ''}, retomando o combinado${procedimento ? ` sobre ${procedimento}` : ''} e terminando com uma pergunta fácil (ex.: período pra agendar). Sem preço.
-- motivo: uma frase pra equipe com o que foi combinado.`;
+- motivo: uma frase pra equipe com o que foi combinado.
+- procedimento: o que ela procura, curto e em minúsculas, como ela falaria (ex.: "depilação a laser nas axilas"); vazio se não souber.`;
+}
+
+// Variáveis do template de retorno (fora da janela de 24h). Template de 1
+// variável: só o nome (modo antigo). De 2 ou mais: nome e procedimento — por
+// nome da variável quando o template usa variáveis nomeadas, senão na ordem.
+const VAR_NOME_RE = /nome|name|cliente|costumer|customer|paciente/i;
+const VAR_PROC_RE = /proc|servi|tratament|assunto|interesse/i;
+export function varsDoTemplateRetorno(varNames, { nome, procedimento }) {
+    const n = String(nome || '').trim() || 'tudo bem';
+    const p = String(procedimento || '').trim() || 'seu atendimento';
+    const nomes = Array.isArray(varNames) ? varNames : [];
+    const nomeadas = nomes.some(v => !/^\d+$/.test(String(v)));
+    return nomes.map((v, i) => {
+        if (nomeadas) {
+            if (VAR_PROC_RE.test(v)) return p;
+            if (VAR_NOME_RE.test(v)) return n;
+        }
+        return i === 0 ? n : i === 1 ? p : '-';
+    });
 }
