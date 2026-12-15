@@ -10207,6 +10207,12 @@ h1, h2,
 }
 .sched-item-btn:hover { border-color: var(--accent-primary); color: var(--accent-primary); }
 .sched-item-btn.is-danger:hover { border-color: var(--accent-danger); color: var(--accent-danger); }
+.sched-item-btn.is-primary { background: var(--accent-primary); border-color: var(--accent-primary); color: #fff; }
+.sched-item-btn.is-primary:hover { filter: brightness(1.08); color: #fff; }
+.sched-item-btn:disabled { opacity: 0.6; cursor: default; }
+.sched-item.is-draft { border-color: color-mix(in srgb, var(--accent-primary) 45%, transparent); align-items: flex-start; }
+.sched-item.is-draft > i { margin-top: 0.15rem; }
+.sched-item-text.is-full { white-space: pre-wrap; overflow: visible; color: var(--text-main); margin-top: 0.15rem; line-height: 1.45; }
 
 .sched-label { display: block; font-size: 0.8rem; color: var(--text-muted); font-weight: 600; margin: 0.8rem 0 0.3rem; }
 .sched-input {

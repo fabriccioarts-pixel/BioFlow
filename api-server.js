@@ -16,6 +16,7 @@ import { Readable } from 'stream';
 import webpush from 'web-push';
 import { WHATSAPP_AI_NAO_REPETIR_RULE, perguntaPendenteRule } from './ia-anti-repeticao.js';
 import { retomadaDaConversa, marcarRetomadaNoHistorico, retomadaRule } from './ia-retomada.js';
+import { followupIaRule, limparTextoFollowup, rascunhoAindaValido, SEM_FOLLOWUP, FOLLOWUP_IA_PEDIDO, FOLLOWUP_IA_MODOS } from './followup-ia.js';
 import { WHATSAPP_AI_FATOS_RULE } from './ia-fatos.js';
 import { montarPrompt as perfilMontarPrompt, validarPerfil, perfilSemResposta, resumirPerfis, ESQUEMA_RESPOSTA as PERFIL_ESQUEMA, SITUACOES as PERFIL_SITUACOES } from './perfil-lead.js';
 import { AGENTES, ETAPAS, ETAPAS_QUE_O_AGENTE_MOVE, TELAS, FERRAMENTAS as AGENTE_FERRAMENTAS, limparFiltros, leadPassaFiltro, descreverFiltros, validarTemplate, componentesDoTemplate, parseTags as agenteParseTags, promptDoAgente } from './agente-gestor.js';
@@ -14073,6 +14074,9 @@ const FOLLOWUP_DEFAULT = {
     // no CRM ou se a IA lê no fim da conversa que ela já foi concluída
     // (horário confirmado, despedida, desistência...). Ver followupConversaEncerrada.
     checar_encerramento: true,
+    // Lembrete com "A Nati escreve" (step.ia): 'revisao' = vira rascunho no chat
+    // pra equipe aprovar; 'automatico' = sai direto. Ver followup-ia.js.
+    ia_modo: 'revisao',
 };
 
 // Agendamento futuro registrado pelo CRM pra esse lead (agendamentos_financeiro).
@@ -14388,6 +14392,76 @@ async function followupApplyFinal(cfg, lead) {
     } catch (e) { console.error('follow-up: ação final falhou:', e.message); }
 }
 
+// ============================================================================
+// FOLLOW-UP ESCRITO PELA NATI (lembrete com "A Nati escreve"). A IA lê a
+// conversa e o perfil do lead e escreve o lembrete só pra ele. Em revisão, o
+// texto vira rascunho no chat (crm_followup_rascunhos) e a equipe envia,
+// edita ou descarta. Regras do texto e validade do rascunho: followup-ia.js.
+// ============================================================================
+const FU_IA_MAX_POR_TICK = 3; // cada texto é uma chamada ao Gemini (~5 s)
+let fuRascunhosOk = false;
+async function fuRascunhosTabela() {
+    if (fuRascunhosOk) return;
+    await queryD1(`CREATE TABLE IF NOT EXISTS crm_followup_rascunhos (
+        id TEXT PRIMARY KEY, run_id TEXT, lead_id TEXT, phone TEXT NOT NULL,
+        passo INTEGER, total INTEGER, texto TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pendente',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP, decided_at DATETIME, decided_by TEXT)`);
+    await queryD1('CREATE INDEX IF NOT EXISTS idx_fu_rasc_phone ON crm_followup_rascunhos (phone, status)');
+    fuRascunhosOk = true;
+}
+
+// { texto, sem }: texto '' = não deu pra usar (cai no texto fixo do lembrete);
+// sem = a Nati leu que não cabe follow-up (conversa encerrada, pediu pra parar).
+async function followupTextoDaNati(lead, phone, passoIdx, total) {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) return { texto: '', sem: false };
+    const meta = {};
+    const history = await getWhatsappAiHistory(phone, 30, meta, 12);
+    if (!history.length) return { texto: '', sem: false };
+    marcarRetomadaNoHistorico(history, retomadaDaConversa(meta.todas));
+    let perfil = null;
+    try {
+        await perfilTabela();
+        const pr = await queryD1('SELECT * FROM lead_perfil_ia WHERE lead_id = ?', [lead.id]);
+        perfil = (pr && pr[0]) || null;
+    } catch (e) { /* sem perfil, a Nati usa só a conversa */ }
+    const systemPrompt = (await getWhatsappAiContext()) + getNowContextForPrompt(await getHorarioAtendimento())
+        + (await getAdContextForPhone(phone)) + WHATSAPP_AI_FATOS_RULE
+        + followupIaRule({ passoIdx, total, nome: safeLeadFirstName(lead.nome) || '', perfil });
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 25000);
+    try {
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${COPILOT_MODEL}:generateContent`, {
+            method: 'POST', signal: ctrl.signal,
+            headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
+            body: JSON.stringify({
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                contents: history.concat([{ role: 'user', parts: [{ text: FOLLOWUP_IA_PEDIDO }] }]),
+            }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error((j.error && j.error.message) || ('Gemini ' + r.status));
+        const raw = (j.candidates?.[0]?.content?.parts || []).map(x => x.text || '').join('').trim();
+        if (raw.toUpperCase().includes(SEM_FOLLOWUP)) return { texto: '', sem: true };
+        if (isQualifiedSilenceToken(raw)) return { texto: '', sem: false };
+        return { texto: limparTextoFollowup(normalizeAiReply(raw)), sem: false };
+    } finally { clearTimeout(timer); }
+}
+
+async function followupCriarRascunho(run, lead, passoIdx, total, texto) {
+    await fuRascunhosTabela();
+    // Um rascunho por follow-up: o do lembrete anterior, se ninguém aprovou, sai do chat.
+    await queryD1("UPDATE crm_followup_rascunhos SET status = 'substituido', decided_at = CURRENT_TIMESTAMP WHERE run_id = ? AND status = 'pendente'", [run.id]);
+    const id = 'fr_' + crypto.randomBytes(6).toString('hex');
+    const phone = String(lead.telefone || run.phone || '').replace(/\D/g, '');
+    await queryD1('INSERT INTO crm_followup_rascunhos (id, run_id, lead_id, phone, passo, total, texto) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [id, run.id, lead.id, phone, passoIdx + 1, total, texto]);
+    logLeadEvent(lead.id, 'follow_up_rascunho', 'sistema', `lembrete ${passoIdx + 1}/${total} escrito pela Nati, aguardando aprovação no chat`);
+    await schedNotify(`Follow-up da Nati para ${safeLeadFirstName(lead.nome) || phone} esperando aprovação no chat.`, phone);
+    return id;
+}
+
 async function followupTick() {
     const cfg = await followupGetConfig();
     let opened = 0, processed = 0;
@@ -14508,6 +14582,7 @@ async function followupTick() {
     // ser morta no meio. O que sobrar continua 'agendado' com next_send_at vencido
     // e é pego no próximo tick — sem perder nem duplicar nada.
     const STAGE_B_BUDGET_MS = 35000;
+    let iaGeradosNoTick = 0;
     const stageBStart = Date.now();
     let stageBCortado = false;
 
@@ -14563,6 +14638,24 @@ async function followupTick() {
             const texto = flowInterpolate(step.texto, { nome: lead.nome || '', telefone: lead.telefone || '' });
             const stepTemplate = String(step.template_name || '').trim();
 
+            // "A Nati escreve": só dentro das 24h (fora vai o template). Passou do
+            // limite de textos por tick? O run fica vencido e sai no próximo tick.
+            let textoIa = '';
+            if (step.ia && within24) {
+                if (iaGeradosNoTick >= FU_IA_MAX_POR_TICK) continue;
+                iaGeradosNoTick++;
+                try {
+                    const nati = await followupTextoDaNati(lead, lead.telefone || run.phone, run.step_idx, steps.length);
+                    if (nati.sem) {
+                        await queryD1("UPDATE crm_followup_runs SET status = 'encerrado', updated_at = CURRENT_TIMESTAMP WHERE id = ?", [run.id]);
+                        logLeadEvent(lead.id, 'follow_up_cancelado', 'sistema', 'a Nati leu na conversa que não cabe follow-up');
+                        processed++;
+                        continue;
+                    }
+                    textoIa = nati.texto;
+                } catch (e) { console.error('follow-up: a Nati não escreveu, vai o texto fixo:', e.message); }
+            }
+
             // Avança o run ANTES de enviar. Se a função morrer (timeout da Vercel)
             // entre este UPDATE e o envio, o passo é PULADO, nunca reenviado — um
             // follow-up perdido é bem melhor que um follow-up duplicado. O código
@@ -14585,7 +14678,16 @@ async function followupTick() {
                 await queryD1("UPDATE crm_followup_runs SET step_idx = ?, attempts = attempts + 1, next_send_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", [nextIdx, followupAtSql(nextAt), run.id]);
             }
 
-            if (within24 && texto.trim()) {
+            if (textoIa) {
+                try {
+                    if (cfg.ia_modo === 'automatico') {
+                        await sendWhatsappTextInternal(lead.telefone, formatoWhatsapp(textoIa), 'followup');
+                        logLeadEvent(lead.id, 'follow_up_automatico', 'sistema', `passo ${run.step_idx + 1}/${steps.length} (escrito pela Nati)`);
+                    } else {
+                        await followupCriarRascunho(run, lead, run.step_idx, steps.length, textoIa);
+                    }
+                } catch (e) { console.error('follow-up: texto da Nati falhou:', e.message); }
+            } else if (within24 && texto.trim()) {
                 try {
                     await sendWhatsappTextInternal(lead.telefone, texto, 'followup');
                     logLeadEvent(lead.id, 'follow_up_automatico', 'sistema', `passo ${run.step_idx + 1}/${steps.length}`);
@@ -14632,6 +14734,7 @@ app.put('/api/followup/config', async (req, res) => {
                 texto: String(s.texto || '').slice(0, 2000),
                 template_name: String(s.template_name || '').trim().slice(0, 120),
                 so_horario_comercial: !!s.so_horario_comercial,
+                ia: !!s.ia,
             })),
             aplicar_colunas: Array.isArray(b.aplicar_colunas) ? b.aplicar_colunas.map(String) : [],
             parar_em_colunas: Array.isArray(b.parar_em_colunas) ? b.parar_em_colunas.map(String) : ['col-ganho'],
@@ -14641,10 +14744,84 @@ app.put('/api/followup/config', async (req, res) => {
             acao_final: ['nada', 'mover:col-perdido', 'tag:sem-resposta'].includes(b.acao_final) ? b.acao_final : 'nada',
             aplicar_com_humano: b.aplicar_com_humano !== false,
             max_por_tick: Math.min(100, Math.max(1, parseInt(b.max_por_tick, 10) || 25)),
+            ia_modo: FOLLOWUP_IA_MODOS.includes(b.ia_modo) ? b.ia_modo : 'revisao',
         };
         await queryD1("INSERT INTO crm_settings (key, value) VALUES ('followup_config', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [JSON.stringify(clean)]);
         res.json({ success: true, config: clean });
     } catch (e) { console.error('Erro ao salvar config de follow-up:', e); res.status(500).json({ error: 'Erro interno.' }); }
+});
+
+// Rascunhos de follow-up da Nati desta conversa (modo revisão). Os que perderam
+// a validade (paciente respondeu, janela de 24h fechou) saem da lista aqui.
+app.get('/api/followup/rascunhos', async (req, res) => {
+    try {
+        const tel = String(req.query.phone || '').replace(/\D/g, '');
+        if (!tel) return res.status(400).json({ error: 'Telefone não informado.' });
+        await fuRascunhosTabela();
+        const v = phoneVariants(tel);
+        const ph = v.map(() => '?').join(', ');
+        const rows = await queryD1(`SELECT id, phone, passo, total, texto, created_at FROM crm_followup_rascunhos WHERE phone IN (${ph}) AND status = 'pendente' ORDER BY created_at DESC`, v) || [];
+        if (!rows.length) return res.json({ rascunhos: [] });
+        const li = await queryD1(`SELECT MAX(timestamp) AS ts FROM wa_messages WHERE direction = 'in' AND phone IN (${ph})`, v);
+        const ultimaEntrada = li && li[0] && li[0].ts;
+        const validos = [];
+        for (const r of rows) {
+            if (rascunhoAindaValido({ criadoEm: r.created_at, ultimaEntrada }).ok) validos.push(r);
+            else await queryD1("UPDATE crm_followup_rascunhos SET status = 'expirado', decided_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'pendente'", [r.id]);
+        }
+        res.json({ rascunhos: validos });
+    } catch (e) {
+        console.error('followup rascunhos:', e.message);
+        res.status(500).json({ error: 'Erro ao carregar o follow-up da Nati.' });
+    }
+});
+
+app.post('/api/followup/rascunhos/:id/enviar', async (req, res) => {
+    try {
+        await fuRascunhosTabela();
+        const rr = await queryD1('SELECT * FROM crm_followup_rascunhos WHERE id = ?', [req.params.id]);
+        const r = rr && rr[0];
+        if (!r) return res.status(404).json({ error: 'Follow-up não encontrado.' });
+        if (r.status !== 'pendente') return res.status(409).json({ error: 'Este follow-up já foi enviado ou descartado.' });
+        const texto = String((req.body && req.body.texto) || r.texto || '').trim().slice(0, 4000);
+        if (!texto) return res.status(400).json({ error: 'A mensagem está vazia.' });
+        const v = phoneVariants(r.phone);
+        const li = await queryD1(`SELECT MAX(timestamp) AS ts FROM wa_messages WHERE direction = 'in' AND phone IN (${v.map(() => '?').join(', ')})`, v);
+        const val = rascunhoAindaValido({ criadoEm: r.created_at, ultimaEntrada: li && li[0] && li[0].ts });
+        if (!val.ok) {
+            await queryD1("UPDATE crm_followup_rascunhos SET status = 'expirado', decided_at = CURRENT_TIMESTAMP WHERE id = ?", [r.id]);
+            return res.status(409).json({ error: val.motivo });
+        }
+        // Trava contra clique duplo: só um pedido muda 'pendente' -> 'enviado'.
+        const quem = (req.user && req.user.username) || 'equipe';
+        const claim = await queryD1Meta("UPDATE crm_followup_rascunhos SET status = 'enviado', decided_at = CURRENT_TIMESTAMP, decided_by = ? WHERE id = ? AND status = 'pendente'", [quem, r.id]);
+        if (claim && claim.meta && !claim.meta.changes) return res.status(409).json({ error: 'Este follow-up já foi enviado.' });
+        try {
+            await sendWhatsappTextInternal(r.phone, formatoWhatsapp(texto), 'followup');
+        } catch (e) {
+            await queryD1("UPDATE crm_followup_rascunhos SET status = 'pendente', decided_at = NULL, decided_by = NULL WHERE id = ?", [r.id]);
+            return res.status(502).json({ error: 'O WhatsApp não aceitou a mensagem: ' + e.message });
+        }
+        if (r.lead_id) logLeadEvent(r.lead_id, 'follow_up_automatico', quem, `lembrete ${r.passo}/${r.total} escrito pela Nati${texto !== r.texto ? ' (editado)' : ''} e aprovado`);
+        res.json({ success: true });
+    } catch (e) {
+        console.error('followup rascunho enviar:', e.message);
+        res.status(500).json({ error: 'Erro ao enviar o follow-up.' });
+    }
+});
+
+// motivo 'editado': a equipe levou o texto pra caixa de mensagem e manda por lá.
+app.post('/api/followup/rascunhos/:id/descartar', async (req, res) => {
+    try {
+        await fuRascunhosTabela();
+        const motivo = req.body && req.body.motivo === 'editado' ? 'editado' : 'descartado';
+        await queryD1("UPDATE crm_followup_rascunhos SET status = ?, decided_at = CURRENT_TIMESTAMP, decided_by = ? WHERE id = ? AND status = 'pendente'",
+            [motivo, (req.user && req.user.username) || 'equipe', req.params.id]);
+        res.json({ success: true });
+    } catch (e) {
+        console.error('followup rascunho descartar:', e.message);
+        res.status(500).json({ error: 'Erro ao descartar o follow-up.' });
+    }
 });
 
 // ==========================================

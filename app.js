@@ -11109,6 +11109,7 @@ const LPP_EVENT_META = {
     recontato:              { icon: 'fa-rotate-left',            texto: 'recontatou o lead' },
     follow_up_automatico:   { icon: 'fa-robot',                  texto: 'follow-up automático enviado' },
     follow_up_cancelado:    { icon: 'fa-hand',                   texto: 'follow-up cancelado: conversa já resolvida' },
+    follow_up_rascunho:     { icon: 'fa-wand-magic-sparkles',    texto: 'follow-up escrito pela Nati, aguardando aprovação' },
     lead_qualificado_ia:    { icon: 'fa-sparkles',               texto: 'a IA qualificou o lead' },
     lead_descartado:        { icon: 'fa-ban',                    texto: 'descartou o lead' },
     devolvido_para_ia:      { icon: 'fa-robot',                  texto: 'devolveu a conversa pra IA' },

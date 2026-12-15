@@ -643,7 +643,7 @@ function fuSetStep(i, key, val) {
         fuCfg.steps[i][key] = Math.max(1, parseInt(val, 10) || 1);
         const el = document.getElementById('fu-step-lbl-' + i);
         if (el) el.textContent = fuMinToLabel(fuCfg.steps[i].atraso_min) + ' após a última mensagem';
-    } else if (key === 'so_horario_comercial') {
+    } else if (key === 'so_horario_comercial' || key === 'ia') {
         fuCfg.steps[i][key] = !!val;
     } else {
         fuCfg.steps[i][key] = val;
@@ -680,7 +680,11 @@ function renderFollowupEditor() {
                 <label>Enviar após (minutos)
                     <input type="number" min="1" value="${s.atraso_min}" oninput="fuSetStep(${i}, 'atraso_min', this.value)">
                 </label>
-                <label>Mensagem <span class="fx-mini">variáveis: {{nome}}</span>
+                <label style="display:flex;align-items:center;gap:0.4rem;font-weight:500">
+                    <input type="checkbox" style="width:auto;margin:0" ${s.ia ? 'checked' : ''} onchange="fuSetStep(${i}, 'ia', this.checked); renderFollowupEditor()">
+                    <i class="fa-solid fa-wand-magic-sparkles" style="color:var(--accent-primary)"></i> A Nati escreve esta mensagem pela conversa
+                </label>
+                <label>${s.ia ? 'Mensagem reserva <span class="fx-mini">vai só se a Nati não conseguir escrever</span>' : 'Mensagem <span class="fx-mini">variáveis: {{nome}}</span>'}
                     <textarea rows="2" oninput="fuSetStep(${i}, 'texto', this.value)">${escapeHtml(s.texto || '')}</textarea>
                 </label>
                 <label style="display:flex;align-items:center;gap:0.4rem;font-weight:500">
@@ -755,6 +759,17 @@ function renderFollowupEditor() {
                 ${FU_DOW.map(([d, lbl]) => `<label style="display:flex;align-items:center;gap:0.3rem;font-weight:500;margin:0">
                     <input type="checkbox" style="width:auto;margin:0" ${c.dias_semana.includes(parseInt(d, 10)) ? 'checked' : ''} onchange="fuToggleDow('${d}', this.checked)"> ${lbl}</label>`).join('')}
             </div>
+        </div>
+
+        <div class="fx-block">
+            <div class="fx-block-title"><i class="fa-solid fa-wand-magic-sparkles"></i> Mensagens escritas pela Nati</div>
+            <label>Nos lembretes marcados com "A Nati escreve"
+                <select onchange="fuCfg.ia_modo = this.value">
+                    <option value="revisao" ${c.ia_modo !== 'automatico' ? 'selected' : ''}>Revisão: a equipe aprova no chat antes de sair</option>
+                    <option value="automatico" ${c.ia_modo === 'automatico' ? 'selected' : ''}>Automático: sai direto</option>
+                </select>
+            </label>
+            <div class="fx-mini" style="margin-top:0.4rem">A Nati lê a conversa e o perfil do lead e escreve um lembrete só pra ele. Em revisão, o texto aparece em cima da caixa de mensagem da conversa com Enviar, Editar e Descartar, e a equipe recebe um aviso. Ele some se o paciente responder ou se a janela de 24h fechar. Fora da janela vai o template do lembrete, como antes.</div>
         </div>
 
         <div class="fx-block">
