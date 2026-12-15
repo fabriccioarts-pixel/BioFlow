@@ -12495,7 +12495,7 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 .wa-busca input.wa-busca__input::placeholder { color: var(--text-muted); opacity: 1; }
 .wa-busca input.wa-busca__input:hover { background: color-mix(in srgb, var(--text-main) 11%, var(--bg-card)); }
 .wa-busca input.wa-busca__input:focus {
-    border-color: #21c063;
+    border-color: var(--text-main);
     box-shadow: none;
     background: color-mix(in srgb, var(--text-main) 8%, var(--bg-card));
 }
@@ -12507,3 +12507,30 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 }
 .wa-busca__limpar:hover { color: var(--text-main); background: color-mix(in srgb, var(--text-main) 10%, transparent); }
 .wa-busca input.wa-busca__input:not(:placeholder-shown) ~ .wa-busca__limpar { display: inline-flex; }
+
+
+/* Pesquisas recentes (abre ao clicar na pesquisa vazia, no lugar da lista) */
+#chat-sidebar.busca-recentes-aberta #chat-filter-chips,
+#chat-sidebar.busca-recentes-aberta #hot-leads-badge,
+#chat-sidebar.busca-recentes-aberta #chat-contacts-list { display: none !important; }
+.wa-recentes[hidden] { display: none; }
+.wa-recentes { padding: 1.1rem 0 0.4rem; }
+.wa-recentes__topo { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 1rem; }
+.wa-recentes__titulo { font-size: 1rem; font-weight: 500; color: var(--text-main); }
+.wa-recentes__limpar {
+    border: 0; border-radius: 999px; padding: 0.4rem 0.8rem; cursor: pointer;
+    background: var(--text-main); color: var(--bg-card);
+    font-family: inherit; font-size: 0.875rem; font-weight: 500;
+}
+.wa-recentes__limpar:hover { opacity: 0.88; }
+.wa-recentes__grade { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem 0.5rem; }
+.wa-recentes__item {
+    display: flex; flex-direction: column; align-items: center; gap: 0.5rem;
+    padding: 0.35rem 0.25rem; border: 0; border-radius: 10px; background: transparent;
+    cursor: pointer; font-family: inherit; color: var(--text-main);
+}
+.wa-recentes__item:hover { background: color-mix(in srgb, var(--text-main) 7%, transparent); }
+.wa-recentes__nome {
+    font-size: 0.8rem; line-height: 1.25; text-align: center; color: var(--text-muted);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word;
+}

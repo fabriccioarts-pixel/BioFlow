@@ -6193,6 +6193,11 @@ async function loadOlderChatMessages() {
 }
 
 async function openChat(phone, name, silent = false) {
+    // Aberta a partir de uma pesquisa: entra nas "Pesquisas recentes".
+    if (!silent) {
+        const busca = document.getElementById('chat-search-input');
+        if (busca && busca.value.trim()) buscaRecentesGuardar(phone, name);
+    }
     // Trocou de conversa com a prévia de anexos aberta: descarta, pra nada ir pro paciente errado.
     if (previaAnexosAberta() && anexosTelefone && anexosTelefone !== phone) fecharPreviaAnexos();
     // Normaliza o número: remove não-dígitos e adiciona 55 se não tiver
@@ -8633,4 +8638,82 @@ async function sendEvento() {
         intMsg('evt-msg', intErroEnvio(e.message), true);
         btn.disabled = false;
     }
+}
+
+
+// ============================================================================
+// PESQUISAS RECENTES (igual ao WhatsApp): ao clicar na pesquisa vazia, aparece a
+// grade com as conversas abertas por uma pesquisa, no lugar da lista. Fica só
+// neste navegador (localStorage), até 8 contatos, o mais recente primeiro.
+// ============================================================================
+const BUSCA_RECENTES_KEY = 'crm_busca_recentes';
+const BUSCA_RECENTES_MAX = 8;
+
+function buscaRecentesLer() {
+    try {
+        const v = JSON.parse(localStorage.getItem(BUSCA_RECENTES_KEY) || '[]');
+        return Array.isArray(v) ? v.filter(x => x && x.phone) : [];
+    } catch (e) { return []; }
+}
+
+function buscaRecentesGuardar(phone, nome) {
+    const p = String(phone || '').replace(/\D/g, '');
+    if (!p) return;
+    const lista = buscaRecentesLer().filter(x => !isSamePhone(x.phone, p));
+    lista.unshift({ phone: p, nome: String(nome || '').replace(/\s+/g, ' ').trim() });
+    try { localStorage.setItem(BUSCA_RECENTES_KEY, JSON.stringify(lista.slice(0, BUSCA_RECENTES_MAX))); } catch (e) {}
+}
+
+function buscaRecentesLimpar() {
+    try { localStorage.removeItem(BUSCA_RECENTES_KEY); } catch (e) {}
+    buscaRecentesAtualizar();
+}
+
+// Nome atual da conversa (o card pode ter sido renomeado depois da pesquisa).
+function buscaRecentesNome(r) {
+    const chat = (allChatsList || []).find(c => isSamePhone(c.phone, r.phone));
+    const nome = chat && String(chat.nome || '').replace(/\s+/g, ' ').trim();
+    return nome || r.nome || ('+' + r.phone);
+}
+
+function buscaRecentesMostrar(aberto) {
+    const painel = document.getElementById('wa-busca-recentes');
+    const sidebar = document.getElementById('chat-sidebar');
+    if (painel) painel.hidden = !aberto;
+    if (sidebar) sidebar.classList.toggle('busca-recentes-aberta', !!aberto);
+}
+
+function buscaRecentesAtualizar() {
+    const input = document.getElementById('chat-search-input');
+    const grade = document.getElementById('wa-busca-recentes-grade');
+    if (!input || !grade) return;
+    const lista = buscaRecentesLer();
+    const aberto = document.activeElement === input && !input.value.trim() && lista.length > 0;
+    if (aberto) {
+        grade.innerHTML = lista.map((r, i) => {
+            const nome = buscaRecentesNome(r);
+            return `<button type="button" class="wa-recentes__item" title="${escapeHtml(nome)}" data-i="${i}"
+                onmousedown="event.preventDefault()" onclick="buscaRecentesAbrir(${i})">
+                ${renderAvatarHTML(nome, fotoPerfilUrl(r.phone), null, 48)}
+                <span class="wa-recentes__nome">${escapeHtml(nome)}</span>
+            </button>`;
+        }).join('');
+    }
+    buscaRecentesMostrar(aberto);
+}
+
+// Pelo índice da lista: sem nome dentro do onclick (aspas no nome quebrariam o clique).
+function buscaRecentesAbrir(i) {
+    const r = buscaRecentesLer()[i];
+    if (!r) return;
+    const nome = buscaRecentesNome(r);
+    buscaRecentesGuardar(r.phone, nome);
+    const input = document.getElementById('chat-search-input');
+    if (input) input.blur();
+    buscaRecentesMostrar(false);
+    openChat(r.phone, nome);
+}
+
+function buscaRecentesFechar() {
+    buscaRecentesMostrar(false);
 }
