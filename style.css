@@ -11396,6 +11396,27 @@ header { border-right: 1px solid hsl(16 28% 14%); }
     gap: 0.2rem;
 }
 
+/* Barra de rolagem fora das conversas, como no WhatsApp: a lista deixa uma
+   faixa livre à direita (12px entre o card e a borda), então nem a barra
+   flutuante do Chrome no Windows 11 cobre o card; a hora / a janela de 24h
+   ficam a 12px da borda do card. Sem scrollbar-width aqui: no Chrome ele
+   desliga o estilo ::-webkit-scrollbar. */
+#chat-contacts-list {
+    overflow-y: auto;
+    padding-right: 0.25rem;
+}
+#chat-contacts-list::-webkit-scrollbar { width: 10px; }
+#chat-contacts-list::-webkit-scrollbar-track { background: transparent; }
+#chat-contacts-list::-webkit-scrollbar-thumb {
+    background: var(--border-color);
+    background-clip: padding-box;
+    border: 3px solid transparent;
+    border-radius: 99px;
+}
+#chat-contacts-list::-webkit-scrollbar-thumb:hover { background-color: var(--text-muted); }
+#chat-contacts-list .chat-row { margin-left: 0.5rem; margin-right: 0.5rem; }
+#chat-contacts-list .chat-row__body { padding-right: 0.75rem; }
+
 
 /* ===== IA escrevendo a resposta (caixa de mensagem) ===== */
 @property --ia-giro { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
