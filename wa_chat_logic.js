@@ -7658,6 +7658,9 @@ function renderScheduledStrip() {
         '<div class="sched-item-body">' +
         '<div class="sched-item-when">Follow-up escrito pela Nati <span>· lembrete ' + Number(r.passo) + ' de ' + Number(r.total) + ', aguardando sua aprovação</span></div>' +
         '<div class="sched-item-text is-full">' + escapeHtml(r.texto) + '</div>' +
+        (r.midia_id ? '<div class="sched-item-foto">' +
+            '<img src="' + (r.midia_thumb ? 'data:image/jpeg;base64,' + r.midia_thumb : '/api/media/' + encodeURIComponent(r.midia_id) + '/raw') + '" alt="">' +
+            '<span>Foto de resultado que vai junto: ' + escapeHtml(r.midia_nome || 'da biblioteca') + '</span></div>' : '') +
         '</div>' +
         '<button class="sched-item-btn is-primary" onclick="enviarRascunhoFollowup(\'' + r.id + '\', this)">Enviar</button>' +
         '<button class="sched-item-btn" onclick="editarRascunhoFollowup(\'' + r.id + '\')">Editar</button>' +

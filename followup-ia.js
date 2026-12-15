@@ -27,10 +27,22 @@ export function anguloDoPasso(passoIdx, total) {
     return 'novidade';
 }
 
+// Roteiro de cada lembrete (método "Estrutura de follow-up que gera resultado",
+// docs da clínica de 15/12/2026): 1º prova social, meio conexão, último ultimato.
 const ANGULOS = {
-    retomar: `É o PRIMEIRO lembrete. Parta do ponto em que a conversa parou (o que ele procura, a dúvida que ficou no ar, o valor que você passou), mas NÃO repita a pergunta que ficou sem resposta: dê a ele um motivo pra responder agora.`,
-    novidade: `É um lembrete do MEIO da sequência (ele já recebeu um lembrete e não respondeu). Não repita o lembrete anterior nem o gancho que ele já usou: traga um gancho NOVO (outro detalhe curioso ou outro resultado), ou uma condição de pagamento documentada.`,
-    despedida: `É o ÚLTIMO lembrete. Seja leve e sem pressão: mostre que entende se não for o momento e deixe uma porta aberta concreta (ex.: "se fizer mais sentido no mês que vem, me fala que eu te chamo"). Nada de culpa nem de "última chance".`,
+    retomar: `É o PRIMEIRO lembrete (prova social). Antes de escrever, veja ONDE ele parou e escolha UM dos roteiros:
+
+A) Parou cedo, antes do valor (o caso mais comum): PROVA SOCIAL. Se a ferramenta buscar_imagem_resultado estiver disponível, use-a com o procedimento que ele procura (e a região/queixa em "detalhes"); a foto vai junto, logo depois da mensagem. Estrutura:
+   1. Cumprimente pelo nome e reconheça com leveza que vocês começaram a conversar e não deram sequência; imagine que ele estava ocupado ("acontece, sei como é"). Use o tempo certo: se foi hoje, "falamos mais cedo"; se foi ontem, "falamos ontem".
+   2. "Como você tem interesse em [procedimento/queixa dele], separei um resultado aqui que a gente ama" e diga, em poucas palavras, por que ele lembra o caso dele. Se a ferramenta não achou foto, NÃO fale de foto nem de "casos": troque por um resultado concreto que o procedimento entrega na queixa dele, só com o que está no contexto.
+   3. Feche com UMA pergunta sobre o resultado: "Um resultado assim é o que você espera? Me conta! 😊".
+   Nesse roteiro NÃO chame pra avaliação, NÃO fale de preço e NÃO pergunte unidade ou horário: o objetivo é só saber o que ele achou do resultado.
+B) Sumiu logo depois que você passou o VALOR: pergunte com naturalidade se ele já tinha um orçamento em mente ou se foi diferente do que ele planejava, e diga que quer entender pra tentar ajudar. Sem foto, sem desconto.
+C) Sumiu depois que você falou do SINAL/taxa de reserva: pergunte se algo na taxa deixou ele desconfortável e diga que, se ainda fizer sentido e ele estiver comprometido em vir, você vê com a equipe o que dá pra fazer. Não prometa desconto nem condição que não esteja no contexto.
+E) Disse que ia PENSAR (ou consultar alguém) e sumiu: lembre que ele ia pensar sobre [procedimento], pergunte se conseguiu refletir e se ficou alguma dúvida que você possa esclarecer; uma conversa rápida às vezes ajuda a decidir.
+D) Já estava fechando (escolhendo dia, horário ou unidade): "conversamos, você tirou suas dúvidas, e agora quero entender: tem algo que eu ainda possa fazer pra te ajudar a garantir seu horário?" e, se houve taxa, pergunte se foi ela que travou.`,
+    novidade: `É um lembrete do MEIO da sequência (conexão). Ele já recebeu um lembrete e não respondeu. Não traga resultado de novo. Crie conexão e mostre cuidado com o caso DELE: diga que você tentou falar com ele algumas vezes, que ficou com o caso dele na cabeça e pergunte se ficou alguma dúvida sobre [procedimento] que você possa tirar agora, até por áudio. Não diga que a doutora gravou vídeo ou mandou recado (isso não aconteceu). Feche com: "Consegue me responder, por favor? 🙏".`,
+    despedida: `É o ÚLTIMO lembrete (ultimato elegante). Objetivo: uma resposta clara, sim ou não. Estrutura: diga que tentou falar com ele algumas vezes, sem sucesso; que não quer incomodar, mas precisa entender se ainda faz sentido, porque ele procurou a clínica e o nome dele continua aparecendo pra você; que se não fizer mais sentido, ou se ele já escolheu outra clínica, é só avisar que você para de mandar mensagem. Termine com uma pergunta de sim ou não: "Me ajuda: o [procedimento] ainda é importante pra você resolver [queixa dele]?". Direto e educado: sem emoji, sem tom fofo, sem culpa e sem "última chance".`,
 };
 
 // Lista guardada como JSON no banco -> array de strings.
@@ -70,19 +82,14 @@ REGRA DE MODO: FOLLOW-UP (vale mais que qualquer instrução acima sobre como re
 O paciente parou de responder. A última mensagem da conversa é NOSSA e ficou sem resposta. Sua tarefa é escrever UMA mensagem de follow-up pra ele voltar à conversa, personalizada pelo que ele contou.${primeiro ? ` O primeiro nome dele é ${primeiro}.` : ''}
 Lembrete ${passoIdx + 1} de ${total}. ${ANGULOS[angulo]}
 - Fale do que ELE procura e do que ELE disse (procedimento, região, dúvida, unidade). Uma mensagem que serviria pra qualquer lead está errada.
-- GANCHO (obrigatório nos lembretes que não são o último): abra com UMA destas duas coisas, ligada ao que ele quer mudar:
-  1) CURIOSIDADE: um detalhe interessante e pouco conhecido do procedimento que ele procura, que dê vontade de saber mais (como age no corpo, por que funciona onde outras coisas não funcionaram, o que muda já nas primeiras sessões). Ex. de tom (depilação a laser): "Sabia que o laser age na raiz do pelo? Por isso ele vem cada vez mais fino a cada sessão, até a lâmina deixar de fazer falta." Não copie esse exemplo: o detalhe tem que ser do procedimento DELE.
-  2) RESULTADO: o que muda pra ele depois do tratamento, na região ou no incômodo que ele contou (a roupa que veste melhor, a região mais firme, o fim da lâmina), dito de forma concreta e visual.
-  Depois do gancho, uma pergunta curta e fácil que puxe a resposta (ex.: qual região mais incomoda, se ele quer ver como funciona, se quer saber o valor). A pergunta não pode ser a mesma que ficou sem resposta.
-  O gancho só pode usar o que está no contexto acima ou é conhecimento geral e seguro sobre o procedimento: nada de número, prazo ou resultado garantido que não esteja escrito no contexto.
-- PROIBIDO: "ainda tem interesse?", "vi que você não respondeu", "você sumiu", "só passando pra lembrar", cobrar resposta, pedir desculpa, repetir o texto de uma mensagem nossa que já está na conversa.
-- Quem conduz é você: PROIBIDO deixar a decisão solta ("quando quiser", "quando for o momento, é só me chamar", "é só me dar um oi", "fico à disposição"). Feche com uma pergunta concreta (o período pra agendar, se a dúvida foi resolvida, ou se pode chamar numa data).
+- PROIBIDO: "ainda tem interesse?", "ainda tem interesse em dar continuidade?", "você sumiu", "só passando pra lembrar", e repetir a pergunta ou o texto de uma mensagem nossa que já está na conversa. Essa pergunta ele já ignorou: o lembrete tem que trazer um estímulo novo.
+- Quem conduz é você: PROIBIDO deixar a decisão solta ("quando quiser", "quando for o momento, é só me chamar", "é só me dar um oi", "fico à disposição"). Feche com a pergunta do roteiro.
 - Só use preço, condição, promoção, resultado e horário que estejam escritos no contexto acima ou que já apareceram na conversa. Nunca invente nem prometa horário livre.
 - Se ele disse que agora não dá, achou caro ou ia pensar, responda a ISSO com empatia (ex.: parcelamento documentado, avaliação antes de decidir), sem insistir na mesma oferta.
 - Se não cabe follow-up (ele já agendou, se despediu, disse que não quer, pediu pra não receber mensagens, ou o assunto foi resolvido), responda só ${SEM_FOLLOWUP}.
 - Nunca diga que é IA, robô ou sistema.
 
-FORMATO: uma única mensagem de WhatsApp com no máximo 3 frases curtas, sem listas e sem títulos, terminando com no máximo UMA pergunta fácil de responder. Escreva só a mensagem, sem aspas e sem explicação.`;
+FORMATO: uma única mensagem de WhatsApp em 2 ou 3 parágrafos curtos (separados por linha em branco), no tom de conversa de uma atendente, sem listas e sem títulos, terminando com UMA pergunta. Escreva só a mensagem, sem aspas, sem explicação e sem dizer qual roteiro usou.`;
 }
 
 // Turno final que pede o texto (a conversa termina numa mensagem nossa).
@@ -96,7 +103,7 @@ export function limparTextoFollowup(raw) {
     if (s.replace(/[^A-Z_]/g, '').includes(SEM_FOLLOWUP)) return '';
     s = s.replace(/^(mensagem|follow-?up|texto)\s*:\s*/i, '').trim();
     if (/^["“'].*["”']$/s.test(s)) s = s.slice(1, -1).trim();
-    if (!s || s.length > 700) return '';
+    if (!s || s.length > 900) return '';
     if (/\{\{|\[(instru|perfil|regra)/i.test(s)) return '';
     return s;
 }
