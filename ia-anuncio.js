@@ -23,7 +23,7 @@ export function promessasDoAnuncio(...textos) {
 
 // O que é o presente do anúncio de depilação a laser (definido pela clínica em
 // 15/12/2026): 1 sessão de uma área pequena, pra quem fecha pacote.
-export const PRESENTE_LASER = `O QUE É O PRESENTE (definido pela clínica): 1 sessão grátis de depilação a laser numa ÁREA PEQUENA (buço, axilas ou linha alba, à escolha da paciente) pra quem fecha um pacote de 5 ou de 10 sessões. Ele é à parte do bônus do pacote (a sessão extra da própria região contratada continua valendo). A sessão avulsa não tem presente. Não ofereça outra área como presente. Ex.: "e de presente você ganha 1 sessão numa área pequena, como buço ou axilas 🎁".`;
+export const PRESENTE_LASER = `O QUE É O PRESENTE (definido pela clínica): 1 sessão grátis de depilação a laser numa ÁREA PEQUENA (buço, axilas ou linha alba, à escolha da paciente) pra quem fecha um pacote de 5 ou de 10 sessões ou um combo de regiões. Ele é à parte do bônus do pacote (a sessão extra da própria região contratada continua valendo). A sessão avulsa não tem presente. Não ofereça outra área como presente. Ex.: "e de presente você ganha 1 sessão numa área pequena, como buço ou axilas 🎁".`;
 
 const ehLaser = (t) => /depila|laser/i.test(t) && /presente|brinde|b[oô]nus/i.test(t);
 
