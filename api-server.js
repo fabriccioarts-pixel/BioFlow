@@ -14502,12 +14502,19 @@ async function fuRascunhosTabela() {
 // { texto, sem, midiaId }: texto '' = não deu pra usar (cai no texto fixo do lembrete);
 // sem = a Nati leu que não cabe follow-up (conversa encerrada, pediu pra parar);
 // midiaId = foto de resultado da biblioteca escolhida pra ir junto (só no 1º lembrete).
+let _fuIaFalhasOk = false;
+async function fuIaFalhasCol() {
+    if (_fuIaFalhasOk) return;
+    try { await queryD1('ALTER TABLE crm_followup_runs ADD COLUMN ia_falhas INTEGER DEFAULT 0'); } catch (e) { /* já existe */ }
+    _fuIaFalhasOk = true;
+}
+
 async function followupTextoDaNati(lead, phone, passoIdx, total) {
     const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) return { texto: '', sem: false };
+    if (!apiKey) return { texto: '', sem: false, motivo: 'sem GEMINI_API_KEY' };
     const meta = {};
     const history = await getWhatsappAiHistory(phone, 30, meta, 12);
-    if (!history.length) return { texto: '', sem: false };
+    if (!history.length) return { texto: '', sem: false, motivo: 'sem histórico da conversa' };
     marcarRetomadaNoHistorico(history, retomadaDaConversa(meta.todas));
     let perfil = null;
     try {
@@ -14526,7 +14533,7 @@ async function followupTextoDaNati(lead, phone, passoIdx, total) {
     const timer = setTimeout(() => ctrl.abort(), 25000);
     let midiaId = null;
     try {
-        const chamar = async (contents) => {
+        const chamar = async (contents, tentativa = 1) => {
             const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${COPILOT_MODEL}:generateContent`, {
                 method: 'POST', signal: ctrl.signal,
                 headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
@@ -14537,8 +14544,15 @@ async function followupTextoDaNati(lead, phone, passoIdx, total) {
                 }),
             });
             const j = await r.json().catch(() => ({}));
-            if (!r.ok) throw new Error((j.error && j.error.message) || ('Gemini ' + r.status));
-            return j.candidates?.[0]?.content?.parts || [];
+            // Limite de uso ou instabilidade do Gemini: tenta de novo uma vez.
+            if (!r.ok && tentativa === 1 && [429, 500, 502, 503, 504].includes(r.status)) {
+                await new Promise(res => setTimeout(res, 2500));
+                return chamar(contents, 2);
+            }
+            if (!r.ok) throw new Error('Gemini ' + r.status + ': ' + ((j.error && j.error.message) || 'sem detalhe'));
+            const partes = j.candidates?.[0]?.content?.parts || [];
+            if (!partes.length) throw new Error('Gemini sem resposta (' + (j.candidates?.[0]?.finishReason || j.promptFeedback?.blockReason || 'vazio') + ')');
+            return partes;
         };
         let contents = history.concat([{ role: 'user', parts: [{ text: FOLLOWUP_IA_PEDIDO }] }]);
         let parts = await chamar(contents);
@@ -14556,8 +14570,9 @@ async function followupTextoDaNati(lead, phone, passoIdx, total) {
         }
         const raw = parts.map(x => x.text || '').join('').trim();
         if (raw.toUpperCase().includes(SEM_FOLLOWUP)) return { texto: '', sem: true };
-        if (isQualifiedSilenceToken(raw)) return { texto: '', sem: false };
+        if (isQualifiedSilenceToken(raw)) return { texto: '', sem: false, motivo: 'a Nati respondeu com o código de silêncio' };
         const texto = limparTextoFollowup(normalizeAiReply(raw));
+        if (!texto) return { texto: '', sem: false, motivo: raw ? `texto recusado (${raw.length} caracteres): ${raw.slice(0, 80)}` : 'resposta vazia' };
         return { texto, sem: false, midiaId: texto ? midiaId : null };
     } finally { clearTimeout(timer); }
 }
@@ -14753,7 +14768,7 @@ async function followupTick() {
 
             // "A Nati escreve": só dentro das 24h (fora vai o template). Passou do
             // limite de textos por tick? O run fica vencido e sai no próximo tick.
-            let textoIa = '', midiaIa = null;
+            let textoIa = '', midiaIa = null, motivoIa = '';
             if (step.ia && within24) {
                 if (iaGeradosNoTick >= FU_IA_MAX_POR_TICK) continue;
                 iaGeradosNoTick++;
@@ -14767,7 +14782,21 @@ async function followupTick() {
                     }
                     textoIa = nati.texto;
                     midiaIa = nati.midiaId || null;
-                } catch (e) { console.error('follow-up: a Nati não escreveu, vai o texto fixo:', e.message); }
+                    if (!textoIa) motivoIa = nati.motivo || 'sem texto';
+                } catch (e) { motivoIa = e.name === 'AbortError' ? 'o Gemini demorou mais de 25s' : e.message; }
+                // A Nati não escreveu: antes de cair no texto fixo, tenta de novo daqui
+                // a 10 min (até 2 vezes), enquanto a janela de 24h tiver folga.
+                if (!textoIa) {
+                    const falhas = Number(run.ia_falhas) || 0;
+                    const folgaJanela = lastInDate && (Date.now() - lastInDate.getTime()) < 22 * 3600000;
+                    console.error(`follow-up: a Nati não escreveu (tentativa ${falhas + 1}) para o lead ${lead.id}: ${motivoIa}`);
+                    if (falhas < 2 && folgaJanela) {
+                        await fuIaFalhasCol();
+                        await queryD1('UPDATE crm_followup_runs SET ia_falhas = ?, next_send_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+                            [falhas + 1, followupAtSql(new Date(Date.now() + 10 * 60000)), run.id]);
+                        continue;
+                    }
+                }
             }
 
             // Avança o run ANTES de enviar. Se a função morrer (timeout da Vercel)
@@ -14791,6 +14820,8 @@ async function followupTick() {
                 const nextAt = new Date(Math.max(anchor.getTime() + delayMs, Date.now() + delayMs));
                 await queryD1("UPDATE crm_followup_runs SET step_idx = ?, attempts = attempts + 1, next_send_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", [nextIdx, followupAtSql(nextAt), run.id]);
             }
+            // Cada lembrete tem as suas próprias tentativas da Nati.
+            if (Number(run.ia_falhas)) await queryD1('UPDATE crm_followup_runs SET ia_falhas = 0 WHERE id = ?', [run.id]).catch(() => {});
 
             if (textoIa) {
                 try {
@@ -14808,7 +14839,7 @@ async function followupTick() {
             } else if (within24 && texto.trim()) {
                 try {
                     await sendWhatsappTextInternal(lead.telefone, texto, 'followup');
-                    logLeadEvent(lead.id, 'follow_up_automatico', 'sistema', `passo ${run.step_idx + 1}/${steps.length}`);
+                    logLeadEvent(lead.id, 'follow_up_automatico', 'sistema', `passo ${run.step_idx + 1}/${steps.length}${motivoIa ? ` (texto fixo: a Nati não escreveu — ${String(motivoIa).slice(0, 160)})` : ''}`);
                 }
                 catch (e) { console.error('follow-up: envio falhou:', e.message); }
             } else if (stepTemplate) {
