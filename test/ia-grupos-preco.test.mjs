@@ -48,3 +48,52 @@ test('depilação: devolve as regiões com os pacotes, e não o item genérico',
     assert.equal(respostaDepilacaoParaIa(tabela, 'laser led', opts), null);     // laser que não é depilação
     assert.equal(respostaDepilacaoParaIa(tabela, 'botox', opts), null);
 });
+
+// Combos reais da tabela (15/12/2026) + regiões avulsas.
+const TABELA_COMBOS = [
+    { nome: 'Combo Clássico - Virilha completa + perianal + axilas (Pacote com 8 sessões dinheiro ou pix))', valor: 850, condicao: '8 sessões', informar: true },
+    { nome: 'Combo Clássico - Virilha completa + perianal + axilas (Pacote com 8 sessões parcelado em 8x)', valor: 1250, condicao: '8 sessões', informar: true },
+    { nome: 'Combo Completo - Perna completa + virilha completa + perianal + axilas + buço(Pacote com 8 sessões dinheiro ou pix))', valor: 1250, condicao: '8 sessões', informar: true },
+    { nome: 'Combo Completo - Perna completa + virilha completa + perianal + axilas + buço(Pacote com 8 sessões parcelado em 8x)', valor: 1750, condicao: '8 sessões', informar: true },
+    { nome: 'Combo Queridinho - Virilha completa + perianal + axilas + buço (Pacote com 8 sessões dinheiro ou pix))', valor: 950, condicao: '8 sessões', informar: true },
+    { nome: 'Combo Queridinho - Virilha completa + perianal + axilas + buço (Pacote com 8 sessões parcelado em 8x)', valor: 1450, condicao: '8 sessões', informar: true },
+    { nome: 'Combo Único - Virilha completa + Perianal (Pacote com 8 sessões dinheiro ou pix))', valor: 750, condicao: '8 sessões', informar: true },
+    { nome: 'Combo Único - Virilha completa + Perianal (Pacote com 8 sessões parcelado em 8x)', valor: 1050, condicao: '8 sessões', informar: true },
+    { nome: 'Laser Axilas', valor: 59.99, condicao: 'por sessão', informar: true },
+    { nome: 'Laser Axilas — 5 sessões', valor: 274.99, condicao: '', informar: true },
+    { nome: 'Laser Axilas — 10 sessões', valor: 494.99, condicao: '', informar: true },
+    { nome: 'Laser Virilha Simples', valor: 69.99, condicao: 'por sessão', informar: true },
+    { nome: 'Laser Virilha Simples — 5 sessões', valor: 324.99, condicao: '', informar: true },
+    { nome: 'Laser Virilha Simples — 10 sessões', valor: 584.99, condicao: '', informar: true },
+];
+const OPTS_COMBO = { formatar: v => 'R$ ' + v.toFixed(2).replace('.', ','), podeInformar: r => r.informar };
+
+test('depilação: virilha e axila indica o Combo Clássico (o mais barato que cobre as duas)', async () => {
+    const { respostaDepilacaoParaIa } = await import('../ia-grupos-preco.js');
+    const r = respostaDepilacaoParaIa(TABELA_COMBOS, 'depilação a laser virilha e axila', OPTS_COMBO);
+    assert.equal(r.combo_indicado.combo, 'Combo Clássico');
+    assert.equal(r.combo_indicado.a_vista, 'R$ 850,00 no Pix ou dinheiro');
+    assert.equal(r.combo_indicado.parcelado, 'R$ 1250,00 em até 8x no cartão');
+    assert.equal(r.combo_indicado.sessoes, 8);
+    assert.match(r.combo_indicado.inclui, /Virilha completa \+ perianal \+ axilas/);
+    assert.equal(r.combos.length, 4);
+    assert.deepEqual(r.combos.map(c => c.combo), ['Combo Único', 'Combo Clássico', 'Combo Queridinho', 'Combo Completo']);
+    assert.match(r.instrucao, /DUAS OU MAIS REGIÕES/);
+});
+
+test('depilação: com buço indica o Queridinho; com perna, o Completo; uma região não indica combo', async () => {
+    const { respostaDepilacaoParaIa } = await import('../ia-grupos-preco.js');
+    assert.equal(respostaDepilacaoParaIa(TABELA_COMBOS, 'depilação axilas e buço', OPTS_COMBO).combo_indicado.combo, 'Combo Queridinho');
+    assert.equal(respostaDepilacaoParaIa(TABELA_COMBOS, 'depilação pernas e axilas', OPTS_COMBO).combo_indicado.combo, 'Combo Completo');
+    assert.equal(respostaDepilacaoParaIa(TABELA_COMBOS, 'depilação virilha e perianal', OPTS_COMBO).combo_indicado.combo, 'Combo Único');
+    const uma = respostaDepilacaoParaIa(TABELA_COMBOS, 'depilação a laser axilas', OPTS_COMBO);
+    assert.equal(uma.combo_indicado, undefined);
+    assert.ok(uma.combos.length);
+});
+
+test('regiões citadas no pedido', async () => {
+    const { regioesCitadas } = await import('../ia-grupos-preco.js');
+    assert.deepEqual(regioesCitadas('Virilha\nAxila'), ['axilas', 'virilha']);
+    assert.deepEqual(regioesCitadas('buço e perna'), ['buco', 'perna']);
+    assert.deepEqual(regioesCitadas('quanto custa'), []);
+});

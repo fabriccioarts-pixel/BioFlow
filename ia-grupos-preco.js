@@ -69,6 +69,40 @@ export function respostaBioestimuladorParaIa(pedido, { formatar }) {
 const DEPILACAO_ITEM = /^Laser (.+?)(?: — (5|10) sessões)?$/;
 const DEPILACAO_FORA = new Set(['led therapy', 'led', 'contorno da barba']); // "Laser Led - Therapy" não é depilação
 
+// Combos de depilação (ex.: "Combo Clássico - Virilha completa + perianal + axilas
+// (Pacote com 8 sessões dinheiro ou pix))" e a mesma linha "parcelado em 8x").
+// Caso real (15/12/2026): a paciente pediu virilha e axila vindo de um anúncio de
+// combo, e a Nati mandou avulsa, 5 e 10 sessões de cada região (seis valores) em vez
+// do Combo Clássico, que cobre as duas e sai mais barato.
+const COMBO_ITEM = /^(Combo [^-]+?)\s*-\s*(.+?)\s*\(\s*Pacote com (\d+) sess(?:õ|o)es (dinheiro ou pix|parcelado em (\d+)x)\s*\)+\s*$/i;
+const REGIAO_CHAVES = [
+    ['axilas', /axila/],
+    ['virilha', /virilha/],
+    ['perianal', /perianal|\banus\b/],
+    ['buco', /\bbuco\b|bigode/],
+    ['perna', /perna/],
+];
+
+// Regiões de depilação citadas num texto (chaves de REGIAO_CHAVES).
+export function regioesCitadas(texto) {
+    const p = norm(texto);
+    return REGIAO_CHAVES.filter(([, re]) => re.test(p)).map(([k]) => k);
+}
+
+export function combosDeDepilacao(tabela, { formatar, podeInformar }) {
+    const porNome = new Map();
+    for (const row of tabela || []) {
+        const m = COMBO_ITEM.exec(String(row.nome || '').trim());
+        if (!m || !podeInformar(row)) continue;
+        const nome = m[1].trim();
+        const c = porNome.get(nome) || { combo: nome, inclui: m[2].trim(), sessoes: Number(m[3]), regioes: regioesCitadas(m[2]) };
+        if (m[5]) c.parcelado = `${formatar(row.valor)} em até ${m[5]}x no cartão`;
+        else { c.a_vista = `${formatar(row.valor)} no Pix ou dinheiro`; c._valor = Number(row.valor); }
+        porNome.set(nome, c);
+    }
+    return [...porNome.values()].filter(c => c.a_vista).sort((a, b) => a._valor - b._valor);
+}
+
 export function ehPedidoDeDepilacao(pedido) {
     const p = norm(pedido);
     return /\bdepila/.test(p) || /\bepila/.test(p);
@@ -99,10 +133,18 @@ export function respostaDepilacaoParaIa(tabela, pedido, { formatar, podeInformar
         const citaRegiao = regioes.some(r => norm(r.regiao).split(' ').some(t => t.length > 3 && (palavras.has(t) || palavras.has(t.replace(/s$/, '')))));
         if (!citaRegiao) return null;
     }
+    const combos = combosDeDepilacao(tabela, { formatar, podeInformar });
+    const pedidas = regioesCitadas(pedido);
+    const indicado = pedidas.length >= 2 ? combos.find(c => pedidas.every(k => c.regioes.includes(k))) : null;
+    const limpo = c => { const { _valor, regioes: _r, ...resto } = c; return resto; };
     return {
         encontrado: true,
         procedimento: 'Depilação a laser (Acruss)',
         regioes,
-        instrucao: 'Use só a linha da região que o paciente pediu (se ele não disse a região, pergunte qual é, sem citar valores). Apresente nesta ordem: o protocolo de 10 sessões como o mais indicado (valor total, valor por sessão e o bônus de 1 sessão extra), depois o pacote de 5 sessões e, por último, a sessão avulsa. Valores EXATOS; não faça outras contas. Região fora da lista: diga que confirma com a equipe.'
+        ...(combos.length ? { combos: combos.map(limpo) } : {}),
+        ...(indicado ? { combo_indicado: limpo(indicado) } : {}),
+        instrucao: 'DUAS OU MAIS REGIÕES (pedidas agora ou antes na conversa): ofereça UM combo como recomendação. Use "combo_indicado" quando vier; senão escolha em "combos" o de menor valor que inclua todas as regiões que ele pediu. Diga o nome, o que inclui, as sessões e os dois valores (à vista e parcelado), em no máximo duas frases. NÃO liste valores por região nesse caso; só se ele pedir. Se nenhum combo inclui todas as regiões pedidas, use as linhas por região, só o protocolo de 10 sessões de cada. '
+            + 'UMA REGIÃO: use só a linha da região que o paciente pediu (se ele não disse a região, pergunte qual é, sem citar valores). Apresente nesta ordem: o protocolo de 10 sessões como o mais indicado (valor total, valor por sessão e o bônus de 1 sessão extra), depois o pacote de 5 sessões e, por último, a sessão avulsa. '
+            + 'Valores EXATOS; não faça outras contas. Região fora da lista: diga que confirma com a equipe.'
     };
 }

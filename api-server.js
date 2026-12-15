@@ -40,6 +40,7 @@ import { WHATSAPP_AI_COMBINAR_RULE, protocoloTaxaLabio, semMarcaNati, telefoneAm
 import { comAusencias, ehInjetavelDaEnfermagem, vagaParaEquipe, combinadosComoAgenda, vagasDoAmigo, comDuracaoDoLabio, ehLabio, LABIO, acharProcedimento, horariosLivres, motivoSemVaga, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaBioestimuladorParaIa, respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
+import { promessaDoAnuncioRule } from './ia-anuncio.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
 import { gerarPixCopiaECola, normalizarChavePix, montarPedidoPixWhatsapp } from './pix.js';
 import { PIX_TOOL_DECLARATION, whatsappAiPixRule, validarPixDaIa, valoresPermitidos, valorDoPixNoHistorico } from './ia-pix.js';
@@ -2259,6 +2260,7 @@ async function getAdContextForPhone(phone) {
         let t = '\n\n[ORIGEM DO LEAD] Esta pessoa chegou clicando num anúncio de Instagram/Facebook da clínica. Baseie a conversa NO QUE ESSE ANÚNCIO PROMETIA — não ofereça um procedimento diferente do anúncio.';
         if (headline) t += `\nTítulo do anúncio: "${headline}"`;
         if (body) t += `\nTexto do anúncio: "${body.slice(0, 600)}"`;
+        t += promessaDoAnuncioRule(headline, body);
         return t;
     } catch (e) { return ''; }
 }
@@ -3076,6 +3078,7 @@ Você tem a ferramenta consultar_preco, que consulta a tabela de preços da clí
 - Se devolver ambiguo: true, pergunte ao paciente qual das opções ele quer, sem citar valores ainda.
 - Se devolver encontrado: false (sem ambiguidade), o procedimento não está na tabela: só use algum preço que o contexto acima documente como autorizado para ele; senão, use a consulta de avaliação, como a regra de valor abaixo manda.
 - Se devolver soroterapia: true, siga a "instrucao" que vier junto: com objetivo, indique 1 ou 2 opções com o valor de cada; sem objetivo, pergunte o objetivo (ou dê o "a partir de"). Soroterapia SEMPRE tem valor informado: nunca diga que a equipe passa o valor depois.
+- Depilação a laser de mais de uma região: consulte UMA vez com todas as regiões no pedido (ex.: "depilação a laser virilha e axila"), pra receber o combo indicado.
 - Não consulte de novo um procedimento cujo valor você já informou nesta conversa.`;
 
 // Mesmo ciclo de function calling da agenda (ver callGeminiWithAgendaTool),
@@ -13593,7 +13596,10 @@ const LEAD_NOME_PLACEHOLDER_RE = /^(lead\s*whatsapp|contato|lead|desconhecido)$/
 function safeLeadFirstName(nome) {
     const n = String(nome || '').trim();
     if (!n || LEAD_NOME_PLACEHOLDER_RE.test(n)) return '';
-    return n.split(/\s+/)[0];
+    const primeiro = n.split(/\s+/)[0];
+    // Só inicial ("A J E", "J.") não é nome: o follow-up saía "Oi A, você chegou...".
+    // Sem nome a frase fica natural ("Oi, você chegou...").
+    return primeiro.replace(/[^\p{L}]/gu, '').length >= 2 ? primeiro : '';
 }
 
 function flowInterpolate(text, ctx) {
