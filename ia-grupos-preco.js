@@ -144,7 +144,7 @@ export function respostaDepilacaoParaIa(tabela, pedido, { formatar, podeInformar
         ...(combos.length ? { combos: combos.map(limpo) } : {}),
         ...(indicado ? { combo_indicado: limpo(indicado) } : {}),
         instrucao: 'DUAS OU MAIS REGIÕES (pedidas agora ou antes na conversa): ofereça UM combo como recomendação. Use "combo_indicado" quando vier; senão escolha em "combos" o de menor valor que inclua todas as regiões que ele pediu. Diga o nome, o que inclui, as sessões e os dois valores (à vista e parcelado), em no máximo duas frases. NÃO liste valores por região nesse caso; só se ele pedir. Se nenhum combo inclui todas as regiões pedidas, use as linhas por região, só o protocolo de 10 sessões de cada. '
-            + 'UMA REGIÃO: use só a linha da região que o paciente pediu (se ele não disse a região, pergunte qual é, sem citar valores). Apresente nesta ordem: o protocolo de 10 sessões como o mais indicado (valor total, valor por sessão e o bônus de 1 sessão extra), depois o pacote de 5 sessões e, por último, a sessão avulsa. '
+            + 'UMA REGIÃO: use só a linha da região que o paciente pediu (se ele não disse a região, pergunte qual é, sem citar valores). Apresente SÓ o protocolo de 10 sessões, como a recomendação (valor total, valor por sessão, o parcelamento se vier e o bônus de 1 sessão extra), e diga numa frase curta, SEM valores, que também tem o pacote de 5 sessões e a sessão avulsa se ela preferir. Os valores do pacote de 5 e da avulsa só se ela perguntar. Se ela não disse qual virilha, use a virilha completa + perianal e não cite a virilha simples. '
             + 'Valores EXATOS; não faça outras contas. Região fora da lista: diga que confirma com a equipe.'
     };
 }
