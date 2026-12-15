@@ -11425,6 +11425,15 @@ header { border-right: 1px solid hsl(16 28% 14%); }
    fundo do próprio textarea; com a barra no estilo WhatsApp o textarea ficou sem
    borda e o gradiente vazava pela caixa toda. */
 #chat-input-text.ia-gerando-ativo { cursor: progress; }
+/* O texto já digitado some enquanto a IA escreve (a resposta dela substitui o
+   campo); sem isso ele ficava embaixo do "Escrevendo resposta". Se der erro, a
+   classe sai e o texto volta como estava. */
+#chat-input-text.ia-gerando-ativo,
+#chat-input-text.ia-gerando-ativo:disabled {
+    color: transparent !important;
+    -webkit-text-fill-color: transparent !important;
+    caret-color: transparent;
+}
 .wa-barra #chat-input-text.ia-gerando-ativo::placeholder, #chat-input-text.ia-gerando-ativo::placeholder { color: transparent; }
 .wa-barra.ia-gerando-ativo { position: relative; border-color: transparent !important; }
 .wa-barra.ia-gerando-ativo::before {
