@@ -40,6 +40,11 @@ test('regra traz passo, ângulo, nome e as proibições', () => {
     assert.match(r, /Procura: Depilação a laser/);
     assert.doesNotMatch(followupIaRule({ passoIdx: 0, total: 3, nome: '' }), /primeiro nome/);
     assert.match(FOLLOWUP_IA_PEDIDO, /não é do paciente/);
+    const primeiro = followupIaRule({ passoIdx: 0, total: 3, nome: 'Ana' });
+    assert.match(primeiro, /GANCHO/);
+    assert.match(primeiro, /CURIOSIDADE/);
+    assert.match(primeiro, /RESULTADO/);
+    assert.match(primeiro, /NÃO repita a pergunta que ficou sem resposta/);
 });
 
 test('limpa o texto da IA e recusa o que não serve', () => {

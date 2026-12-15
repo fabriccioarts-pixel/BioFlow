@@ -28,8 +28,8 @@ export function anguloDoPasso(passoIdx, total) {
 }
 
 const ANGULOS = {
-    retomar: `É o PRIMEIRO lembrete. Retome exatamente o ponto em que a conversa parou: a dúvida que ficou no ar, o valor que você passou, a pergunta que ele não respondeu. Ajude a dar o próximo passo (ex.: tirar a dúvida que travou, oferecer o período pra agendar).`,
-    novidade: `É um lembrete do MEIO da sequência (ele já recebeu um lembrete e não respondeu). Não repita o lembrete anterior: traga UM motivo novo e concreto pra ele voltar, ligado ao que ele procura, como o resultado que o procedimento entrega, como é a sessão, ou uma condição de pagamento. Use só o que está documentado no contexto.`,
+    retomar: `É o PRIMEIRO lembrete. Parta do ponto em que a conversa parou (o que ele procura, a dúvida que ficou no ar, o valor que você passou), mas NÃO repita a pergunta que ficou sem resposta: dê a ele um motivo pra responder agora.`,
+    novidade: `É um lembrete do MEIO da sequência (ele já recebeu um lembrete e não respondeu). Não repita o lembrete anterior nem o gancho que ele já usou: traga um gancho NOVO (outro detalhe curioso ou outro resultado), ou uma condição de pagamento documentada.`,
     despedida: `É o ÚLTIMO lembrete. Seja leve e sem pressão: mostre que entende se não for o momento e deixe uma porta aberta concreta (ex.: "se fizer mais sentido no mês que vem, me fala que eu te chamo"). Nada de culpa nem de "última chance".`,
 };
 
@@ -70,6 +70,11 @@ REGRA DE MODO: FOLLOW-UP (vale mais que qualquer instrução acima sobre como re
 O paciente parou de responder. A última mensagem da conversa é NOSSA e ficou sem resposta. Sua tarefa é escrever UMA mensagem de follow-up pra ele voltar à conversa, personalizada pelo que ele contou.${primeiro ? ` O primeiro nome dele é ${primeiro}.` : ''}
 Lembrete ${passoIdx + 1} de ${total}. ${ANGULOS[angulo]}
 - Fale do que ELE procura e do que ELE disse (procedimento, região, dúvida, unidade). Uma mensagem que serviria pra qualquer lead está errada.
+- GANCHO (obrigatório nos lembretes que não são o último): abra com UMA destas duas coisas, ligada ao que ele quer mudar:
+  1) CURIOSIDADE: um detalhe interessante e pouco conhecido do procedimento que ele procura, que dê vontade de saber mais (como age no corpo, por que funciona onde outras coisas não funcionaram, o que muda já nas primeiras sessões). Ex. de tom (depilação a laser): "Sabia que o laser age na raiz do pelo? Por isso ele vem cada vez mais fino a cada sessão, até a lâmina deixar de fazer falta." Não copie esse exemplo: o detalhe tem que ser do procedimento DELE.
+  2) RESULTADO: o que muda pra ele depois do tratamento, na região ou no incômodo que ele contou (a roupa que veste melhor, a região mais firme, o fim da lâmina), dito de forma concreta e visual.
+  Depois do gancho, uma pergunta curta e fácil que puxe a resposta (ex.: qual região mais incomoda, se ele quer ver como funciona, se quer saber o valor). A pergunta não pode ser a mesma que ficou sem resposta.
+  O gancho só pode usar o que está no contexto acima ou é conhecimento geral e seguro sobre o procedimento: nada de número, prazo ou resultado garantido que não esteja escrito no contexto.
 - PROIBIDO: "ainda tem interesse?", "vi que você não respondeu", "você sumiu", "só passando pra lembrar", cobrar resposta, pedir desculpa, repetir o texto de uma mensagem nossa que já está na conversa.
 - Quem conduz é você: PROIBIDO deixar a decisão solta ("quando quiser", "quando for o momento, é só me chamar", "é só me dar um oi", "fico à disposição"). Feche com uma pergunta concreta (o período pra agendar, se a dúvida foi resolvida, ou se pode chamar numa data).
 - Só use preço, condição, promoção, resultado e horário que estejam escritos no contexto acima ou que já apareceram na conversa. Nunca invente nem prometa horário livre.
