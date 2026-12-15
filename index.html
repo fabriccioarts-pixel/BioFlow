@@ -4266,14 +4266,21 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                     </button>
                 </div>
 
-                <!-- Busca -->
-                <div style="position: relative;">
-                    <i class="fa-solid fa-magnifying-glass"
-                        style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--text-muted);"></i>
-                    <input type="text" id="chat-search-input"
-                        placeholder="Buscar conversa por nome, número ou mensagem..."
+                <!-- Busca (igual à do WhatsApp) -->
+                <div class="wa-busca">
+                    <i class="fa-solid fa-magnifying-glass wa-busca__ico" aria-hidden="true"></i>
+                    <input type="text" id="chat-search-input" class="wa-busca__input"
+                        placeholder="Pesquisar"
+                        aria-label="Pesquisar conversa por nome, número ou mensagem"
+                        title="Pesquise por nome, número ou mensagem"
+                        autocomplete="off"
                         oninput="filterChatContacts(this.value)"
-                        style="width: 100%; background: var(--bg-main); border: 1px solid var(--border-color); color: var(--text-main); padding: 0.6rem 1rem 0.6rem 2.2rem; border-radius: 8px; outline: none; box-sizing: border-box;">
+                        onkeydown="if (event.key === 'Escape') { this.value = ''; filterChatContacts(''); this.blur(); }">
+                    <button type="button" class="wa-busca__limpar" aria-label="Limpar pesquisa" title="Limpar"
+                        onmousedown="event.preventDefault()"
+                        onclick="const i = document.getElementById('chat-search-input'); i.value = ''; filterChatContacts(''); i.focus();">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
                 </div>
                 <!-- Chips de acesso rápido aos filtros mais usados (embaixo da busca) -->
                 <div id="chat-filter-chips"

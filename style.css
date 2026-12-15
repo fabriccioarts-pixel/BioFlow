@@ -12473,3 +12473,37 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
     .sup-revisar { grid-template-columns: 110px 1fr; gap: 0 1rem; }
     .sup-revisar .sup-foto { width: 110px; height: 110px; }
 }
+
+
+/* === Barra de pesquisa da lista de conversas, igual à do WhatsApp ===
+   Pílula de 40px sem borda, lupa à esquerda, borda verde ao focar e um X pra
+   limpar quando tem texto. O fundo acompanha o tema (claro/escuro). */
+.wa-busca { position: relative; display: flex; align-items: center; height: 40px; }
+.wa-busca__ico {
+    position: absolute; left: 16px; top: 50%; transform: translateY(-50%);
+    font-size: 0.95rem; color: var(--text-muted); pointer-events: none;
+}
+.wa-busca input.wa-busca__input {
+    display: block; margin: 0; box-shadow: none;
+    width: 100%; height: 40px; box-sizing: border-box;
+    padding: 0 40px 0 48px;
+    border: 2px solid transparent; border-radius: 999px; outline: none;
+    background: color-mix(in srgb, var(--text-main) 8%, var(--bg-card));
+    color: var(--text-main); font-size: 0.94rem; font-family: inherit;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.wa-busca input.wa-busca__input::placeholder { color: var(--text-muted); opacity: 1; }
+.wa-busca input.wa-busca__input:hover { background: color-mix(in srgb, var(--text-main) 11%, var(--bg-card)); }
+.wa-busca input.wa-busca__input:focus {
+    border-color: #21c063;
+    box-shadow: none;
+    background: color-mix(in srgb, var(--text-main) 8%, var(--bg-card));
+}
+.wa-busca__limpar {
+    position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+    display: none; align-items: center; justify-content: center;
+    width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%;
+    background: transparent; color: var(--text-muted); cursor: pointer; font-size: 0.95rem;
+}
+.wa-busca__limpar:hover { color: var(--text-main); background: color-mix(in srgb, var(--text-main) 10%, transparent); }
+.wa-busca input.wa-busca__input:not(:placeholder-shown) ~ .wa-busca__limpar { display: inline-flex; }
