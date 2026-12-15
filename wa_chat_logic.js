@@ -7579,6 +7579,8 @@ let schedMsgs = [];
 let schedEditId = null;
 let schedTemplates = null;
 let schedLastLoad = { phone: null, at: 0 };
+// Follow-up escrito pela Nati esperando aprovação (modo revisão do follow-up).
+let fuRascunhos = [];
 
 function schedParse(sql) { return new Date(String(sql).replace(' ', 'T') + 'Z'); }
 function schedFmt(sql) {
@@ -7628,13 +7630,19 @@ function schedGetWhen() {
 async function loadScheduledMsgs(phone) {
     schedLastLoad = { phone, at: Date.now() };
     try {
-        const res = await fetch('/api/scheduled-msgs?phone=' + encodeURIComponent(phone));
+        const [res, resFu] = await Promise.all([
+            fetch('/api/scheduled-msgs?phone=' + encodeURIComponent(phone)),
+            fetch('/api/followup/rascunhos?phone=' + encodeURIComponent(phone)).catch(() => null),
+        ]);
         const json = await res.json();
         if (!res.ok) throw new Error(json.error);
+        const jsonFu = resFu && resFu.ok ? await resFu.json().catch(() => ({})) : {};
         if (!window.currentActiveChat || window.currentActiveChat.phone !== phone) return; // já trocou de conversa
         schedMsgs = json.mensagens || [];
+        fuRascunhos = jsonFu.rascunhos || [];
     } catch (e) {
         schedMsgs = [];
+        fuRascunhos = [];
     }
     renderScheduledStrip();
 }
@@ -7642,9 +7650,20 @@ async function loadScheduledMsgs(phone) {
 function renderScheduledStrip() {
     const strip = document.getElementById('chat-scheduled-strip');
     if (!strip) return;
-    if (!schedMsgs.length) { strip.style.display = 'none'; strip.innerHTML = ''; return; }
+    if (!schedMsgs.length && !fuRascunhos.length) { strip.style.display = 'none'; strip.innerHTML = ''; return; }
     strip.style.display = 'flex';
-    strip.innerHTML = schedMsgs.map(m => {
+    const rascunhosHtml = fuRascunhos.map(r =>
+        '<div class="sched-item is-draft">' +
+        '<i class="fa-solid fa-wand-magic-sparkles"></i>' +
+        '<div class="sched-item-body">' +
+        '<div class="sched-item-when">Follow-up escrito pela Nati <span>· lembrete ' + Number(r.passo) + ' de ' + Number(r.total) + ', aguardando sua aprovação</span></div>' +
+        '<div class="sched-item-text is-full">' + escapeHtml(r.texto) + '</div>' +
+        '</div>' +
+        '<button class="sched-item-btn is-primary" onclick="enviarRascunhoFollowup(\'' + r.id + '\', this)">Enviar</button>' +
+        '<button class="sched-item-btn" onclick="editarRascunhoFollowup(\'' + r.id + '\')">Editar</button>' +
+        '<button class="sched-item-btn is-danger" onclick="descartarRascunhoFollowup(\'' + r.id + '\')">Descartar</button>' +
+        '</div>').join('');
+    strip.innerHTML = rascunhosHtml + schedMsgs.map(m => {
         const falhou = m.status === 'falhou';
         const quem = m.origem === 'ia' ? 'combinado pela IA' : 'por ' + (m.created_by || 'equipe');
         return '<div class="sched-item' + (falhou ? ' is-failed' : '') + '">' +
@@ -7754,6 +7773,49 @@ async function saveScheduledMsg() {
     } catch (e) {
         showToast(e.message || 'Erro ao programar a mensagem.', 'danger');
         btn.disabled = false;
+    }
+}
+
+async function enviarRascunhoFollowup(id, btn) {
+    if (btn) btn.disabled = true;
+    try {
+        const res = await fetch('/api/followup/rascunhos/' + id + '/enviar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json.error || 'Não foi possível enviar.');
+        showToast('Follow-up enviado.');
+    } catch (e) {
+        showToast(e.message, 'danger');
+    }
+    if (window.currentActiveChat) {
+        loadScheduledMsgs(window.currentActiveChat.phone);
+        openChat(window.currentActiveChat.phone, window.currentActiveChat.name, true);
+    }
+}
+
+// Leva o texto pra caixa de mensagem: a pessoa ajusta e envia como uma mensagem normal.
+async function editarRascunhoFollowup(id) {
+    const r = fuRascunhos.find(x => x.id === id);
+    if (!r) return;
+    const input = document.getElementById('chat-input-text');
+    if (input) {
+        input.value = r.texto;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.focus();
+    }
+    fuRascunhos = fuRascunhos.filter(x => x.id !== id);
+    renderScheduledStrip();
+    fetch('/api/followup/rascunhos/' + id + '/descartar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ motivo: 'editado' }) }).catch(() => {});
+}
+
+async function descartarRascunhoFollowup(id) {
+    try {
+        const res = await fetch('/api/followup/rascunhos/' + id + '/descartar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        if (!res.ok) throw new Error();
+        fuRascunhos = fuRascunhos.filter(x => x.id !== id);
+        renderScheduledStrip();
+        showToast('Follow-up descartado.');
+    } catch (e) {
+        showToast('Não foi possível descartar.', 'danger');
     }
 }
 
