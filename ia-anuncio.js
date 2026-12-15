@@ -21,12 +21,19 @@ export function promessasDoAnuncio(...textos) {
     return [...new Set(frases)].slice(0, 2);
 }
 
+// O que é o presente do anúncio de depilação a laser (definido pela clínica em
+// 15/12/2026): a sessão extra do pacote, que já é o bônus da tabela.
+export const PRESENTE_LASER = `O QUE É O PRESENTE (definido pela clínica): 1 sessão extra grátis pra quem fecha o pacote de 5 ou de 10 sessões de depilação a laser. É a MESMA sessão de bônus da tabela: apresente como o presente do anúncio, nunca como presente + bônus (não são 2 sessões). A sessão avulsa não tem presente. Ex.: "e de presente você ganha 1 sessão extra no pacote 🎁".`;
+
+const ehLaser = (t) => /depila|laser/i.test(t) && /presente|brinde|b[oô]nus/i.test(t);
+
 // Bloco extra do [ORIGEM DO LEAD]. '' quando o anúncio não promete nada.
 export function promessaDoAnuncioRule(headline, body) {
     const frases = promessasDoAnuncio(headline, body);
     if (!frases.length) return '';
+    const laser = ehLaser(`${headline} ${body}`);
     return `
 PROMESSA DO ANÚNCIO: ${frases.map(f => `"${f.slice(0, 220)}"`).join(' / ')}
 - Foi isso que fez o paciente clicar. Cite essa promessa, com as palavras do anúncio, na mesma resposta em que você passar o valor ou convidar pro agendamento (uma frase curta, ex.: "e a sua primeira sessão vem com o presente do anúncio ✨"). Não precisa repetir depois, a não ser que ele pergunte.
-- Não invente o que é o presente/brinde, o tamanho do desconto ou regras que o anúncio e o contexto não dizem. Se ele perguntar e isso não estiver escrito, diga que vai confirmar certinho e já te fala, sem dizer que vai passar pra equipe.`;
+${laser ? '- ' + PRESENTE_LASER + '\n' : ''}- Não invente o que é o presente/brinde${laser ? ' além do que está escrito acima' : ''}, o tamanho do desconto ou regras que o anúncio e o contexto não dizem. Se ele perguntar e isso não estiver escrito, diga que vai confirmar certinho e já te fala, sem dizer que vai passar pra equipe.`;
 }

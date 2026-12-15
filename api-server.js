@@ -42,6 +42,7 @@ import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaBioestimuladorParaIa, respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
 import { promessaDoAnuncioRule } from './ia-anuncio.js';
 import { compraDoAtendimento } from './capi-atendimento.js';
+import { aberturaRule, ehPrimeiraResposta, PRECO_EM_DEGRAUS_RULE } from './ia-abertura.js';
 import { WHATSAPP_AI_ADIAMENTO_RULE, ehReacaoPositiva, ehPropostaDeRetorno, mensagemDeConfirmacao, pedidoDeRetorno, varsDoTemplateRetorno } from './ia-retorno.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
 import { gerarPixCopiaECola, normalizarChavePix, montarPedidoPixWhatsapp } from './pix.js';
@@ -3269,6 +3270,8 @@ async function callGeminiForWhatsappReply(phone) {
     const pixRule = pixAtivo ? whatsappAiPixRule({ sinalValor: CONSULTA_AVALIACAO.valor, abatimento: CONSULTA_AVALIACAO.abatimento }) : '';
     const systemPrompt = context + nowContext + adContext + brainRule + behaviorRule + mediaRule + precoRule + pixRule + valorRule + regraDddParaIa(phone) + WHATSAPP_AI_ADIAMENTO_RULE + WHATSAPP_AI_RETORNO_RULE + WHATSAPP_AI_FORMAT_RULE
         + WHATSAPP_AI_NAO_REPETIR_RULE + perguntaPendenteRule(historyMeta.rows) + retomadaRule(retomada)
+        // Abertura curta e preço em degraus (ver ia-abertura.js).
+        + PRECO_EM_DEGRAUS_RULE + aberturaRule(!retomada && ehPrimeiraResposta(historyMeta.todas))
         // Fatos: no fim, pra pesar mais que os exemplos do contexto (ver ia-fatos.js).
         + WHATSAPP_AI_FATOS_RULE
         + (agendaAtiva ? WHATSAPP_AI_HORARIOS_RULE : '')
