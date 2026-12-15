@@ -14444,11 +14444,13 @@ async function fuRascunhosTabela() {
         status TEXT NOT NULL DEFAULT 'pendente',
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP, decided_at DATETIME, decided_by TEXT)`);
     await queryD1('CREATE INDEX IF NOT EXISTS idx_fu_rasc_phone ON crm_followup_rascunhos (phone, status)');
+    try { await queryD1('ALTER TABLE crm_followup_rascunhos ADD COLUMN midia_id TEXT'); } catch (e) { /* já existe */ }
     fuRascunhosOk = true;
 }
 
-// { texto, sem }: texto '' = não deu pra usar (cai no texto fixo do lembrete);
-// sem = a Nati leu que não cabe follow-up (conversa encerrada, pediu pra parar).
+// { texto, sem, midiaId }: texto '' = não deu pra usar (cai no texto fixo do lembrete);
+// sem = a Nati leu que não cabe follow-up (conversa encerrada, pediu pra parar);
+// midiaId = foto de resultado da biblioteca escolhida pra ir junto (só no 1º lembrete).
 async function followupTextoDaNati(lead, phone, passoIdx, total) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) return { texto: '', sem: false };
@@ -14465,34 +14467,58 @@ async function followupTextoDaNati(lead, phone, passoIdx, total) {
     const systemPrompt = (await getWhatsappAiContext()) + getNowContextForPrompt(await getHorarioAtendimento())
         + (await getAdContextForPhone(phone)) + WHATSAPP_AI_FATOS_RULE
         + followupIaRule({ passoIdx, total, nome: safeLeadFirstName(lead.nome) || '', perfil });
+    // 1º lembrete = prova social: a Nati pode buscar uma foto de resultado do
+    // procedimento na biblioteca (a mesma ferramenta do chat). Uma busca só.
+    let comFoto = passoIdx === 0;
+    if (comFoto) { try { comFoto = await getWhatsappAiMediaEnabled(); } catch (e) { comFoto = false; } }
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 25000);
+    let midiaId = null;
     try {
-        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${COPILOT_MODEL}:generateContent`, {
-            method: 'POST', signal: ctrl.signal,
-            headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
-            body: JSON.stringify({
-                systemInstruction: { parts: [{ text: systemPrompt }] },
-                contents: history.concat([{ role: 'user', parts: [{ text: FOLLOWUP_IA_PEDIDO }] }]),
-            }),
-        });
-        const j = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error((j.error && j.error.message) || ('Gemini ' + r.status));
-        const raw = (j.candidates?.[0]?.content?.parts || []).map(x => x.text || '').join('').trim();
+        const chamar = async (contents) => {
+            const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${COPILOT_MODEL}:generateContent`, {
+                method: 'POST', signal: ctrl.signal,
+                headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
+                body: JSON.stringify({
+                    systemInstruction: { parts: [{ text: systemPrompt }] },
+                    contents,
+                    ...(comFoto ? { tools: [{ functionDeclarations: [MEDIA_TOOL_DECLARATION] }] } : {}),
+                }),
+            });
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error((j.error && j.error.message) || ('Gemini ' + r.status));
+            return j.candidates?.[0]?.content?.parts || [];
+        };
+        let contents = history.concat([{ role: 'user', parts: [{ text: FOLLOWUP_IA_PEDIDO }] }]);
+        let parts = await chamar(contents);
+        const fc = parts.find(x => x.functionCall && x.functionCall.name === 'buscar_imagem_resultado');
+        if (fc) {
+            const a = fc.functionCall.args || {};
+            let resp = { encontrada: false };
+            try {
+                const m = await matchMediaForProcedure(a.procedimento, a.detalhes, await aiSentMediaNames(phone), a.idade);
+                if (m && !m.jaEnviada) { midiaId = m.id; resp = { encontrada: true, nome: m.nome }; }
+                else if (m && m.jaEnviada) resp = { encontrada: false, aviso: 'Ele já recebeu as fotos desse procedimento: não fale de foto nem de casos, use o resultado em palavras.' };
+            } catch (e) { /* segue sem foto */ }
+            contents = contents.concat([{ role: 'model', parts }, { role: 'user', parts: [{ functionResponse: { name: 'buscar_imagem_resultado', response: resp } }] }]);
+            parts = await chamar(contents);
+        }
+        const raw = parts.map(x => x.text || '').join('').trim();
         if (raw.toUpperCase().includes(SEM_FOLLOWUP)) return { texto: '', sem: true };
         if (isQualifiedSilenceToken(raw)) return { texto: '', sem: false };
-        return { texto: limparTextoFollowup(normalizeAiReply(raw)), sem: false };
+        const texto = limparTextoFollowup(normalizeAiReply(raw));
+        return { texto, sem: false, midiaId: texto ? midiaId : null };
     } finally { clearTimeout(timer); }
 }
 
-async function followupCriarRascunho(run, lead, passoIdx, total, texto) {
+async function followupCriarRascunho(run, lead, passoIdx, total, texto, midiaId = null) {
     await fuRascunhosTabela();
     // Um rascunho por follow-up: o do lembrete anterior, se ninguém aprovou, sai do chat.
     await queryD1("UPDATE crm_followup_rascunhos SET status = 'substituido', decided_at = CURRENT_TIMESTAMP WHERE run_id = ? AND status = 'pendente'", [run.id]);
     const id = 'fr_' + crypto.randomBytes(6).toString('hex');
     const phone = String(lead.telefone || run.phone || '').replace(/\D/g, '');
-    await queryD1('INSERT INTO crm_followup_rascunhos (id, run_id, lead_id, phone, passo, total, texto) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        [id, run.id, lead.id, phone, passoIdx + 1, total, texto]);
+    await queryD1('INSERT INTO crm_followup_rascunhos (id, run_id, lead_id, phone, passo, total, texto, midia_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [id, run.id, lead.id, phone, passoIdx + 1, total, texto, midiaId || null]);
     logLeadEvent(lead.id, 'follow_up_rascunho', 'sistema', `lembrete ${passoIdx + 1}/${total} escrito pela Nati, aguardando aprovação no chat`);
     await schedNotify(`Follow-up da Nati para ${safeLeadFirstName(lead.nome) || phone} esperando aprovação no chat.`, phone);
     return id;
@@ -14676,7 +14702,7 @@ async function followupTick() {
 
             // "A Nati escreve": só dentro das 24h (fora vai o template). Passou do
             // limite de textos por tick? O run fica vencido e sai no próximo tick.
-            let textoIa = '';
+            let textoIa = '', midiaIa = null;
             if (step.ia && within24) {
                 if (iaGeradosNoTick >= FU_IA_MAX_POR_TICK) continue;
                 iaGeradosNoTick++;
@@ -14689,6 +14715,7 @@ async function followupTick() {
                         continue;
                     }
                     textoIa = nati.texto;
+                    midiaIa = nati.midiaId || null;
                 } catch (e) { console.error('follow-up: a Nati não escreveu, vai o texto fixo:', e.message); }
             }
 
@@ -14718,9 +14745,13 @@ async function followupTick() {
                 try {
                     if (cfg.ia_modo === 'automatico') {
                         await sendWhatsappTextInternal(lead.telefone, formatoWhatsapp(textoIa), 'followup');
-                        logLeadEvent(lead.id, 'follow_up_automatico', 'sistema', `passo ${run.step_idx + 1}/${steps.length} (escrito pela Nati)`);
+                        if (midiaIa) {
+                            try { await sendWhatsappMediaLibraryInternal(lead.telefone, midiaIa, null, 'followup'); }
+                            catch (e) { console.error('follow-up: foto de resultado falhou:', e.message); }
+                        }
+                        logLeadEvent(lead.id, 'follow_up_automatico', 'sistema', `passo ${run.step_idx + 1}/${steps.length} (escrito pela Nati${midiaIa ? ', com foto de resultado' : ''})`);
                     } else {
-                        await followupCriarRascunho(run, lead, run.step_idx, steps.length, textoIa);
+                        await followupCriarRascunho(run, lead, run.step_idx, steps.length, textoIa, midiaIa);
                     }
                 } catch (e) { console.error('follow-up: texto da Nati falhou:', e.message); }
             } else if (within24 && texto.trim()) {
@@ -14796,7 +14827,7 @@ app.get('/api/followup/rascunhos', async (req, res) => {
         await fuRascunhosTabela();
         const v = phoneVariants(tel);
         const ph = v.map(() => '?').join(', ');
-        const rows = await queryD1(`SELECT id, phone, passo, total, texto, created_at FROM crm_followup_rascunhos WHERE phone IN (${ph}) AND status = 'pendente' ORDER BY created_at DESC`, v) || [];
+        const rows = await queryD1(`SELECT r.id, r.phone, r.passo, r.total, r.texto, r.created_at, r.midia_id, m.nome AS midia_nome, m.mime AS midia_mime, m.thumb_base64 AS midia_thumb FROM crm_followup_rascunhos r LEFT JOIN crm_media m ON m.id = r.midia_id WHERE r.phone IN (${ph}) AND r.status = 'pendente' ORDER BY r.created_at DESC`, v) || [];
         if (!rows.length) return res.json({ rascunhos: [] });
         const li = await queryD1(`SELECT MAX(timestamp) AS ts FROM wa_messages WHERE direction = 'in' AND phone IN (${ph})`, v);
         const ultimaEntrada = li && li[0] && li[0].ts;
@@ -14838,8 +14869,14 @@ app.post('/api/followup/rascunhos/:id/enviar', async (req, res) => {
             await queryD1("UPDATE crm_followup_rascunhos SET status = 'pendente', decided_at = NULL, decided_by = NULL WHERE id = ?", [r.id]);
             return res.status(502).json({ error: 'O WhatsApp não aceitou a mensagem: ' + e.message });
         }
-        if (r.lead_id) logLeadEvent(r.lead_id, 'follow_up_automatico', quem, `lembrete ${r.passo}/${r.total} escrito pela Nati${texto !== r.texto ? ' (editado)' : ''} e aprovado`);
-        res.json({ success: true });
+        // A foto de resultado escolhida pela Nati vai logo depois do texto (a menos que a equipe tire).
+        let fotoErro = '';
+        if (r.midia_id && !(req.body && req.body.sem_foto)) {
+            try { await sendWhatsappMediaLibraryInternal(r.phone, r.midia_id, null, 'followup'); }
+            catch (e) { fotoErro = e.message; console.error('follow-up: foto do rascunho falhou:', e.message); }
+        }
+        if (r.lead_id) logLeadEvent(r.lead_id, 'follow_up_automatico', quem, `lembrete ${r.passo}/${r.total} escrito pela Nati${texto !== r.texto ? ' (editado)' : ''}${r.midia_id && !fotoErro && !(req.body && req.body.sem_foto) ? ', com foto de resultado,' : ''} e aprovado`);
+        res.json({ success: true, ...(fotoErro ? { aviso: 'A mensagem foi, mas a foto não: ' + fotoErro } : {}) });
     } catch (e) {
         console.error('followup rascunho enviar:', e.message);
         res.status(500).json({ error: 'Erro ao enviar o follow-up.' });

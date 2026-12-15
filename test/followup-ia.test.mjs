@@ -40,6 +40,11 @@ test('regra traz passo, ângulo, nome e as proibições', () => {
     assert.match(r, /Procura: Depilação a laser/);
     assert.doesNotMatch(followupIaRule({ passoIdx: 0, total: 3, nome: '' }), /primeiro nome/);
     assert.match(FOLLOWUP_IA_PEDIDO, /não é do paciente/);
+    const fu1 = followupIaRule({ passoIdx: 0, total: 3, nome: 'Ana' });
+    assert.match(fu1, /PROVA SOCIAL/);
+    assert.match(fu1, /buscar_imagem_resultado/);
+    assert.match(fu1, /ia PENSAR|ia pensar|PENSAR/);
+    assert.match(followupIaRule({ passoIdx: 2, total: 3, nome: 'Ana' }), /ultimato/i);
 });
 
 test('limpa o texto da IA e recusa o que não serve', () => {
@@ -50,7 +55,7 @@ test('limpa o texto da IA e recusa o que não serve', () => {
     assert.equal(limparTextoFollowup(''), '');
     assert.equal(limparTextoFollowup('Oi {{nome}}'), '');
     assert.equal(limparTextoFollowup('[PERFIL DO LEAD] ...'), '');
-    assert.equal(limparTextoFollowup('a'.repeat(701)), '');
+    assert.equal(limparTextoFollowup('a'.repeat(901)), '');
 });
 
 test('rascunho vale só com janela aberta e sem resposta depois dele', () => {

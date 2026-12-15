@@ -10213,6 +10213,8 @@ h1, h2,
 .sched-item.is-draft { border-color: color-mix(in srgb, var(--accent-primary) 45%, transparent); align-items: flex-start; }
 .sched-item.is-draft > i { margin-top: 0.15rem; }
 .sched-item-text.is-full { white-space: pre-wrap; overflow: visible; color: var(--text-main); margin-top: 0.15rem; line-height: 1.45; }
+.sched-item-foto { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.45rem; font-size: 0.8em; color: var(--text-muted); }
+.sched-item-foto img { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border-color, rgba(0,0,0,.08)); }
 
 .sched-label { display: block; font-size: 0.8rem; color: var(--text-muted); font-weight: 600; margin: 0.8rem 0 0.3rem; }
 .sched-input {
