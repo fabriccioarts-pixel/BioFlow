@@ -41,6 +41,7 @@ import { comAusencias, ehInjetavelDaEnfermagem, vagaParaEquipe, combinadosComoAg
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaBioestimuladorParaIa, respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
 import { promessaDoAnuncioRule } from './ia-anuncio.js';
+import { compraDoAtendimento } from './capi-atendimento.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
 import { gerarPixCopiaECola, normalizarChavePix, montarPedidoPixWhatsapp } from './pix.js';
 import { PIX_TOOL_DECLARATION, whatsappAiPixRule, validarPixDaIa, valoresPermitidos, valorDoPixNoHistorico } from './ia-pix.js';
@@ -9542,7 +9543,8 @@ async function ensureCapiColumns() {
         'ALTER TABLE leads ADD COLUMN capi_lead_sent INTEGER DEFAULT 0',
         'ALTER TABLE leads ADD COLUMN capi_schedule_sent INTEGER DEFAULT 0',
         'ALTER TABLE leads ADD COLUMN capi_purchase_sent INTEGER DEFAULT 0',
-        'ALTER TABLE leads ADD COLUMN capi_contact_sent INTEGER DEFAULT 0'
+        'ALTER TABLE leads ADD COLUMN capi_contact_sent INTEGER DEFAULT 0',
+        'ALTER TABLE leads ADD COLUMN capi_purchase_at TEXT'
     ]) {
         try { await queryD1(sql, []); } catch (e) { /* já existe */ }
     }
@@ -9723,6 +9725,34 @@ async function fireCapiForLead(leadId, eventName, extra = {}) {
     // devolve a flag pra 0, pra permitir retry manual (?fire_pendentes=...).
     if (!res.ok && !res.unsupportedForCtwa) {
         try { await queryD1(`UPDATE leads SET ${col} = 0 WHERE id = ?`, [leadId]); } catch (e) {}
+    }
+    if (res.ok && eventName === 'Purchase') {
+        try { await queryD1('UPDATE leads SET capi_purchase_at = CURRENT_TIMESTAMP WHERE id = ?', [leadId]); } catch (e) {}
+    }
+    return res;
+}
+
+// Compra de UM atendimento do Amigo (ver capi-atendimento.js). Quem garante que
+// cada atendimento só manda uma vez é a trava em crm_appt_detected, feita antes.
+// Card movido pra Ganho na mão perto do atendimento já mandou a compra dele
+// (fireCapiForLead): aqui não manda de novo, pra não contar a mesma venda duas vezes.
+async function firePurchaseDoAtendimento(lead, at, { pularSeCompraRecente = false } = {}) {
+    await ensureCapiColumns();
+    if (pularSeCompraRecente && lead.capi_purchase_at) {
+        const ultima = followupParseTs(lead.capi_purchase_at);
+        if (ultima && Math.abs(ultima.getTime() - at.em.getTime()) < 3 * 86400000) return { ok: false, reason: 'compra_recente' };
+    }
+    let preco = null;
+    try { preco = await precoDoProcedimentoAgenda(at.procedimento); } catch (e) {}
+    const c = compraDoAtendimento({ at, preco, valorDoCard: leadPurchaseValueBRL(lead) });
+    if (!c.enviar) return { ok: false, reason: c.motivo };
+    const res = await sendMetaCapiEvent('Purchase', {
+        telefone: lead.telefone, email: lead.email, nome: lead.nome, externalId: lead.id,
+        ctwa_clid: lead.ctwa_clid, eventId: c.eventId, eventTimeSec: c.eventTimeSec, value: c.value
+    });
+    if (res.ok) {
+        try { await queryD1('UPDATE leads SET capi_purchase_sent = 1, capi_purchase_at = CURRENT_TIMESTAMP WHERE id = ?', [lead.id]); } catch (e) {}
+        lead.capi_purchase_at = new Date().toISOString().slice(0, 19).replace('T', ' ');
     }
     return res;
 }
@@ -15563,7 +15593,8 @@ async function apptSituacaoSync() {
     }
 
     // Todos os leads de uma vez (uma consulta) e casa pelo celular em memória.
-    const leads = await queryD1('SELECT id, nome, telefone, column_id, created_at, orcamento, valor_recebido, agenda_status, agenda_em, agenda_proc FROM leads');
+    await ensureCapiColumns();
+    const leads = await queryD1('SELECT id, nome, telefone, email, ctwa_clid, capi_purchase_at, column_id, created_at, orcamento, valor_recebido, agenda_status, agenda_em, agenda_proc FROM leads');
     const porVariante = new Map();
     (leads || []).forEach(l => phoneVariants(l.telefone).forEach(v => { if (!porVariante.has(v)) porVariante.set(v, l); }));
     const porLead = new Map();
@@ -15613,7 +15644,13 @@ async function apptSituacaoSync() {
             const acao = antesDoLead ? 'antes_do_lead' : (lead.column_id === 'col-ganho' ? 'ja_ganho' : (ganhos >= AGENDA_GANHO_MAX ? null : 'ganho'));
             if (!acao) continue; // limite da leitura: fica pra próxima
             const claim = await queryD1Meta('INSERT OR IGNORE INTO crm_appt_detected (id, lead_id, acao) VALUES (?, ?, ?)', ['ganho:' + at.key, lead.id, acao]);
-            if (acao !== 'ganho' || !claim || !claim.meta || !claim.meta.changes) continue;
+            if (!claim || !claim.meta || !claim.meta.changes) continue;
+            // Lead que já estava em Ganho e voltou pra outro atendimento: é outra venda.
+            if (acao === 'ja_ganho') {
+                await firePurchaseDoAtendimento(lead, at, { pularSeCompraRecente: true }).catch(e => console.error('CAPI Purchase (atendimento):', e.message));
+                continue;
+            }
+            if (acao !== 'ganho') continue;
             try { await preencherValorDaAgenda(lead, at); } catch (e) {}
             const de = lead.column_id || 'col-entrada';
             const quando = followupAtSql(at.em);
@@ -15624,7 +15661,7 @@ async function apptSituacaoSync() {
             const v = apptVarsFromRow({ appt_at: quando });
             logLeadEvent(lead.id, 'mudanca_coluna', 'sistema', JSON.stringify({ de, para: 'col-ganho' }));
             logLeadEvent(lead.id, at.sit === 'na_clinica' ? 'chegou_na_clinica' : 'atendimento_realizado', 'sistema', `${v.data} às ${v.hora}${at.procedimento ? ' · ' + at.procedimento : ''} (agenda do Amigo)`);
-            await fireCapiForLead(lead.id, 'Purchase').catch(e => console.error('CAPI Purchase (agenda):', e.message));
+            await firePurchaseDoAtendimento(lead, at).catch(e => console.error('CAPI Purchase (agenda):', e.message));
             try { await syncLeadPagamento(lead.id, 'lead-update'); markLeadPagDirty(lead.id); } catch (e) {}
         }
 
