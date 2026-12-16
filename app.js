@@ -2690,6 +2690,142 @@ function telefoneBateBusca(tel, digitos) {
     return false;
 }
 
+// --- Ferramentas do sistema na mesma busca (16/12/2026) ---
+// Cada tela/ação do CRM com nome, ícone, uma linha de descrição e apelidos que a
+// equipe costuma usar. "acao" roda no index.html; no Financeiro (historico.html),
+// o que não existe lá navega pro index.
+const FERRAMENTAS_BUSCA = [
+    { nome: 'Hoje', icone: 'fa-regular fa-sun', desc: 'Resumo do dia', chaves: 'inicio resumo dia briefing', acao: "switchTab('hoje')" },
+    { nome: 'Atendimento', icone: 'fa-regular fa-comment-dots', desc: 'Conversas do WhatsApp', chaves: 'chat whatsapp conversas mensagens inbox', acao: "switchTab('chat')" },
+    { nome: 'CRM Vendas', icone: 'fa-solid fa-briefcase', desc: 'Kanban do funil de vendas', chaves: 'kanban funil pipeline leads etapas vendas', acao: "switchTab('kanban')" },
+    { nome: 'Agenda Completa', icone: 'fa-regular fa-calendar-days', desc: 'Agenda dos profissionais', chaves: 'agenda calendario horarios consultas', acao: "switchTab('agenda')" },
+    { nome: 'Agendamentos', icone: 'fa-regular fa-calendar-check', desc: 'Histórico de agendamentos e quem marcou', chaves: 'agendados marcacoes historico', acao: "switchTab('agendamentos')" },
+    { nome: 'Contatos', icone: 'fa-solid fa-address-book', desc: 'Base de contatos do WhatsApp', chaves: 'contatos base pacientes lista publicos', acao: "switchTab('contatos')" },
+    { nome: 'Dashboard', icone: 'fa-solid fa-chart-line', desc: 'Números e gráficos', chaves: 'dashboard graficos metricas relatorio indicadores', acao: "switchTab('dashboard')" },
+    { nome: 'Fluxos', icone: 'fa-solid fa-diagram-project', desc: 'Automações e follow-up', chaves: 'fluxos automacao follow-up followup lembretes', acao: "switchTab('fluxos')" },
+    { nome: 'Mídias', icone: 'fa-solid fa-photo-film', desc: 'Fotos e vídeos para enviar aos leads', chaves: 'midias fotos videos imagens biblioteca antes depois', acao: "switchTab('midias')" },
+    { nome: 'Procedimentos', icone: 'fa-solid fa-tags', desc: 'Procedimentos e valores que a IA informa', chaves: 'procedimentos precos valores tabela de precos', acao: "switchTab('procedimentos')" },
+    { nome: 'Suplementos', icone: 'fa-solid fa-capsules', desc: 'Para que serve, composição e valor', chaves: 'suplementos capsulas formulas', acao: "switchTab('suplementos')" },
+    { nome: 'Segundo Cérebro', icone: 'fa-solid fa-brain', desc: 'Notas da clínica que a IA consulta', chaves: 'segundo cerebro notas conhecimento', acao: "switchTab('cerebro')" },
+    { nome: 'Disparo de Mensagens', icone: 'fa-solid fa-paper-plane', desc: 'Campanhas de WhatsApp em massa', chaves: 'campanhas disparo templates envio em massa', acao: "switchTab('campanhas')" },
+    { nome: 'UTMs', icone: 'fa-solid fa-bullseye', desc: 'Origem dos leads por campanha e canal', chaves: 'utm origem rastreio links', acao: "switchTab('origem-leads')" },
+    { nome: 'ROI de Anúncios', icone: 'fa-brands fa-facebook', desc: 'Gasto do Meta Ads x consultas', chaves: 'roi anuncios meta ads facebook instagram gasto cpl', acao: "switchTab('marketing')" },
+    { nome: 'Pós-Venda', icone: 'fa-solid fa-star', desc: 'Quem fechou e aguarda acompanhamento', chaves: 'pos venda posvenda relacionamento', acao: "switchTab('posvenda')" },
+    { nome: 'Faltantes', icone: 'fa-solid fa-user-xmark', desc: 'Pacientes que faltaram', chaves: 'faltas faltou faltantes no-show', acao: "switchTab('faltantes')" },
+    { nome: 'Sumidos', icone: 'fa-solid fa-user-clock', desc: 'Leads sem resposta há um tempo', chaves: 'sumidos inativos reativar', acao: "switchTab('sumidos')" },
+    { nome: 'Aniversariantes', icone: 'fa-solid fa-cake-candles', desc: 'Aniversários no período', chaves: 'aniversario aniversariantes', acao: "switchTab('aniversariantes')" },
+    { nome: 'Por Procedimento', icone: 'fa-solid fa-syringe', desc: 'Quem fez um procedimento específico', chaves: 'por procedimento pacientes que fizeram', acao: "switchTab('procedimento')" },
+    { nome: 'Agente de IA', icone: 'fa-solid fa-wand-magic-sparkles', desc: 'Analista, follow-up, campanhas e funil', chaves: 'agente ia assistente analista gestor', acao: "switchTab('agente')" },
+    { nome: 'Financeiro', icone: 'fa-solid fa-sack-dollar', desc: 'Recebimentos e contas a receber', chaves: 'financeiro pagamentos recebimentos caixa historico', acao: "switchTab('historico')" },
+    { nome: 'Baixar Planilha', icone: 'fa-solid fa-file-csv', desc: 'Planilha financeira em CSV', chaves: 'planilha csv exportar excel baixar', acao: 'exportarCSVFinanceiro()' },
+    { nome: 'Equipe', icone: 'fa-solid fa-circle-nodes', desc: 'Quem está online', chaves: 'equipe usuarios online atendentes', acao: 'openEquipeModal()', soIndex: true },
+    { nome: 'Configurações', icone: 'fa-solid fa-gear', desc: 'Configurações do CRM', chaves: 'configuracoes ajustes preferencias senha perfil', acao: 'openSettingsModal()', soIndex: true },
+    { nome: 'Configurar a Nati', icone: 'fa-solid fa-robot', desc: 'Agente de IA do WhatsApp', chaves: 'nati ia whatsapp robo prompt contexto agente do whatsapp', acao: 'openWhatsappAiSettingsModal()', soIndex: true, soAdmin: true },
+];
+const TOPBAR_ESCOPOS = { tudo: 'Tudo', pacientes: 'Pacientes', ferramentas: 'Ferramentas' };
+function topbarSemAcento(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+function topbarEscopo() { const e = localStorage.getItem('crm_busca_escopo'); return TOPBAR_ESCOPOS[e] ? e : 'tudo'; }
+function topbarEhAdmin() { return typeof loggedUser !== 'undefined' && loggedUser && (loggedUser.role === 'admin' || loggedUser.username === 'admin'); }
+function buscarFerramentasTopbar(term) {
+    const t = topbarSemAcento(term).trim();
+    if (!t) return [];
+    return FERRAMENTAS_BUSCA
+        .filter(f => !f.soAdmin || topbarEhAdmin())
+        .map(f => {
+            const nome = topbarSemAcento(f.nome);
+            const nota = nome.startsWith(t) ? 3 : nome.includes(t) ? 2 : (' ' + topbarSemAcento(f.chaves + ' ' + f.desc).replace(/[^a-z0-9]+/g, ' ')).includes(' ' + t) ? 1 : 0;
+            return { f, nota };
+        })
+        .filter(x => x.nota > 0)
+        .sort((a, b) => b.nota - a.nota)
+        .map(x => x.f);
+}
+function abrirFerramentaTopbar(i) {
+    const f = FERRAMENTAS_BUSCA[i];
+    const dropdown = document.getElementById('topbar-patient-dropdown');
+    const input = document.getElementById('topbar-patient-search');
+    if (dropdown) dropdown.style.display = 'none';
+    if (input) { input.value = ''; input.blur(); }
+    if (!f) return;
+    if (f.soIndex && window.location.pathname.includes('historico.html')) { window.location.href = 'index.html'; return; }
+    try { new Function(f.acao)(); } catch (e) { console.error('ferramenta', f.nome, e); }
+}
+function topbarMontarEscopo() {
+    const input = document.getElementById('topbar-patient-search');
+    if (!input || document.getElementById('topbar-escopo-btn')) return;
+    const caixa = input.parentElement;
+    caixa.classList.add('tb-busca');
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.id = 'topbar-escopo-btn'; btn.className = 'tb-escopo';
+    btn.setAttribute('aria-haspopup', 'listbox'); btn.setAttribute('aria-expanded', 'false');
+    const menu = document.createElement('div');
+    menu.id = 'topbar-escopo-menu'; menu.className = 'tb-escopo-menu'; menu.setAttribute('role', 'listbox'); menu.hidden = true;
+    const pintar = () => {
+        const e = topbarEscopo();
+        btn.innerHTML = `${TOPBAR_ESCOPOS[e]} <i class="fa-solid fa-chevron-down"></i>`;
+        menu.innerHTML = Object.entries(TOPBAR_ESCOPOS).map(([k, v]) =>
+            `<button type="button" role="option" class="tb-escopo-item${k === e ? ' is-ativo' : ''}" data-escopo="${k}" aria-selected="${k === e}">${v}</button>`).join('');
+        input.placeholder = (e === 'ferramentas' ? 'Buscar tela ou ferramenta' : e === 'pacientes' ? 'Buscar paciente pelo nome ou número' : 'Buscar paciente ou ferramenta') + '  (Ctrl+K)';
+        input.title = 'Atalho: Ctrl+K ou /';
+    };
+    btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        menu.hidden = !menu.hidden;
+        btn.setAttribute('aria-expanded', String(!menu.hidden));
+        btn.classList.toggle('is-aberto', !menu.hidden);
+    });
+    menu.addEventListener('click', (ev) => {
+        const it = ev.target.closest('[data-escopo]');
+        if (!it) return;
+        ev.stopPropagation();
+        localStorage.setItem('crm_busca_escopo', it.dataset.escopo);
+        menu.hidden = true; btn.classList.remove('is-aberto'); btn.setAttribute('aria-expanded', 'false');
+        pintar();
+        input.focus();
+        if (input.value.trim()) buscarPacienteTopbar(input.value);
+    });
+    document.addEventListener('click', (ev) => {
+        if (!menu.hidden && !menu.contains(ev.target) && ev.target !== btn) { menu.hidden = true; btn.classList.remove('is-aberto'); btn.setAttribute('aria-expanded', 'false'); }
+    });
+    // Enter abre o primeiro resultado; seta pra baixo/cima anda pela lista.
+    input.addEventListener('keydown', (ev) => {
+        const dd = document.getElementById('topbar-patient-dropdown');
+        const itens = dd ? [...dd.querySelectorAll('[data-tb-item]')] : [];
+        if (!itens.length || dd.style.display === 'none') return;
+        let i = itens.findIndex(el => el.classList.contains('is-foco'));
+        if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+            ev.preventDefault();
+            itens.forEach(el => el.classList.remove('is-foco'));
+            i = ev.key === 'ArrowDown' ? (i + 1) % itens.length : (i <= 0 ? itens.length - 1 : i - 1);
+            itens[i].classList.add('is-foco'); itens[i].scrollIntoView({ block: 'nearest' });
+        } else if (ev.key === 'Enter') {
+            ev.preventDefault();
+            (itens[i >= 0 ? i : 0]).click();
+        } else if (ev.key === 'Escape') {
+            dd.style.display = 'none';
+        }
+    });
+    pintar();
+    caixa.appendChild(btn);
+    caixa.appendChild(menu);
+}
+// Atalho: Ctrl+K (ou Cmd+K) de qualquer lugar; "/" quando não está digitando em outro campo.
+document.addEventListener('keydown', (ev) => {
+    const input = document.getElementById('topbar-patient-search');
+    if (!input || input.offsetParent === null) return;
+    const alvo = ev.target;
+    const digitando = alvo && (alvo.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(alvo.tagName));
+    const ctrlK = (ev.ctrlKey || ev.metaKey) && !ev.altKey && (ev.key === 'k' || ev.key === 'K');
+    if (ctrlK || (ev.key === '/' && !digitando && !ev.ctrlKey && !ev.metaKey && !ev.altKey)) {
+        ev.preventDefault();
+        input.focus();
+        input.select();
+        if (input.value.trim()) buscarPacienteTopbar(input.value);
+    }
+});
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', topbarMontarEscopo);
+else topbarMontarEscopo();
+
 function buscarPacienteTopbar(term) {
     const dropdown = document.getElementById('topbar-patient-dropdown');
     if (!dropdown) return;
@@ -2699,6 +2835,8 @@ function buscarPacienteTopbar(term) {
         dropdown.style.display = 'none';
         return;
     }
+    const escopo = topbarEscopo();
+    const ferramentas = escopo === 'pacientes' ? [] : buscarFerramentasTopbar(termLower);
 
     const nomesVistos = new Set();
     const resultados = [];
@@ -2744,18 +2882,27 @@ function buscarPacienteTopbar(term) {
         resultados.push({ name: row.nome_paciente, phone: row.telefone_paciente || '' });
     });
 
-    if (resultados.length === 0) {
-        dropdown.innerHTML = `<div style="padding: 0.8rem 1rem; color: var(--text-muted); font-size: 0.85rem; text-align: center;">${porNumero ? 'Nenhum paciente com esse número.' : 'Nenhum paciente encontrado.'}</div>`;
+    if (escopo === 'ferramentas') resultados.length = 0;
+    const htmlFerr = ferramentas.slice(0, escopo === 'tudo' ? 5 : 12).map(f => `
+            <div class="tb-ferr" data-tb-item onclick="abrirFerramentaTopbar(${FERRAMENTAS_BUSCA.indexOf(f)})">
+                <span class="tb-ferr__ico"><i class="${f.icone}"></i></span>
+                <span class="tb-ferr__txt"><strong>${escapeHtml(f.nome)}</strong><small>${escapeHtml(f.desc)}</small></span>
+                <i class="fa-solid fa-arrow-right tb-ferr__ir"></i>
+            </div>`).join('');
+    const secao = (t) => escopo === 'tudo' ? `<div class="tb-secao">${t}</div>` : '';
+    if (resultados.length === 0 && !htmlFerr) {
+        const vazio = escopo === 'ferramentas' ? 'Nenhuma ferramenta com esse nome.' : porNumero ? 'Nenhum paciente com esse número.' : escopo === 'tudo' ? 'Nada encontrado.' : 'Nenhum paciente encontrado.';
+        dropdown.innerHTML = `<div style="padding: 0.8rem 1rem; color: var(--text-muted); font-size: 0.85rem; text-align: center;">${vazio}</div>`;
     } else {
-        dropdown.innerHTML = resultados.slice(0, 20).map(r => {
+        dropdown.innerHTML = (htmlFerr ? secao('Ferramentas') + htmlFerr : '') + (resultados.length ? secao('Pacientes') : '') + resultados.slice(0, 20).map(r => {
             const phoneDisplay = r.phone
                 ? (typeof formatPhoneDisplay === 'function' ? formatPhoneDisplay(r.phone) : r.phone)
                 : '-';
             const safeName = escapeHtml(r.name).replace(/'/g, "\\'");
             const safePhone = (r.phone || '').replace(/'/g, "\\'");
             return `
-            <div style="display: flex; align-items: center; justify-content: space-between; padding: 0.7rem 1rem; cursor: pointer; border-bottom: 1px solid var(--border-color);"
-                onmouseover="this.style.background='rgba(255,255,255,0.05)'" onmouseout="this.style.background='transparent'"
+            <div data-tb-item class="tb-pac" style="display: flex; align-items: center; justify-content: space-between; padding: 0.7rem 1rem; cursor: pointer; border-bottom: 1px solid var(--border-color);"
+                onmouseover="this.style.background='rgba(255,255,255,0.05)'" onmouseout="this.style.background=''"
                 onclick="selecionarPacienteTopbar('${safeName}', '${safePhone}')">
                 <span style="font-weight: 500; color: var(--text-main); font-size: 0.85rem;">${escapeHtml(r.name)}</span>
                 <span style="font-size: 0.75rem; background: rgba(255,255,255,0.1); padding: 0.2rem 0.4rem; border-radius: 4px; color: var(--text-muted);">${escapeHtml(phoneDisplay)}</span>
