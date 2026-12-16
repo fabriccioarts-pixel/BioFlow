@@ -13056,3 +13056,47 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
     .trv-lead { flex-direction: column; align-items: flex-start; }
     .trv-passo { grid-template-columns: 96px minmax(60px, 1fr) 64px 40px; gap: 0.5rem; }
 }
+
+/* HOJE — "Quanto pagaram?" (16/12/2026) */
+.hoje-valores[hidden] { display: none; }
+.hoje-valores-topo { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.hoje-valores-topo .hoje-titulo { margin-bottom: 0 !important; }
+.hoje-valores-cont { font-size: 0.74rem; font-weight: 600; color: var(--accent-warning); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hoje-valores-sub { font-size: 0.78rem; color: var(--text-muted); line-height: 1.5; margin: 0.6rem 0 0.9rem; }
+.hoje-val { padding: 0.75rem 0; border-top: 1px solid color-mix(in srgb, var(--text-main) 6%, transparent); transition: opacity 300ms ease; }
+.hoje-val.is-feito { opacity: 0.6; }
+.hoje-val-info { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; }
+.hoje-val-info strong { font-size: 0.88rem; font-weight: 600; color: var(--text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hoje-val-info small { font-size: 0.74rem; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hoje-val-form { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.55rem; flex-wrap: wrap; }
+.hoje-val-campo {
+    display: inline-flex; align-items: center; gap: 0.3rem; flex: 1 1 96px; min-width: 96px;
+    padding: 0 0.6rem; height: 32px; border-radius: 9px;
+    background: color-mix(in srgb, var(--text-main) 5%, transparent); border: 1px solid color-mix(in srgb, var(--text-main) 10%, transparent);
+}
+.hoje-val-campo span { font-size: 0.72rem; color: var(--text-muted); }
+.hoje-val-campo input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text-main); font: inherit; font-size: 0.85rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.hoje-val-campo input::placeholder { font-weight: 400; color: var(--text-muted); font-size: 0.74rem; }
+.hoje-val-campo:focus-within { border-color: color-mix(in srgb, var(--text-main) 35%, transparent); }
+.hoje-val.is-erro .hoje-val-campo { border-color: var(--accent-warning); }
+.hoje-val-form select {
+    height: 32px; padding: 0 0.5rem; border-radius: 9px; font: inherit; font-size: 0.78rem; color: var(--text-main);
+    background: color-mix(in srgb, var(--text-main) 5%, transparent); border: 1px solid color-mix(in srgb, var(--text-main) 10%, transparent);
+}
+.hoje-val-form select option { background: var(--bg-card); color: var(--text-main); }
+.hoje-val-salvar {
+    height: 32px; display: inline-flex; align-items: center; gap: 0.35rem; padding: 0 0.75rem; border-radius: 9px; border: 0; cursor: pointer;
+    background: var(--text-main); color: var(--bg-card); font: inherit; font-size: 0.78rem; font-weight: 600;
+}
+.hoje-val-salvar i { font-size: 0.7rem; }
+.hoje-val-salvar:hover { opacity: 0.88; }
+.hoje-val-ignorar { height: 32px; padding: 0 0.4rem; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 0.74rem; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.hoje-val-ignorar:hover { color: var(--text-main); }
+.hoje-val-form button:disabled { opacity: 0.5; cursor: default; }
+.hoje-val-ok { font-size: 0.8rem; font-weight: 600; color: var(--text-main); }
+.hoje-val-ok i { color: #4ade80; margin-right: 0.2rem; }
+.hoje-val-todos { margin-top: 0.6rem; border: 0; background: none; padding: 0; color: var(--text-main); font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+#view-hoje .hoje-linha--estimado dt { color: var(--text-muted); }
+#view-hoje .hoje-linha--estimado dd { color: var(--text-muted); font-weight: 600; }
+#view-hoje .hoje-val-form select { width: auto !important; flex: 0 0 auto; min-width: 0; }
+#view-hoje .hoje-val-campo input { padding: 0 !important; height: auto !important; background: transparent !important; border: 0 !important; box-shadow: none !important; }

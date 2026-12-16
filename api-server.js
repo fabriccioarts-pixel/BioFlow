@@ -18202,6 +18202,116 @@ async function hojeTick(origem = 'flow-tick', minimoMin = HOJE_HORA_MIN) {
 }
 
 // A página: números ao vivo + o resumo do dia (gerado na hora se for a primeira abertura depois das 7:30).
+// ==== VALORES DOS ATENDIMENTOS (16/12/2026) ====
+// O Amigo não devolve quanto cada paciente pagou, e o Financeiro quase não era usado.
+// A página Hoje lista quem foi atendido (done no Amigo, todas as unidades ligadas)
+// nos últimos 7 dias sem lançamento no Financeiro (crm_pagamentos.attendance_id),
+// com o preço da tabela do CRM (precos_ia) já preenchido. Também devolve a
+// estimativa do mês: atendidos x preço de tabela.
+const HOJE_VALORES_IGNORADOS = 'hoje_valores_ignorados';
+
+// Preço de tabela do procedimento do Amigo. { valor, certo }: certo = um único preço
+// casou (pode preencher o campo); várias opções (avulso x pacote) = usa o menor só
+// na estimativa. "Retorno (sem valor)" e afins = 0.
+function precoDeTabela(precos, procedimento) {
+    const norm = t => normalizeProcText(t).replace(/\s+/g, ' ');
+    const alvo = norm(procedimento);
+    if (!alvo) return { valor: null, certo: false };
+    if (/sem valor|cortesia|gratuit/.test(alvo)) return { valor: 0, certo: true };
+    const comValor = precos.filter(p => p.valor != null);
+    const exato = comValor.find(p => norm(p.nome) === alvo);
+    if (exato) return { valor: exato.valor, certo: true };
+    const parecidos = comValor.filter(p => { const n = norm(p.nome); return n.length >= 6 && (alvo.includes(n) || n.includes(alvo)); });
+    if (!parecidos.length) return { valor: null, certo: false };
+    const valores = [...new Set(parecidos.map(p => p.valor))];
+    return { valor: Math.min(...valores), certo: valores.length === 1 };
+}
+
+app.get('/api/hoje/valores', async (req, res) => {
+    try {
+        const hoje = gestorDiaSP();
+        const iniMes = hoje.slice(0, 8) + '01';
+        const iniPend = gestorSomaDias(hoje, -7);
+        const ini = iniPend < iniMes ? iniPend : iniMes;
+        const unidades = await queryD1("SELECT id, nome, amigo_api_token FROM crm_unidades WHERE ativo = 1 AND amigo_api_token IS NOT NULL AND amigo_api_token <> ''").catch(() => []);
+        const [precos, pagos, ign, leads] = await Promise.all([
+            getPrecosIa(),
+            queryD1('SELECT DISTINCT attendance_id FROM crm_pagamentos WHERE attendance_id IS NOT NULL').catch(() => []),
+            queryD1('SELECT value FROM crm_settings WHERE key = ?', [HOJE_VALORES_IGNORADOS]).catch(() => []),
+            queryD1('SELECT id, telefone FROM leads').catch(() => [])
+        ]);
+        const comPagamento = new Set((pagos || []).map(r => String(r.attendance_id)));
+        let ignorados = {};
+        try { ignorados = JSON.parse((ign && ign[0] && ign[0].value) || '{}') || {}; } catch (e) { ignorados = {}; }
+        const leadPorTel = new Map();
+        (leads || []).forEach(l => phoneVariants(l.telefone).forEach(v => { if (!leadPorTel.has(v)) leadPorTel.set(v, l.id); }));
+
+        const pendentes = [];
+        const mes = { atendidos: 0, com_valor: 0, estimado: 0, sem_preco: 0 };
+        const falhas = [];
+        for (const u of unidades || []) {
+            try {
+                const r = await fetch(`https://amigobot-api.amigoapp.com.br/attendances?start_date=${ini}&end_date=${hoje}&status=ALL`,
+                    { headers: { Authorization: `Bearer ${u.amigo_api_token}` }, signal: AbortSignal.timeout(20000) });
+                const j = await r.json().catch(() => ({}));
+                if (!r.ok) throw new Error(j.message || `HTTP ${r.status}`);
+                for (const a of (Array.isArray(j) ? j : (j.data || []))) {
+                    const feito = a.done || a.status === 'done';
+                    if (!feito || a.canceled) continue;
+                    const dia = String(a.start_date || '').slice(0, 10);
+                    const proc = (a.agenda_event && a.agenda_event.name) || '';
+                    const preco = precoDeTabela(precos, proc);
+                    if (preco.valor === 0) continue; // retorno sem valor, cortesia: nada a lançar
+                    const temValor = comPagamento.has(String(a.id));
+                    if (dia >= iniMes) {
+                        mes.atendidos++;
+                        if (temValor) mes.com_valor++;
+                        if (preco.valor != null) mes.estimado += preco.valor; else mes.sem_preco++;
+                    }
+                    if (dia >= iniPend && !temValor && !ignorados[String(a.id)]) {
+                        const p = a.patient || {};
+                        const tel = p.contact_cellphone || p.cellphone || '';
+                        const variantes = phoneVariants(normalizePhoneBR(tel));
+                        pendentes.push({
+                            attendance_id: String(a.id), unidade: u.nome, dia, hora: String(a.start_date || '').slice(11, 16),
+                            paciente: p.name || '', telefone: tel, procedimento: proc,
+                            profissional: (a.user && a.user.name) || '', preco_tabela: preco.certo ? preco.valor : null,
+                            preco_a_partir: !preco.certo && preco.valor != null ? preco.valor : null,
+                            forma_amigo: a.payment_method || '',
+                            lead_id: variantes.map(v => leadPorTel.get(v)).find(Boolean) || null
+                        });
+                    }
+                }
+            } catch (e) { falhas.push(`${u.nome}: ${e.message}`); }
+        }
+        pendentes.sort((x, y) => (y.dia + y.hora).localeCompare(x.dia + x.hora));
+        mes.estimado = Math.round(mes.estimado * 100) / 100;
+        res.json({ pendentes: pendentes.slice(0, 40), total_pendentes: pendentes.length, mes, unidades: (unidades || []).map(u => u.nome), falhas });
+    } catch (e) {
+        console.error('[hoje/valores]', e);
+        res.status(500).json({ error: 'Erro ao ler os atendimentos.' });
+    }
+});
+
+// "Não cobrar / já está lançado em outro lugar": some da lista do Hoje.
+app.post('/api/hoje/valores/ignorar', async (req, res) => {
+    try {
+        const id = String((req.body && req.body.attendance_id) || '').trim();
+        if (!/^\d{1,20}$/.test(id)) return res.status(400).json({ error: 'Atendimento inválido.' });
+        const rows = await queryD1('SELECT value FROM crm_settings WHERE key = ?', [HOJE_VALORES_IGNORADOS]).catch(() => []);
+        let ign = {};
+        try { ign = JSON.parse((rows && rows[0] && rows[0].value) || '{}') || {}; } catch (e) { ign = {}; }
+        ign[id] = { por: req.user?.username || null, em: new Date().toISOString().slice(0, 10) };
+        const chaves = Object.keys(ign);
+        if (chaves.length > 2000) chaves.slice(0, chaves.length - 2000).forEach(k => delete ign[k]);
+        await queryD1('INSERT INTO crm_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [HOJE_VALORES_IGNORADOS, JSON.stringify(ign)]);
+        res.json({ success: true });
+    } catch (e) {
+        console.error('[hoje/valores/ignorar]', e);
+        res.status(500).json({ error: 'Erro ao salvar.' });
+    }
+});
+
 // ==== ONDE TRAVA (16/12/2026) ====
 // Junta os dados e chama montarTravas (funil-travas.js). Só leitura.
 app.get('/api/funil/travas', async (req, res) => {

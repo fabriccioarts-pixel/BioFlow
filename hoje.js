@@ -299,6 +299,111 @@
         if (v && v.style.display !== 'none' && agendaCache) carregarAgendaHoje(false);
     }, 60000);
 
+    // ---- "Quanto pagaram?" (16/12/2026) ----
+    // Quem foi atendido no Amigo nos últimos 7 dias sem valor no Financeiro. O valor
+    // vem preenchido com o preço de tabela quando só um preço casa; salvar lança no
+    // Financeiro como pago (POST /api/pagamentos, já ligado ao atendimento).
+    let valoresCache = null;
+    let valoresLidoEm = 0;
+    let valoresTodos = false;
+    const FORMAS = [['pix', 'Pix'], ['cartao_credito', 'Crédito'], ['cartao_debito', 'Débito'], ['dinheiro', 'Dinheiro'], ['transferencia', 'Transferência'], ['outro', 'Outro']];
+    const brlCampo = v => v == null ? '' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const lerBRL = s => { const t = String(s || '').replace(/[^\d,.-]/g, ''); if (!t) return NaN; return Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t); };
+    const diaCurto = d => { const [a, m, dd] = String(d).split('-').map(Number); const dt = new Date(Date.UTC(a, m - 1, dd, 12)); return dt.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'UTC' }).replace('.', ''); };
+
+    async function carregarValoresHoje(forcar) {
+        if (!$('hoje-valores-bloco')) return;
+        if (!forcar && valoresCache && Date.now() - valoresLidoEm < 5 * 60000) { renderValores(); return; }
+        try {
+            const res = await fetch('/api/hoje/valores');
+            if (!res.ok) throw new Error('valores');
+            valoresCache = await res.json();
+            valoresLidoEm = Date.now();
+        } catch (e) { if (!valoresCache) { $('hoje-valores-bloco').hidden = true; return; } }
+        renderValores();
+        pintarEstimado();
+    }
+
+    function renderValores() {
+        const bloco = $('hoje-valores-bloco');
+        const v = valoresCache;
+        if (!v) return;
+        const lista = v.pendentes || [];
+        bloco.hidden = !lista.length;
+        $('hoje-valores-cont').textContent = v.total_pendentes ? `${num(v.total_pendentes)} sem valor` : '';
+        const mostrar = valoresTodos ? lista : lista.slice(0, 4);
+        $('hoje-valores-lista').innerHTML = mostrar.map(p => `
+            <div class="hoje-val" data-att="${esc(p.attendance_id)}">
+                <div class="hoje-val-info">
+                    <strong>${esc(p.paciente || 'Paciente')}</strong>
+                    <small>${esc([p.procedimento, `${diaCurto(p.dia)} ${p.hora || ''}`.trim(), (p.profissional || '').split(' ').slice(0, 2).join(' ')].filter(Boolean).join(' · '))}</small>
+                </div>
+                <div class="hoje-val-form">
+                    <label class="hoje-val-campo"><span>R$</span><input type="text" inputmode="decimal" value="${esc(brlCampo(p.preco_tabela))}" placeholder="${p.preco_a_partir != null ? 'a partir de ' + esc(brlCampo(p.preco_a_partir)) : '0,00'}" aria-label="Valor pago por ${esc(p.paciente)}"></label>
+                    <select aria-label="Forma de pagamento">${FORMAS.map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select>
+                    <button type="button" class="hoje-val-salvar" title="Lançar no Financeiro como pago"><i class="fa-solid fa-check"></i><span>Salvar</span></button>
+                    <button type="button" class="hoje-val-ignorar" title="Não cobrar ou já lançado em outro lugar">Não cobrar</button>
+                </div>
+            </div>`).join('') + (lista.length > 4 ? `<button type="button" class="hoje-val-todos">${valoresTodos ? 'Mostrar menos' : `Ver todos (${num(lista.length)}${v.total_pendentes > lista.length ? ' de ' + num(v.total_pendentes) : ''})`}</button>` : '');
+    }
+
+    function pintarEstimado() {
+        const dl = $('hoje-relatorio');
+        const v = valoresCache;
+        if (!dl || !v || !v.mes || !v.mes.atendidos) return;
+        dl.querySelectorAll('.hoje-linha--estimado').forEach(el => el.remove());
+        const m = v.mes;
+        const div = document.createElement('div');
+        div.className = 'hoje-linha hoje-linha--estimado';
+        div.title = `${m.atendidos} atendidos no Amigo este mês, pelo preço de tabela do CRM${m.sem_preco ? ` (${m.sem_preco} sem preço na tabela ficaram de fora)` : ''}. Valor lançado no Financeiro: ${m.com_valor} deles.`;
+        div.innerHTML = `<dt>Estimado pela tabela · ${num(m.atendidos)} atendidos</dt><dd>${esc(Number(m.estimado).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 }))}</dd>`;
+        const recebido = [...dl.querySelectorAll('.hoje-linha dt')].find(dt => /Recebido no mês/.test(dt.textContent));
+        if (recebido) recebido.parentElement.after(div); else dl.appendChild(div);
+    }
+
+    document.addEventListener('click', async (ev) => {
+        const bloco = $('hoje-valores-bloco');
+        if (!bloco || !bloco.contains(ev.target)) return;
+        if (ev.target.closest('.hoje-val-todos')) { valoresTodos = !valoresTodos; renderValores(); return; }
+        const linha = ev.target.closest('.hoje-val');
+        if (!linha) return;
+        const p = (valoresCache.pendentes || []).find(x => x.attendance_id === linha.dataset.att);
+        if (!p) return;
+        const salvar = ev.target.closest('.hoje-val-salvar');
+        const ignorar = ev.target.closest('.hoje-val-ignorar');
+        if (!salvar && !ignorar) return;
+        const botoes = linha.querySelectorAll('button');
+        let corpo, url;
+        if (salvar) {
+            const valor = lerBRL(linha.querySelector('input').value);
+            if (!(valor > 0)) { linha.querySelector('input').focus(); linha.classList.add('is-erro'); return; }
+            url = '/api/pagamentos';
+            corpo = { attendance_id: p.attendance_id, lead_id: p.lead_id, paciente: p.paciente, descricao: [p.procedimento, p.unidade].filter(Boolean).join(' · '),
+                valor_centavos: Math.round(valor * 100), forma_pagamento: linha.querySelector('select').value, status: 'pago', pago_em: p.dia };
+        } else {
+            url = '/api/hoje/valores/ignorar';
+            corpo = { attendance_id: p.attendance_id };
+        }
+        botoes.forEach(b => { b.disabled = true; });
+        try {
+            const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
+            const j = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(j.error || 'Não deu pra salvar agora.');
+            linha.classList.add('is-feito');
+            linha.querySelector('.hoje-val-form').innerHTML = salvar
+                ? `<span class="hoje-val-ok"><i class="fa-solid fa-check"></i> ${esc(Number(corpo.valor_centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }))} lançado</span>`
+                : '<span class="hoje-val-ok">Fora da lista</span>';
+            valoresCache.pendentes = valoresCache.pendentes.filter(x => x.attendance_id !== p.attendance_id);
+            valoresCache.total_pendentes = Math.max(0, (valoresCache.total_pendentes || 1) - 1);
+            if (salvar && valoresCache.mes) valoresCache.mes.com_valor++;
+            setTimeout(renderValores, 1400);
+        } catch (e) {
+            botoes.forEach(b => { b.disabled = false; });
+            if (typeof showToast === 'function') showToast(e.message, 'info');
+        }
+    });
+    document.addEventListener('input', (ev) => { const l = ev.target.closest && ev.target.closest('.hoje-val.is-erro'); if (l) l.classList.remove('is-erro'); });
+
     function renderResumo(d) {
         const r = d.resumo;
         const ia = r && r.ia;
@@ -367,6 +472,7 @@
         if (dados.conversao_semana_pct != null) html += linhaRazao('Leads de anúncio da semana que agendaram', `${num(dados.conversao_semana_pct)}%`);
         $('hoje-relatorio').innerHTML = html || '<p class="hoje-vazio">Sem números do relatório hoje.</p>';
         renderAlertas(dados.alertas || []);
+        pintarEstimado();
     }
 
     function renderComemorativa(d) {
@@ -410,6 +516,7 @@
         renderComemorativa(d);
         renderConteudo(d);
         carregarAgendaHoje(false);
+        carregarValoresHoje(false);
     }
 
     async function carregarHoje() {
