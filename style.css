@@ -10405,14 +10405,14 @@ h1, h2,
 .sb-nav .tab-btn {
     transition: background-color var(--nc-dur) var(--nc-ease), color var(--nc-dur) var(--nc-ease);
 }
+/* Item ativo neutro (pedido de 16/12/2026: sem o rosa): fundo cinza-claro
+   translúcido e texto na cor normal do menu, só um pouco mais forte. */
 .sb-nav .tab-btn.active {
-    background: color-mix(in srgb, var(--accent-primary) 18%, transparent) !important;
-    color: var(--nc-foil) !important;
+    background: color-mix(in srgb, var(--header-text) 10%, transparent) !important;
+    color: var(--header-text) !important;
     box-shadow: none !important;
 }
-.sb-nav .tab-btn.active i { color: var(--nc-foil) !important; }
-/* Sem fita lateral (removida a pedido em 06/11/2026): o item ativo é marcado só pela
-   tinta rosé de fundo e pelo texto em rosa-claro. */
+.sb-nav .tab-btn.active i { color: var(--header-text) !important; }
 
 /* ---- Botões: o rosé sólido é só da ação principal ---- */
 .btn-primary,
