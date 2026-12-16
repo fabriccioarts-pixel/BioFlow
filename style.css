@@ -12580,3 +12580,10 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 .lpp-oport__proc { font-size: 0.85rem; color: var(--text-main); }
 .lpp-oport__meta { font-size: 0.75rem; color: var(--text-muted); }
 .lpp-oport .lpp-ia-reler { align-self: flex-start; }
+
+/* Notificação já aberta: sai do destaque e diz quando foi aberta. */
+#notifications-list .notif-item.notif-item--aberta { background: transparent; opacity: 0.55; }
+#notifications-list .notif-item.notif-item--aberta:hover { opacity: 0.85; background: color-mix(in srgb, var(--text-main) 5%, transparent); }
+#notifications-list .notif-item.notif-item--aberta .notif-text { font-weight: 400; }
+#notifications-list .notif-item.notif-item--aberta .notif-cta { color: var(--text-muted); font-weight: 500; }
+#notifications-list .notif-item.notif-item--aberta .notif-cta i { font-size: 0.68rem; margin-right: 0.2rem; }

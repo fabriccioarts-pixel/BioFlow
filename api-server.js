@@ -9243,12 +9243,28 @@ app.get('/api/notifications', async (req, res) => {
         }
         // Não mostra pra própria pessoa a notificação de uma ação que ela mesma
         // disparou (ex.: "Você entrou no sistema" ao fazer login).
-        const rows = await queryD1(
-            `SELECT * FROM crm_notifications
-             WHERE actor_username IS NULL OR actor_username != ?
-             ORDER BY created_at DESC LIMIT 50`,
-            [req.user?.username || '']
-        );
+        // "Follow-up da Nati … esperando aprovação": some quando o rascunho daquele
+        // número já foi enviado, descartado, trocado ou expirou — não há mais o que fazer.
+        const quem = req.user?.username || '';
+        let rows;
+        try {
+            rows = await queryD1(
+                `SELECT * FROM crm_notifications
+                 WHERE (actor_username IS NULL OR actor_username != ?)
+                   AND NOT (message LIKE 'Follow-up da Nati para %esperando aprovação%'
+                            AND action_phone IS NOT NULL
+                            AND action_phone NOT IN (SELECT phone FROM crm_followup_rascunhos WHERE status = 'pendente'))
+                 ORDER BY created_at DESC LIMIT 50`,
+                [quem]
+            );
+        } catch (e) {
+            rows = await queryD1(
+                `SELECT * FROM crm_notifications
+                 WHERE actor_username IS NULL OR actor_username != ?
+                 ORDER BY created_at DESC LIMIT 50`,
+                [quem]
+            );
+        }
         res.json(rows || []);
     } catch (e) {
         console.error(e);
