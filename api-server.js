@@ -31,7 +31,8 @@ import { deveReativarPorTemplate } from './reativacao-template.js';
 import { formatoWhatsapp } from './formato-whatsapp.js';
 import { montarPedidoEnquete, textoEnqueteHistorico, montarPedidoEvento, textoEventoHistorico } from './wa-interativo.js';
 import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
-import { separarEsperando } from './conversas-esperando.js';
+import { separarEsperando, motivoIgnorarEsperando } from './conversas-esperando.js';
+import { montarTravas } from './funil-travas.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade, regiaoIncompativel, mesmaRegiaoDoCorpo } from './media-match.js';
 import { norm as normSuplemento, limparFicha, lerFoto } from './suplementos-busca.js';
 import { bloqueioNoHorario, horaTexto } from './agenda-bloqueio.js';
@@ -18201,6 +18202,58 @@ async function hojeTick(origem = 'flow-tick', minimoMin = HOJE_HORA_MIN) {
 }
 
 // A página: números ao vivo + o resumo do dia (gerado na hora se for a primeira abertura depois das 7:30).
+// ==== ONDE TRAVA (16/12/2026) ====
+// Junta os dados e chama montarTravas (funil-travas.js). Só leitura.
+app.get('/api/funil/travas', async (req, res) => {
+    try {
+        const dias = Math.min(180, Math.max(7, parseInt(req.query.dias, 10) || 60));
+        const hoje = gestorDiaSP();
+        const desdeAds = gestorUtcDe(gestorSomaDias(hoje, -dias), 0);
+        const desdeMsgs = gestorUtcDe(gestorSomaDias(hoje, -30), 0);
+        const agora = Date.now();
+
+        await ensurePipelines().catch(() => {});
+        const [pipRows, leads, ultMudanca, eventosAds, ads] = await Promise.all([
+            queryD1('SELECT * FROM crm_pipelines WHERE id = ?', [DEFAULT_PIPELINE_ID]).catch(() => []),
+            queryD1(`SELECT id, nome, telefone, origem, column_id, pipeline_id, created_at, last_msg_at, last_msg_direction,
+                            ad_referral, campaign_opt_out, oport_valor_cents, parou_em FROM leads`),
+            queryD1("SELECT lead_id, MAX(created_at) AS em FROM crm_lead_events WHERE tipo = 'mudanca_coluna' GROUP BY lead_id"),
+            queryD1("SELECT lead_id, detalhe FROM crm_lead_events WHERE tipo = 'mudanca_coluna' AND created_at >= ?", [desdeAds]),
+            queryD1('SELECT a.id, c.name AS campanha FROM ad_ads a LEFT JOIN ad_campaigns c ON c.id = a.campaign_id').catch(() => [])
+        ]);
+        let etapas = PIPELINE_SYSTEM_STAGES;
+        try {
+            const p = pipRows && pipRows[0] ? parsePipelineRow(pipRows[0]) : null;
+            if (p && Array.isArray(p.stages) && p.stages.length) etapas = p.stages;
+        } catch (e) { /* usa o padrão */ }
+        const principal = (leads || []).filter(l => !l.pipeline_id || l.pipeline_id === DEFAULT_PIPELINE_ID);
+
+        // Esperando resposta: última mensagem do paciente há mais de 10 min e menos de 30 dias,
+        // tirando reação, "obrigada", resposta automática e quem pediu pra parar.
+        const candidatos = principal.filter(l => {
+            if (l.last_msg_direction !== 'in' || l.column_id === 'col-ganho') return false;
+            const d = followupParseTs(l.last_msg_at);
+            return d && agora - d.getTime() > 10 * 60000 && agora - d.getTime() < 30 * 86400000;
+        });
+        await gestorUltimaRecebida(candidatos, desdeMsgs);
+        const esperandoIds = new Set(candidatos
+            .filter(l => !motivoIgnorarEsperando(l.ultima, { optOut: Number(l.campaign_opt_out) === 1 }))
+            .map(l => l.id));
+
+        res.json({
+            gerado_em: new Date().toISOString(), dias,
+            ...montarTravas({
+                etapas, leads: principal, agora, desdeAds, esperandoIds, eventosAds: eventosAds || [],
+                mudouEm: new Map((ultMudanca || []).map(r => [r.lead_id, r.em])),
+                campanhaDoAd: new Map((ads || []).map(a => [String(a.id), a.campanha || null]))
+            })
+        });
+    } catch (e) {
+        console.error('[travas]', e);
+        res.status(500).json({ error: 'Erro ao montar o funil.' });
+    }
+});
+
 app.get('/api/hoje', async (req, res) => {
     try {
         const dia = gestorDiaSP();

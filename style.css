@@ -12950,3 +12950,109 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
     .hoje-ag-hora.is-menor b { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .hoje-pulso { animation: none; } }
+
+/* ============================================================================
+   ONDE TRAVA (16/12/2026) — etapas paradas, esperando resposta, funil dos anúncios
+   ============================================================================ */
+#view-travas { flex-direction: column; min-height: 0; overflow-y: auto; background: var(--bg-main); }
+.trv { width: 100%; max-width: 1160px; margin: 0 auto; padding: 2.5rem 2.5rem 4rem; }
+.trv-h1 { font-size: clamp(2rem, 3.2vw, 2.6rem); font-weight: 500; letter-spacing: -0.03em; color: var(--text-main); line-height: 1.05; }
+.trv-sub { margin-top: 0.5rem; font-size: 0.95rem; color: var(--text-muted); }
+.trv-vazio { font-size: 0.9rem; color: var(--text-muted); padding: 1rem 0; }
+.trv-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin-top: 2rem; }
+.trv-kpi, .trv-bloco {
+    background: var(--bg-card); border: 1px solid color-mix(in srgb, var(--text-main) 7%, transparent); border-radius: 18px;
+}
+.trv-kpi { padding: 1.2rem 1.35rem; display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
+.trv-kpi-rot { font-size: 0.7rem; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-muted); }
+.trv-kpi strong { font-size: 2rem; font-weight: 600; letter-spacing: -0.03em; color: var(--text-main); line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trv-kpi small { font-size: 0.8rem; color: var(--text-muted); }
+.trv-kpi.is-alerta strong { color: var(--accent-warning); }
+.trv-bloco { margin-top: 1.25rem; padding: 1.4rem 1.5rem; }
+.trv-bloco-topo { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.trv-titulo { font-size: 0.74rem; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-muted); }
+.trv-legenda { display: flex; flex-wrap: wrap; gap: 0.35rem 0.9rem; font-size: 0.72rem; color: var(--text-muted); align-items: center; }
+.trv-legenda span { display: inline-flex; align-items: center; gap: 0.35rem; }
+.trv-legenda i { width: 12px; height: 8px; border-radius: 2px; display: inline-block; }
+/* Mais tempo sem conversa = mais escuro/forte (uma cor só, do claro ao forte). */
+.trv-seg.f0 { background: color-mix(in srgb, var(--text-main) 22%, transparent); }
+.trv-seg.f1 { background: color-mix(in srgb, var(--text-main) 42%, transparent); }
+.trv-seg.f2 { background: color-mix(in srgb, var(--accent-warning) 65%, transparent); }
+.trv-seg.f3 { background: var(--accent-warning); }
+
+.trv-cab, .trv-etapa-linha {
+    display: grid; grid-template-columns: minmax(130px, 1.1fr) 64px minmax(120px, 2fr) minmax(150px, 1fr) 90px 18px;
+    gap: 1rem; align-items: center;
+}
+.trv-cab { padding: 0 0.6rem 0.5rem; font-size: 0.68rem; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); border-bottom: 1px solid color-mix(in srgb, var(--text-main) 7%, transparent); }
+.trv-cab span:nth-child(2), .trv-cab span:nth-child(5) { text-align: right; }
+.trv-etapa { border-bottom: 1px solid color-mix(in srgb, var(--text-main) 6%, transparent); }
+.trv-etapa:last-child { border-bottom: 0; }
+.trv-etapa-linha {
+    width: 100%; padding: 0.8rem 0.6rem; border: 0; background: transparent; color: var(--text-main);
+    font: inherit; text-align: left; cursor: pointer; border-radius: 10px; transition: background-color 150ms ease;
+}
+.trv-etapa-linha:hover, .trv-etapa.is-aberta .trv-etapa-linha { background: color-mix(in srgb, var(--text-main) 4.5%, transparent); }
+.trv-etapa-nome { display: inline-flex; align-items: center; gap: 0.55rem; font-size: 0.9rem; font-weight: 600; min-width: 0; }
+.trv-etapa-nome i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.trv-etapa-total { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; font-size: 0.95rem; }
+.trv-etapa-barra { height: 12px; border-radius: 4px; background: color-mix(in srgb, var(--text-main) 5%, transparent); overflow: hidden; }
+.trv-etapa-barra-in { display: flex; height: 100%; gap: 2px; min-width: 4px; }
+.trv-etapa-barra-in .trv-seg { display: block; height: 100%; }
+.trv-etapa-barra-in .trv-seg:first-child { border-radius: 4px 0 0 4px; }
+.trv-etapa-barra-in .trv-seg:last-child { border-radius: 0 4px 4px 0; }
+.trv-etapa-esp { font-size: 0.82rem; color: var(--text-muted); }
+.trv-etapa-esp b { color: var(--accent-warning); font-weight: 700; font-variant-numeric: tabular-nums; }
+.trv-ok { opacity: 0.7; }
+.trv-etapa-med { text-align: right; font-size: 0.85rem; font-variant-numeric: tabular-nums; color: var(--text-main); }
+.trv-etapa-seta { font-size: 0.65rem; color: var(--text-muted); transition: transform 160ms ease; }
+.trv-etapa.is-aberta .trv-etapa-seta { transform: rotate(180deg); }
+
+.trv-lista { padding: 0.4rem 0.6rem 1rem 1.8rem; display: grid; gap: 0.4rem; }
+.trv-lead {
+    display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+    padding: 0.65rem 0.8rem; border-radius: 12px; background: color-mix(in srgb, var(--text-main) 3.5%, transparent);
+}
+.trv-lead.is-esperando { box-shadow: inset 3px 0 0 var(--accent-warning); }
+.trv-lead-info { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; }
+.trv-lead-info strong { font-size: 0.88rem; font-weight: 600; color: var(--text-main); }
+.trv-lead-info small { font-size: 0.75rem; color: var(--text-muted); }
+.trv-lead-info em { font-style: normal; font-size: 0.78rem; color: var(--text-main); opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trv-tag { display: inline-block; margin-right: 0.4rem; padding: 0.05rem 0.45rem; border-radius: 99px; background: color-mix(in srgb, var(--accent-warning) 16%, transparent); color: var(--accent-warning); font-weight: 600; }
+.trv-abrir {
+    flex: none; display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.38rem 0.75rem; border-radius: 99px; cursor: pointer;
+    border: 1px solid color-mix(in srgb, var(--text-main) 12%, transparent); background: var(--bg-card); color: var(--text-main);
+    font: inherit; font-size: 0.75rem; font-weight: 600;
+}
+.trv-abrir:hover { background: color-mix(in srgb, var(--text-main) 8%, var(--bg-card)); }
+.trv-mais { font-size: 0.75rem; color: var(--text-muted); padding-top: 0.3rem; }
+
+.trv-periodo { display: inline-flex; padding: 3px; border-radius: 99px; background: color-mix(in srgb, var(--text-main) 6%, transparent); }
+.trv-periodo button { border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: 0.74rem; font-weight: 600; padding: 0.3rem 0.75rem; border-radius: 99px; cursor: pointer; }
+.trv-periodo button.is-ativo { background: var(--bg-card); color: var(--text-main); box-shadow: 0 1px 2px rgba(0,0,0,0.25); }
+.trv-nota { font-size: 0.78rem; color: var(--text-muted); line-height: 1.55; margin: -0.25rem 0 1.1rem; max-width: 80ch; }
+.trv-camp { padding: 1rem 0; border-top: 1px solid color-mix(in srgb, var(--text-main) 6%, transparent); }
+.trv-camp-topo { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
+.trv-camp-topo strong { font-size: 0.95rem; font-weight: 600; color: var(--text-main); text-transform: capitalize; }
+.trv-camp-topo small { font-size: 0.76rem; color: var(--text-muted); }
+.trv-passos { display: grid; gap: 0.45rem; }
+.trv-passo { display: grid; grid-template-columns: 130px minmax(100px, 1fr) 80px 52px; gap: 0.9rem; align-items: center; font-size: 0.82rem; }
+.trv-passo-rot { color: var(--text-muted); }
+.trv-passo-barra { height: 10px; border-radius: 4px; background: color-mix(in srgb, var(--text-main) 5%, transparent); overflow: hidden; }
+.trv-passo-barra span { display: block; height: 100%; min-width: 2px; border-radius: 4px; background: color-mix(in srgb, var(--text-main) 70%, transparent); }
+.trv-passo-num { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-main); }
+.trv-passo-num small { margin-left: 0.4rem; font-weight: 500; color: var(--text-muted); }
+.trv-passo-queda { font-size: 0.72rem; font-weight: 700; color: var(--accent-warning); font-variant-numeric: tabular-nums; }
+.trv-rodape { margin-top: 1rem; font-size: 0.75rem; color: var(--text-muted); }
+.trv-link { border: 0; background: none; padding: 0; font: inherit; color: var(--text-main); text-decoration: underline; cursor: pointer; }
+@media (max-width: 900px) {
+    .trv { padding: 1.5rem 1rem 3rem; }
+    .trv-cab { display: none; }
+    .trv-etapa-linha { grid-template-columns: minmax(0, 1fr) auto 18px; row-gap: 0.45rem; }
+    .trv-etapa-barra { grid-column: 1 / -1; grid-row: 2; }
+    .trv-etapa-esp { grid-column: 1 / 3; grid-row: 3; }
+    .trv-etapa-med { display: none; }
+    .trv-lista { padding-left: 0.6rem; }
+    .trv-lead { flex-direction: column; align-items: flex-start; }
+    .trv-passo { grid-template-columns: 96px minmax(60px, 1fr) 64px 40px; gap: 0.5rem; }
+}
