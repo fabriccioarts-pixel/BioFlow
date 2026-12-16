@@ -17200,8 +17200,12 @@ async function perfilClassificarLead(lead, anterior, forcar = false) {
     const ultima = msgs[msgs.length - 1].timestamp;
     if (!forcar && anterior && anterior.msgs_ate && anterior.situacao) {
         const novas = msgs.filter(m => String(m.timestamp) > String(anterior.msgs_ate));
-        const soAutomaticas = novas.length && novas.every(m => m.direction === 'out' && ['followup', 'programada'].includes(m.sent_by));
-        if (soAutomaticas) {
+        // Só relê com a IA quando o paciente escreveu algo novo. Mensagem nossa
+        // (template de campanha, follow-up, resposta da Nati, equipe) não muda o
+        // que ele quer: num disparo de 222 templates em 15/12/2026 o CRM releu
+        // 221 perfis à toa logo em seguida.
+        const soNossas = novas.length && novas.every(m => m.direction !== 'in');
+        if (soNossas) {
             await queryD1('UPDATE lead_perfil_ia SET msgs_ate = ? WHERE lead_id = ?', [ultima > (lead.last_msg_at || '') ? ultima : lead.last_msg_at, lead.id]);
             return 'sem_ia';
         }
