@@ -45,6 +45,7 @@ import { compraDoAtendimento } from './capi-atendimento.js';
 import { aberturaRule, ehPrimeiraResposta, PRECO_EM_DEGRAUS_RULE, LASER_DESCOBERTA_RULE } from './ia-abertura.js';
 import { WHATSAPP_AI_ADIAMENTO_RULE, ehReacaoPositiva, ehPropostaDeRetorno, mensagemDeConfirmacao, pedidoDeRetorno, varsDoTemplateRetorno } from './ia-retorno.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
+import { ETAPAS_DA_IA, ORDEM_AUTOMATICA, ORDEM_DO_FUNIL, ETAPAS_NOVAS, etapaPelaConversa, proximaEtapa, destinoAoVoltar, encaixarEtapasNovas, renomearPadrao } from './ia-funil.js';
 import { gerarPixCopiaECola, normalizarChavePix, montarPedidoPixWhatsapp } from './pix.js';
 import { PIX_TOOL_DECLARATION, whatsappAiPixRule, validarPixDaIa, valoresPermitidos, valorDoPixNoHistorico } from './ia-pix.js';
 
@@ -4469,7 +4470,7 @@ async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs
         const leadRows = await queryD1('SELECT ai_enabled, column_id FROM leads WHERE id = ?', [leadId]);
         const lead = leadRows && leadRows[0];
         if (!lead || Number(lead.ai_enabled) !== 1) return;
-        if (!['col-entrada', 'col-contatado'].includes(lead.column_id)) return;
+        if (!ETAPAS_DA_IA.includes(lead.column_id)) return;
 
         // A trava vem DEPOIS das checagens acima: o webhook chama esta função
         // mesmo com a IA desligada no lead. Antes, a mensagem que chegava com a
@@ -6512,7 +6513,7 @@ backfillAgendamentosCentavos();
 // As linhas-espelho são marcadas com criado_por='kanban' + origem_sync='kanban'
 // + lead_id, uma por parcela (parcela 1..N, N lido do orçamento).
 // Idempotente: cria, atualiza valor/vencimento/status, ou remove se o card zerar.
-const COLUNAS_COM_VALOR = ['col-orcado', 'col-agendado', 'col-ganho'];
+const COLUNAS_COM_VALOR = ['col-orcado', 'col-negociando', 'col-agendado', 'col-ganho'];
 
 // Trilha de auditoria: registra por que um espelho mudou. Só grava quando
 // houve mudança de verdade (não em no-op). Ring trimado no backfill.
@@ -9282,7 +9283,7 @@ async function notifyLeadReply(leadId, phone, texto) {
 
     // Mesma regra do handleWhatsappAiAutoReply: se a IA vai responder, ela é a
     // responsável e a equipe não precisa ser chamada.
-    if (Number(lead.ai_enabled) === 1 && ['col-entrada', 'col-contatado'].includes(lead.column_id)) {
+    if (Number(lead.ai_enabled) === 1 && ETAPAS_DA_IA.includes(lead.column_id)) {
         const g = await queryD1("SELECT value FROM crm_settings WHERE key = 'whatsapp_ai_enabled'");
         const iaLigada = g && g[0] ? g[0].value === '1' : true;
         if (iaLigada) return;
@@ -9394,13 +9395,92 @@ app.get('/api/leads', async (req, res) => {
 const DEFAULT_PIPELINE_ID = 'principal';
 const PIPELINE_SYSTEM_STAGES = [
     { id: 'col-entrada',   nome: 'Entrada',   cor: '#64748b', icone: 'fa-solid fa-inbox' },
-    { id: 'col-contatado', nome: 'Contatado', cor: '#fbbf24', icone: 'fa-brands fa-whatsapp' },
-    { id: 'col-orcado',    nome: 'Orçado',    cor: '#E03720', icone: 'fa-solid fa-file-invoice-dollar' },
+    { id: 'col-contatado', nome: 'Em conversa', cor: '#fbbf24', icone: 'fa-brands fa-whatsapp' },
+    ...ETAPAS_NOVAS.filter(e => e.depois_de === 'col-contatado').map(({ depois_de, ...e }) => e),
+    { id: 'col-orcado',    nome: 'Valor apresentado', cor: '#E03720', icone: 'fa-solid fa-file-invoice-dollar' },
+    ...ETAPAS_NOVAS.filter(e => e.depois_de === 'col-orcado').map(({ depois_de, ...e }) => e),
     { id: 'col-agendado',  nome: 'Agendado',  cor: '#2dd4bf', icone: 'fa-solid fa-calendar-check' },
     { id: 'col-ganho',     nome: 'Ganho',     cor: '#10b981', icone: 'fa-solid fa-trophy' },
     { id: 'col-perdido',   nome: 'Follow Up', cor: '#fb923c', icone: 'fa-solid fa-arrow-rotate-left' },
 ];
 const PIPELINE_SYSTEM_IDS = new Set(PIPELINE_SYSTEM_STAGES.map(s => s.id));
+
+// Funil automático (16/12/2026): uma vez só, encaixa Descoberta e Negociando nos
+// funis salvos e troca os nomes padrão (Contatado → Em conversa, Orçado → Valor
+// apresentado). Nome que alguém personalizou fica como está.
+async function funilAutomaticoMigrar() {
+    const feito = await queryD1("SELECT value FROM crm_settings WHERE key = 'funil_automatico_v1'").catch(() => null);
+    if (feito && feito[0]) return;
+    for (const r of (await queryD1('SELECT id, stages FROM crm_pipelines')) || []) {
+        let stages;
+        try { stages = JSON.parse(r.stages); } catch (e) { continue; }
+        if (!Array.isArray(stages)) continue;
+        const novo = renomearPadrao(encaixarEtapasNovas(stages));
+        if (JSON.stringify(novo) !== JSON.stringify(stages)) {
+            await queryD1('UPDATE crm_pipelines SET stages = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [JSON.stringify(novo), r.id]);
+        }
+    }
+    await queryD1("INSERT OR IGNORE INTO crm_settings (key, value) VALUES ('funil_automatico_v1', datetime('now'))");
+}
+
+// Onde o lead estava quando foi pra Follow Up. Um gatilho no banco grava isso em
+// TODA mudança pra Follow Up (arrastar, descartar, follow-up, regras, agente),
+// sem precisar lembrar em cada caminho do código.
+let _funilColsReady = false;
+async function ensureFunilColumns() {
+    if (_funilColsReady) return;
+    for (const col of ['parou_em TEXT', 'parou_em_at DATETIME', 'funil_lido_ate TEXT']) {
+        try { await queryD1('ALTER TABLE leads ADD COLUMN ' + col); } catch (e) { /* já existe */ }
+    }
+    try {
+        await queryD1(`CREATE TRIGGER IF NOT EXISTS trg_leads_parou_em AFTER UPDATE OF column_id ON leads
+            WHEN NEW.column_id = 'col-perdido' AND COALESCE(OLD.column_id, '') <> 'col-perdido'
+            BEGIN
+                UPDATE leads SET parou_em = COALESCE(OLD.column_id, 'col-entrada'), parou_em_at = CURRENT_TIMESTAMP WHERE id = NEW.id;
+            END`);
+    } catch (e) { console.error('[funil] gatilho parou_em:', e.message); }
+    _funilColsReady = true;
+}
+
+async function etapasDosFunis() {
+    await ensurePipelines();
+    return new Map(((await queryD1('SELECT * FROM crm_pipelines')) || []).map(r => { const p = parsePipelineRow(r); return [p.id, p.stages.map(s => s.id)]; }));
+}
+
+// Lê as conversas que mudaram e anda o card pra etapa que a conversa já alcançou
+// (só pra frente; nunca mexe em Agendado, Ganho, Follow Up nem etapa livre).
+const FUNIL_LOTE = 40;
+async function funilAutomaticoTick() {
+    await ensureFunilColumns();
+    const funis = await etapasDosFunis();
+    const cols = ORDEM_AUTOMATICA;
+    const fila = await queryD1(
+        `SELECT id, nome, telefone, column_id, pipeline_id, last_msg_at FROM leads
+         WHERE (column_id IS NULL OR column_id IN (${cols.map(() => '?').join(',')}))
+           AND telefone IS NOT NULL AND telefone != '' AND last_msg_at IS NOT NULL
+           AND (funil_lido_ate IS NULL OR funil_lido_ate < last_msg_at)
+         ORDER BY last_msg_at DESC LIMIT ${FUNIL_LOTE}`, cols) || [];
+    if (!fila.length) return { lidos: 0 };
+    let movidos = 0, erros = 0;
+    await Promise.all(fila.map(async (lead) => {
+        try {
+            const variantes = [...buildPhoneVariants(String(lead.telefone || ''))];
+            const msgs = variantes.length ? (await queryD1(`SELECT direction, message, sent_by, timestamp FROM wa_messages WHERE phone IN (${variantes.map(() => '?').join(',')}) ORDER BY timestamp ASC`, variantes) || []) : [];
+            const etapas = funis.get(lead.pipeline_id || DEFAULT_PIPELINE_ID) || funis.get(DEFAULT_PIPELINE_ID);
+            const para = proximaEtapa(lead.column_id, etapaPelaConversa(msgs), etapas);
+            if (para) {
+                const upd = await queryD1Meta('UPDATE leads SET column_id = ? WHERE id = ? AND column_id IS ?', [para, lead.id, lead.column_id]);
+                if (upd && upd.meta && upd.meta.changes) {
+                    movidos++;
+                    logLeadEvent(lead.id, 'mudanca_coluna', 'funil-automatico', JSON.stringify({ de: lead.column_id || 'col-entrada', para, motivo: 'conversa' }));
+                }
+            }
+            await queryD1('UPDATE leads SET funil_lido_ate = ? WHERE id = ?', [lead.last_msg_at, lead.id]);
+        } catch (e) { erros++; console.error('[funil] lead', lead.id, e.message); }
+    }));
+    if (movidos) broadcastLeadsUpdate('updated');
+    return { lidos: fila.length, movidos, erros };
+}
 
 // Lazy, igual ensureCapiColumns: na Vercel o boot nem sempre roda os ALTERs.
 let _pipelinesReady = false;
@@ -9418,6 +9498,7 @@ async function ensurePipelines() {
         'INSERT OR IGNORE INTO crm_pipelines (id, nome, ordem, stages) VALUES (?, ?, 0, ?)',
         [DEFAULT_PIPELINE_ID, 'Principal', JSON.stringify(PIPELINE_SYSTEM_STAGES)]
     );
+    await funilAutomaticoMigrar();
     _pipelinesReady = true;
 }
 
@@ -9438,11 +9519,13 @@ function sanitizePipelineStages(input) {
         const icone = /^fa-(solid|regular|brands) fa-[a-z0-9-]{1,40}$/.test(raw.icone || '') ? raw.icone : (def ? def.icone : 'fa-solid fa-circle');
         out.push({ id, nome, cor, icone });
     }
-    // Etapa do sistema que faltar volta no fim — nunca some de um funil.
+    // Etapas do funil automático que faltarem entram logo depois da sua etapa de
+    // referência; outra etapa do sistema que faltar volta no fim — nunca some de um funil.
+    const comNovas = encaixarEtapasNovas(out);
     for (const s of PIPELINE_SYSTEM_STAGES) {
-        if (!seen.has(s.id)) out.push({ ...s });
+        if (!comNovas.some(x => x.id === s.id)) comNovas.push({ ...s });
     }
-    return out;
+    return comNovas;
 }
 
 function parsePipelineRow(r) {
@@ -9994,7 +10077,7 @@ app.get('/api/ai-selftest', async (req, res) => {
         return res.status(403).json({ error: 'Só admin.' });
     }
     try {
-        const AI_COLS = ['col-entrada', 'col-contatado'];
+        const AI_COLS = ETAPAS_DA_IA;
         const out = { checks: {}, bloqueios: [] };
 
         const globalRow = await queryD1("SELECT value FROM crm_settings WHERE key = 'whatsapp_ai_enabled'");
@@ -10706,7 +10789,7 @@ app.post('/api/leads', async (req, res) => {
 });
 
 // Ordem do funil — usada por 'advance_only' pra impedir retrocesso (ver abaixo).
-const LEAD_FUNNEL_ORDER = ['col-entrada', 'col-contatado', 'col-orcado', 'col-agendado', 'col-ganho'];
+const LEAD_FUNNEL_ORDER = ORDEM_DO_FUNIL;
 
 // Atualizar dados de um lead (coluna e/ou notas)
 app.put('/api/leads/:id', async (req, res) => {
@@ -10805,7 +10888,7 @@ app.put('/api/leads/:id', async (req, res) => {
             updates.push('orcamento = ?');
             params.push(orcamento);
         }
-        const valueColumns = ['col-orcado', 'col-agendado', 'col-ganho'];
+        const valueColumns = ['col-orcado', 'col-negociando', 'col-agendado', 'col-ganho'];
         if (valor_recebido !== undefined || orcamento !== undefined || (column_id !== undefined && valueColumns.includes(column_id))) {
             updates.push('data_valor = ?');
             params.push(new Date().toISOString().slice(0, 19).replace('T', ' '));
@@ -10946,7 +11029,8 @@ app.post('/api/leads/:id/orcamentos', async (req, res) => {
 
         let updateOwnerSql = '';
         // Etapa livre (stg_...) foi escolha manual — orçamento novo não arranca o lead dela.
-        const colunaDestino = String(colunaAnterior || '').startsWith('stg_') ? colunaAnterior : 'col-orcado';
+        // Em Negociando o orçamento já foi passado: não volta pra Valor apresentado.
+        const colunaDestino = String(colunaAnterior || '').startsWith('stg_') || colunaAnterior === 'col-negociando' ? colunaAnterior : 'col-orcado';
         const params = [JSON.stringify(items), colunaDestino, newItem.created_at];
         
         if (!leadRows[0].owner_id && req.user && req.user.username) {
@@ -11231,7 +11315,7 @@ app.post('/api/leads/:id/transfer', async (req, res) => {
 // e a IA nunca responde). Usado pelo "Ligar IA" de uma conversa e pelo de várias.
 async function devolverLeadParaIa(lead, actor) {
     const id = lead.id;
-    const AI_COLS = ['col-entrada', 'col-contatado'];
+    const AI_COLS = ETAPAS_DA_IA;
     const LOCKED_COLS = ['col-ganho', 'col-perdido'];
     let warning = null;
     let targetCol = lead.column_id;
@@ -14073,6 +14157,10 @@ app.all('/api/flow-tick', async (req, res) => {
         let kanbanRegras = { skipped: 'erro' };
         try { kanbanRegras = await kanbanRulesTick(); } catch (e) { console.error('Erro nas regras do Kanban:', e); }
 
+        // Funil automático: anda os cards conforme a conversa.
+        let funil = { skipped: 'erro' };
+        try { funil = await funilAutomaticoTick(); } catch (e) { console.error('Erro no funil automático:', e); }
+
         // Mantém o cache da lista de conversas do WhatsApp sempre quente — ver
         // waChatsCacheTick() pra entender por que isso existe.
         let waChats = { skipped: 'erro' };
@@ -14090,7 +14178,7 @@ app.all('/api/flow-tick', async (req, res) => {
         let hoje = { skipped: 'erro' };
         try { hoje = await hojeTick(); } catch (e) { console.error('Erro no resumo do dia:', e); }
 
-        res.json({ processed, iaAtrasadas, followup, programadas, lembretes, opps, insights, marketing, leadAds, kanbanRegras, waChats, gestor, hoje, perfis, prev_run: prevRun, prev_run_ago_sec: prevRunAgoSec, followup_ativo: (await followupGetConfig()).ativo });
+        res.json({ processed, iaAtrasadas, followup, programadas, lembretes, opps, insights, marketing, leadAds, kanbanRegras, funil, waChats, gestor, hoje, perfis, prev_run: prevRun, prev_run_ago_sec: prevRunAgoSec, followup_ativo: (await followupGetConfig()).ativo });
     } catch (e) { console.error('Erro no tick de fluxos:', e); res.status(500).json({ error: 'Erro interno.' }); }
 });
 
@@ -14646,7 +14734,10 @@ async function followupTick() {
         // Filtros que não precisam de banco — descarta antes de qualquer consulta.
         const elegiveis = (cand || []).filter(lead => {
             if (termCols.includes(lead.column_id)) { dbg.ja_terminado++; return false; }
-            if (cfg.aplicar_colunas.length && !cfg.aplicar_colunas.includes(lead.column_id)) { dbg.fora_das_colunas++; return false; }
+            // Descoberta, Valor apresentado e Negociando são parte da conversa: seguem a
+            // escolha feita pra "Em conversa" (col-contatado) na tela do follow-up.
+            const colFu = ['col-descoberta', 'col-orcado', 'col-negociando'].includes(lead.column_id) && !cfg.aplicar_colunas.includes(lead.column_id) ? 'col-contatado' : lead.column_id;
+            if (cfg.aplicar_colunas.length && !cfg.aplicar_colunas.includes(colFu)) { dbg.fora_das_colunas++; return false; }
             if (!cfg.aplicar_com_humano && Number(lead.ai_enabled) === 0) { dbg.humano_desligado++; return false; }
             return true;
         });
@@ -15069,7 +15160,7 @@ async function kanbanRuleCandidates(regra) {
         return [];
     }
     let rows = await queryD1(
-        `SELECT id, nome, tags, column_id, pipeline_id, last_msg_at, created_at
+        `SELECT id, nome, tags, column_id, pipeline_id, last_msg_at, created_at, parou_em, parou_em_at
          FROM leads WHERE ${where.join(' AND ')}
          ORDER BY last_msg_at DESC LIMIT 200`, params);
     rows = rows || [];
@@ -15115,6 +15206,8 @@ async function kanbanRulesTick({ force = false, simular = false } = {}) {
 
     await ensurePipelines();
     await ensureKanbanRuleRuns();
+    await ensureFunilColumns();
+    const funisRegras = await etapasDosFunis();
     const chunk = (arr, n) => { const o = []; for (let i = 0; i < arr.length; i += n) o.push(arr.slice(i, i + n)); return o; };
     const movidosNesteTick = new Set(); // um lead só anda uma etapa por rodada, mesmo que duas regras batam
     const previa = [];
@@ -15138,20 +15231,29 @@ async function kanbanRulesTick({ force = false, simular = false } = {}) {
             if (budget <= 0) break;
             if (jaFeito.has(`${lead.id}|${lead._anchor}`)) continue;
             const de = lead.column_id || 'col-entrada';
+            // Saindo do Follow Up: volta pra etapa onde tinha parado (se esfriou há
+            // menos de 30 dias e ela era mais avançada que o destino da regra).
+            let para = regra.para_etapa;
+            if (de === 'col-perdido' && lead.parou_em) {
+                const quando = lead.parou_em_at ? followupParseTs(lead.parou_em_at) : null;
+                if (quando && Date.now() - quando.getTime() < 30 * 86400000) {
+                    para = destinoAoVoltar(para, lead.parou_em, funisRegras.get(lead.pipeline_id || DEFAULT_PIPELINE_ID));
+                }
+            }
             if (simular) {
-                previa.push({ regra: regra.nome, regra_id: regra.id, lead_id: lead.id, nome: lead.nome, de, para: regra.para_etapa });
+                previa.push({ regra: regra.nome, regra_id: regra.id, lead_id: lead.id, nome: lead.nome, de, para });
                 budget--;
                 continue;
             }
             // Trava primeiro: dois ticks juntos não movem o mesmo lead duas vezes.
             const claim = await queryD1Meta(
                 'INSERT OR IGNORE INTO crm_kanban_rule_runs (rule_id, lead_id, anchor, de, para) VALUES (?, ?, ?, ?, ?)',
-                [regra.id, lead.id, lead._anchor, de, regra.para_etapa]);
+                [regra.id, lead.id, lead._anchor, de, para]);
             if (!claim || !claim.meta || !claim.meta.changes) continue;
-            const limpaQualif = regra.para_etapa === 'col-perdido' ? ', qualificado_em = NULL' : '';
+            const limpaQualif = para === 'col-perdido' ? ', qualificado_em = NULL' : '';
             const upd = await queryD1Meta(
                 `UPDATE leads SET column_id = ?${limpaQualif} WHERE id = ? AND column_id IS ?`,
-                [regra.para_etapa, lead.id, lead.column_id]);
+                [para, lead.id, lead.column_id]);
             if (!upd || !upd.meta || !upd.meta.changes) {
                 // Alguém mexeu no card nesse meio-tempo — solta a trava pra regra reavaliar depois.
                 await queryD1('DELETE FROM crm_kanban_rule_runs WHERE rule_id = ? AND lead_id = ? AND anchor = ?', [regra.id, lead.id, lead._anchor]).catch(() => {});
@@ -15160,7 +15262,7 @@ async function kanbanRulesTick({ force = false, simular = false } = {}) {
             movidosNesteTick.add(lead.id);
             movidos++;
             budget--;
-            logLeadEvent(lead.id, 'mudanca_coluna', 'sistema', JSON.stringify({ de, para: regra.para_etapa, regra: regra.nome }));
+            logLeadEvent(lead.id, 'mudanca_coluna', 'sistema', JSON.stringify({ de, para, regra: regra.nome }));
             try { await syncLeadPagamento(lead.id, 'kanban-regra'); markLeadPagDirty(lead.id); } catch (e) {}
         }
     }
@@ -15918,7 +16020,7 @@ const OPPS_DEFAULT = {
     ativo: true,
     intervalo_horas: 8,           // varredura cara roda no máx 1x a cada X horas
     so_horario_comercial: true,   // usa a mesma janela do follow-up
-    colunas: ['col-entrada', 'col-contatado', 'col-orcado', 'col-agendado'],
+    colunas: ['col-entrada', 'col-contatado', 'col-descoberta', 'col-orcado', 'col-negociando', 'col-agendado'],
     gap_min_horas: 2,             // ignora quem mandou msg agora (dá tempo do atendente ver)
     idade_max_dias: 20,           // não olha conversa mais velha que isso
     max_por_rodada: 20,           // teto de leads que vão pra IA por rodada
@@ -16970,7 +17072,7 @@ async function perfilTabela() {
     perfilTabelaOk = true;
 }
 const PERFIL_LOTE = 12;
-const PERFIL_ETAPA_NOME = { 'col-entrada': 'Entrada', 'col-contatado': 'Contatado', 'col-orcado': 'Orçado', 'col-agendado': 'Agendado', 'col-ganho': 'Ganho', 'col-perdido': 'Follow Up' };
+const PERFIL_ETAPA_NOME = { 'col-entrada': 'Entrada', 'col-contatado': 'Em conversa', 'col-descoberta': 'Descoberta', 'col-orcado': 'Valor apresentado', 'col-negociando': 'Negociando', 'col-agendado': 'Agendado', 'col-ganho': 'Ganho', 'col-perdido': 'Follow Up' };
 
 async function perfilChamarIA(sistema, usuario) {
     const apiKey = process.env.GEMINI_API_KEY;
