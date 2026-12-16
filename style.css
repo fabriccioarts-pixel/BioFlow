@@ -12824,3 +12824,129 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 .tb-ferr__txt small { font-size: 0.74rem; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tb-ferr__ir { font-size: 0.7rem; color: var(--text-muted); opacity: 0; transition: opacity var(--nc-dur, 180ms); }
 .tb-ferr:hover .tb-ferr__ir, .tb-ferr.is-foco .tb-ferr__ir { opacity: 1; }
+
+/* ============================================================================
+   HOJE — ações (16/12/2026): prioridades clicáveis, progresso, linha do tempo
+   da agenda e alertas enxutos.
+   ============================================================================ */
+#view-hoje .hoje-sub { font-size: 0.72rem; font-weight: 500; color: var(--text-muted); margin-left: 0.35rem; }
+
+/* Prioridades */
+#view-hoje .hoje-prioridades li.hoje-prio { grid-template-columns: 28px minmax(0, 1fr) auto; padding: 0.55rem 0.6rem 0.55rem 0.7rem; transition: background-color 160ms ease, opacity 160ms ease; }
+#view-hoje .hoje-prioridades li.hoje-prio::before { content: none; }
+#view-hoje .hoje-prioridades li.hoje-prio:hover { background: color-mix(in srgb, var(--text-main) 6.5%, transparent); }
+.hoje-prio-check {
+    position: relative; width: 28px; height: 28px; border-radius: 50%; border: 0; padding: 0; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: color-mix(in srgb, var(--text-main) 10%, transparent); color: var(--text-main);
+    font: inherit; font-size: 0.78rem; font-weight: 600; transition: background-color 160ms ease, transform 160ms ease;
+}
+.hoje-prio-check i { display: none; font-size: 0.72rem; }
+.hoje-prio-check:hover .hoje-prio-n { display: none; }
+.hoje-prio-check:hover i { display: inline; opacity: 0.6; }
+.hoje-prio-check:active { transform: scale(0.92); }
+.hoje-prio.is-feito .hoje-prio-check { background: var(--text-main); color: var(--bg-card); }
+.hoje-prio.is-feito .hoje-prio-check .hoje-prio-n { display: none; }
+.hoje-prio.is-feito .hoje-prio-check i { display: inline; opacity: 1; }
+.hoje-prio.is-feito .hoje-prio-txt { color: var(--text-muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--text-muted) 60%, transparent); }
+.hoje-prio.is-feito .hoje-prio-ir { opacity: 0.45; }
+.hoje-prio-txt { min-width: 0; }
+.hoje-prio-nome {
+    border: 0; background: none; padding: 0; font: inherit; color: var(--text-main); font-weight: 600; cursor: pointer;
+    text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--text-main) 35%, transparent); text-underline-offset: 3px;
+}
+.hoje-prio-nome:hover { text-decoration-color: var(--text-main); }
+.hoje-prio-ir {
+    display: inline-flex; align-items: center; gap: 0.4rem; white-space: nowrap;
+    padding: 0.36rem 0.7rem; border-radius: 99px; cursor: pointer;
+    border: 1px solid color-mix(in srgb, var(--text-main) 12%, transparent); background: var(--bg-card);
+    color: var(--text-main); font: inherit; font-size: 0.74rem; font-weight: 600;
+    transition: background-color 160ms ease, border-color 160ms ease;
+}
+.hoje-prio-ir > i:first-child { color: var(--text-muted); font-size: 0.72rem; }
+.hoje-prio-seta { font-size: 0.62rem; opacity: 0; width: 0; margin-left: -0.4rem; transition: opacity 160ms ease, width 160ms ease, margin 160ms ease; }
+.hoje-prio-ir:hover { background: color-mix(in srgb, var(--text-main) 8%, var(--bg-card)); border-color: color-mix(in srgb, var(--text-main) 22%, transparent); }
+.hoje-prio-ir:hover .hoje-prio-seta { opacity: 0.8; width: 0.62rem; margin-left: 0; }
+.hoje-progresso { display: flex; align-items: center; gap: 0.75rem; margin-top: 1rem; }
+.hoje-progresso[hidden] { display: none; }
+.hoje-progresso-barra { flex: 1; height: 4px; border-radius: 99px; background: color-mix(in srgb, var(--text-main) 9%, transparent); overflow: hidden; }
+.hoje-progresso-barra span { display: block; height: 100%; border-radius: inherit; background: var(--text-main); transition: width 400ms cubic-bezier(.2,.8,.2,1); }
+.hoje-progresso-txt { font-size: 0.74rem; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Alertas enxutos */
+#view-hoje .hoje-alertas li { font-size: 0.8rem; }
+.hoje-alerta-titulo { display: block; }
+.hoje-alerta-mais { margin-top: 0.3rem; }
+.hoje-alerta-mais summary { cursor: pointer; font-size: 0.72rem; font-weight: 600; opacity: 0.85; width: max-content; list-style: none; }
+.hoje-alerta-mais summary::-webkit-details-marker { display: none; }
+.hoje-alerta-mais summary::after { content: " ▾"; }
+.hoje-alerta-mais[open] summary::after { content: " ▴"; }
+.hoje-alerta-mais p { margin-top: 0.4rem; color: var(--text-main); font-size: 0.76rem; line-height: 1.5; }
+.hoje-alerta-mais p.hoje-alerta-tecnico { color: var(--text-muted); font-size: 0.7rem; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; }
+
+/* Agenda de hoje */
+#view-hoje .hoje-agenda { margin-top: 2rem; }
+#view-hoje .hoje-agenda + .hoje-grade { margin-top: 1.25rem; }
+.hoje-agenda-topo { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.hoje-agenda-topo .hoje-titulo { margin-bottom: 0 !important; }
+.hoje-agenda-resumo { font-size: 0.78rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.hoje-agenda-abrir { margin-left: auto; }
+.hoje-agenda-abrir i { font-size: 0.65rem; }
+.hoje-agenda-proximo { display: flex; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
+.hoje-agenda-proximo:empty { display: none; }
+.hoje-prox {
+    display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; flex: 1 1 200px;
+    padding: 0.75rem 0.9rem; border-radius: 12px; background: color-mix(in srgb, var(--text-main) 4%, transparent);
+}
+.hoje-prox:first-child { flex-grow: 1.6; }
+.hoje-prox-rot { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.68rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.hoje-prox strong { font-size: 1rem; font-weight: 600; color: var(--text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hoje-prox small { font-size: 0.76rem; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hoje-prox small em { font-style: normal; color: var(--accent-warning); }
+.hoje-pulso { width: 7px; height: 7px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.6); animation: hojePulso 2s ease-out infinite; }
+@keyframes hojePulso { 0% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.55); } 70% { box-shadow: 0 0 0 7px rgba(74, 222, 128, 0); } 100% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0); } }
+
+.hoje-ag-pista {
+    --ag-faixa: 12px;
+    position: relative; margin: 0.4rem 0 0; padding-top: 1.3rem;
+    height: calc(1.3rem + var(--ag-n) * var(--ag-faixa) + 4px);
+}
+.hoje-ag-hora { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px solid color-mix(in srgb, var(--text-main) 7%, transparent); }
+.hoje-ag-hora b { position: absolute; top: 0; left: 0; transform: translateX(-50%); font-size: 0.66rem; font-weight: 500; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.hoje-ag-item {
+    position: absolute; margin-top: 1.3rem; height: calc(var(--ag-faixa) - 4px); padding: 0; border: 0; border-radius: 3px; cursor: pointer;
+    background: color-mix(in srgb, var(--text-main) 78%, transparent);
+    transition: transform 140ms ease, filter 140ms ease;
+}
+.hoje-ag-item:hover, .hoje-ag-item:focus-visible { transform: scaleY(1.35); filter: brightness(1.15); z-index: 3; outline: none; }
+.hoje-ag-item.is-confirmado { background: color-mix(in srgb, var(--text-main) 78%, transparent); }
+.hoje-ag-item.is-aguardando { background: transparent; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--text-main) 55%, transparent); }
+.hoje-ag-item.is-feito { background: color-mix(in srgb, var(--text-main) 28%, transparent); }
+.hoje-ag-item.is-passou { background: color-mix(in srgb, var(--text-main) 18%, transparent); }
+.hoje-ag-item.is-agora { background: #4ade80; }
+.hoje-ag-item.is-faltou { background: var(--accent-warning); opacity: 0.8; }
+.hoje-ag-item.is-cancelou { background: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-main) 18%, transparent); opacity: 0.6; }
+.hoje-ag-item::after {
+    content: attr(data-dica); position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%) scaleY(0.74);
+    padding: 0.4rem 0.6rem; border-radius: 8px; white-space: nowrap; pointer-events: none; opacity: 0;
+    background: var(--text-main); color: var(--bg-card); font-size: 0.72rem; font-weight: 500; display: none;
+}
+.hoje-ag-item:hover::after, .hoje-ag-item:focus-visible::after { opacity: 1; display: block; }
+.hoje-ag-item.dica-esq::after { left: 0; transform: scaleY(0.74); transform-origin: bottom left; }
+.hoje-ag-item.dica-dir::after { left: auto; right: 0; transform: scaleY(0.74); transform-origin: bottom right; }
+.hoje-ag-agora { position: absolute; top: 1rem; bottom: -2px; width: 0; border-left: 1.5px solid #4ade80; z-index: 2; pointer-events: none; }
+.hoje-ag-agora::before { content: ""; position: absolute; top: -3px; left: -4.25px; width: 7px; height: 7px; border-radius: 50%; background: #4ade80; }
+.hoje-ag-agora b { position: absolute; top: -1.05rem; left: 0; transform: translateX(-50%); padding: 0 0.3rem; border-radius: 4px; background: var(--bg-card); color: #4ade80; font-size: 0.66rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.hoje-ag-legenda { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; margin-top: 0.9rem; font-size: 0.7rem; color: var(--text-muted); }
+.hoje-ag-legenda span { display: inline-flex; align-items: center; gap: 0.35rem; }
+.hoje-ag-legenda i { width: 14px; height: 7px; border-radius: 2px; background: color-mix(in srgb, var(--text-main) 78%, transparent); }
+.hoje-ag-legenda i.is-feito { background: color-mix(in srgb, var(--text-main) 28%, transparent); }
+.hoje-ag-legenda i.is-agora { background: #4ade80; }
+.hoje-ag-legenda i.is-aguardando { background: transparent; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--text-main) 55%, transparent); }
+.hoje-ag-legenda i.is-faltou { background: var(--accent-warning); }
+@media (max-width: 900px) {
+    #view-hoje .hoje-prioridades li.hoje-prio { grid-template-columns: 28px minmax(0, 1fr); }
+    .hoje-prio-ir { grid-column: 2; justify-self: start; margin-top: 0.4rem; }
+    .hoje-ag-hora.is-menor b { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .hoje-pulso { animation: none; } }
