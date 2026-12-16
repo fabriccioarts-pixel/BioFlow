@@ -12791,3 +12791,36 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
     #view-hoje .hoje { padding: 1.5rem 1rem 3rem; }
     #view-hoje .hoje-bloco, #view-hoje .hoje-bloco--principal { padding: 1.2rem 1.1rem; }
 }
+
+/* Busca do topo: seletor Tudo / Pacientes / Ferramentas e resultados de ferramenta */
+.topbar-search-wrap { width: 400px; }
+.tb-busca input#topbar-patient-search { padding-right: 7.2rem !important; }
+.tb-escopo {
+    position: absolute; right: 5px; top: 50%; transform: translateY(-50%);
+    display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.28rem 0.6rem; border-radius: 6px;
+    border: 0; background: transparent; color: var(--header-text); font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer;
+}
+.tb-escopo i { font-size: 0.6rem; opacity: 0.7; transition: transform var(--nc-dur, 180ms); }
+.tb-escopo.is-aberto i { transform: rotate(180deg); }
+.tb-escopo:hover, .tb-escopo.is-aberto { background: color-mix(in srgb, var(--header-text) 9%, transparent); }
+.tb-escopo-menu {
+    position: absolute; right: 0; top: calc(100% + 6px); z-index: 10000; min-width: 160px; padding: 0.35rem;
+    background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 12px;
+    box-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.55); display: flex; flex-direction: column; gap: 2px;
+}
+.tb-escopo-menu[hidden] { display: none; }
+.tb-escopo-item {
+    text-align: left; padding: 0.5rem 0.7rem; border-radius: 8px; border: 0; background: transparent;
+    color: var(--text-main); font: inherit; font-size: 0.85rem; cursor: pointer;
+}
+.tb-escopo-item:hover { background: color-mix(in srgb, var(--text-main) 7%, transparent); }
+.tb-escopo-item.is-ativo { font-weight: 700; }
+.tb-secao { padding: 0.55rem 1rem 0.3rem; font-size: 0.66rem; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-muted); }
+.tb-ferr { display: flex; align-items: center; gap: 0.7rem; padding: 0.55rem 1rem; cursor: pointer; border-bottom: 1px solid var(--border-color); }
+.tb-ferr:hover, .tb-ferr.is-foco, .tb-pac.is-foco { background: color-mix(in srgb, var(--text-main) 6%, transparent); }
+.tb-ferr__ico { width: 30px; height: 30px; flex: none; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--text-main) 8%, transparent); color: var(--text-main); font-size: 0.82rem; }
+.tb-ferr__txt { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.tb-ferr__txt strong { font-size: 0.85rem; font-weight: 600; color: var(--text-main); }
+.tb-ferr__txt small { font-size: 0.74rem; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tb-ferr__ir { font-size: 0.7rem; color: var(--text-muted); opacity: 0; transition: opacity var(--nc-dur, 180ms); }
+.tb-ferr:hover .tb-ferr__ir, .tb-ferr.is-foco .tb-ferr__ir { opacity: 1; }
