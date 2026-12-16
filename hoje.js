@@ -18,11 +18,22 @@
         return `<div class="hoje-linha${destaque ? ' is-destaque' : ''}"><dt>${esc(rotulo)}</dt><dd>${valor}</dd></div>`;
     }
 
+    // "Bom dia, Fabricio" pela hora de Brasília: 5h–11h59 bom dia, 12h–17h59
+    // boa tarde, o resto boa noite. Nome = primeiro nome de quem está logado.
+    function saudacao() {
+        const h = Number(new Date().toLocaleString('en-US', { hour: 'numeric', hour12: false, timeZone: 'America/Sao_Paulo' })) % 24;
+        const oi = h >= 5 && h < 12 ? 'Bom dia' : h >= 12 && h < 18 ? 'Boa tarde' : 'Boa noite';
+        const u = (typeof loggedUser !== 'undefined' && loggedUser) || {};
+        const nome = String(u.display_name || u.username || '').trim().split(/\s+/)[0];
+        return nome ? `${oi}, ${nome.charAt(0).toUpperCase() + nome.slice(1)}` : oi;
+    }
+
     function renderCabeca(d) {
         const data = diaUTC(d.dia);
         const semana = data.toLocaleDateString('pt-BR', { weekday: 'long', timeZone: 'UTC' });
-        $('hoje-dia-semana').textContent = semana.charAt(0).toUpperCase() + semana.slice(1);
-        $('hoje-data').textContent = data.toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+        const dataLonga = data.toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+        $('hoje-dia-semana').textContent = saudacao();
+        $('hoje-data').textContent = `${semana.charAt(0).toUpperCase() + semana.slice(1)}, ${dataLonga}`;
 
         const r = d.resumo;
         let meta = '';
@@ -195,6 +206,10 @@
     }
 
     window.carregarHoje = carregarHoje;
+    setInterval(() => {
+        const el = $('hoje-dia-semana');
+        if (el && ultimo && el.textContent !== saudacao()) el.textContent = saudacao();
+    }, 60000);
     window.atualizarResumoHoje = atualizarResumoHoje;
     window.copiarLegendaHoje = copiarLegendaHoje;
 })();
