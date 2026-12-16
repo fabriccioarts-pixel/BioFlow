@@ -179,6 +179,9 @@
     let agendaCache = null;
     let agendaLidaEm = 0;
     const horaSP = (dt) => { const [h, m] = dt.toLocaleTimeString('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).split(':').map(Number); return h * 60 + m; };
+    // O Amigo manda o horário de parede com "Z" (08:00 vem como 08:00:00Z), igual a
+    // Agenda Completa lê com getUTCHours. Converter pra Brasília adiantava 3 horas.
+    const horaAmigo = (iso) => { const d = new Date(iso); return isNaN(d) ? null : d.getUTCHours() * 60 + d.getUTCMinutes(); };
     const hhmm = (min) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
     function situacaoAtt(att, agoraMin, ini, fim) {
         if (att.canceled || att.status === 'canceled') return 'cancelou';
@@ -211,9 +214,9 @@
     function renderAgendaHoje() {
         const lista = agendaCache || [];
         const agoraMin = horaSP(new Date());
-        const itens = lista.filter(a => a && a.start_date).map(a => {
-            const ini = horaSP(new Date(a.start_date));
-            let fim = a.end_date ? horaSP(new Date(a.end_date)) : ini + 30;
+        const itens = lista.filter(a => a && a.start_date && horaAmigo(a.start_date) != null).map(a => {
+            const ini = horaAmigo(a.start_date);
+            let fim = a.end_date ? horaAmigo(a.end_date) : ini + 30;
             if (fim <= ini) fim = ini + 30;
             return { a, ini, fim, sit: situacaoAtt(a, agoraMin, ini, fim) };
         }).sort((x, y) => x.ini - y.ini);
