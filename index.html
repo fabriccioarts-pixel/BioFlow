@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=89">
+    <link rel="stylesheet" href="style.css?v=90">
     <script src="theme.js?v=7"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -438,6 +438,11 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
             <button class="tab-btn" onclick="switchTab('hoje')" id="tab-hoje" title="Hoje">
                 <i class="fa-regular fa-sun"></i> Hoje
             </button>
+            <button class="tab-btn active" onclick="switchTab('chat')" id="tab-chat" style="position: relative;" title="Atendimento">
+                <i class="fa-regular fa-comment-dots"></i> Atendimento
+                <span id="chat-unread-badge"
+                    style="display: none; background: var(--sb-danger); color: #fff; font-size: 0.65rem; font-weight: 800; border-radius: 99px; padding: 0.1rem 0.45rem; margin-left: 0.4rem; min-width: 18px; text-align: center; vertical-align: middle; line-height: 1.5;">1</span>
+            </button>
             <button class="tab-btn" onclick="switchTab('kanban')" id="tab-kanban" style="position: relative;" title="CRM Vendas">
                 <i class="fa-solid fa-briefcase"></i> CRM Vendas
                 <span id="kanban-entrada-badge"
@@ -446,34 +451,8 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
             <button class="tab-btn" onclick="switchTab('agenda')" id="tab-agenda" title="Agenda Completa">
                 <i class="fa-regular fa-calendar-days"></i> Agenda Completa
             </button>
-            <button class="tab-btn" onclick="switchTab('agendamentos')" id="tab-agendamentos" title="Histórico de agendamentos e quem marcou">
-                <i class="fa-regular fa-calendar-check"></i> Agendamentos
-            </button>
-            <button class="tab-btn active" onclick="switchTab('chat')" id="tab-chat" style="position: relative;" title="Atendimento">
-                <i class="fa-regular fa-comment-dots"></i> Atendimento
-                <span id="chat-unread-badge"
-                    style="display: none; background: var(--sb-danger); color: #fff; font-size: 0.65rem; font-weight: 800; border-radius: 99px; padding: 0.1rem 0.45rem; margin-left: 0.4rem; min-width: 18px; text-align: center; vertical-align: middle; line-height: 1.5;">1</span>
-            </button>
             <button class="tab-btn" onclick="switchTab('contatos')" id="tab-contatos" title="Base de contatos do WhatsApp">
                 <i class="fa-solid fa-address-book"></i> Contatos
-            </button>
-            <button class="tab-btn" onclick="switchTab('dashboard')" id="tab-dashboard" title="Dashboard">
-                <i class="fa-solid fa-chart-line"></i> Dashboard
-            </button>
-            <button class="tab-btn" onclick="switchTab('fluxos')" id="tab-fluxos" title="Fluxos automáticos de atendimento no WhatsApp">
-                <i class="fa-solid fa-diagram-project"></i> Fluxos
-            </button>
-            <button class="tab-btn" onclick="switchTab('midias')" id="tab-midias" title="Biblioteca de mídia para enviar aos leads">
-                <i class="fa-solid fa-photo-film"></i> Mídias
-            </button>
-            <button class="tab-btn" onclick="switchTab('procedimentos')" id="tab-procedimentos" title="Procedimentos da clínica e os valores que a IA pode informar">
-                <i class="fa-solid fa-tags"></i> Procedimentos
-            </button>
-            <button class="tab-btn" onclick="switchTab('suplementos')" id="tab-suplementos" title="Busca de suplementos: para que serve, composição e valor">
-                <i class="fa-solid fa-capsules"></i> Suplementos
-            </button>
-            <button class="tab-btn" onclick="switchTab('cerebro')" id="tab-cerebro" title="Segundo Cérebro: notas da clínica que a IA consulta">
-                <i class="fa-solid fa-brain"></i> Segundo Cérebro
             </button>
             <div class="dropdown" onmouseenter="openCampanhasFlyout()" onmouseleave="scheduleCloseCampanhasFlyout()">
                 <button class="tab-btn" id="tab-campanhas-main">
@@ -548,26 +527,67 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
                     </button>
                 </div>
             </div>
+            <div class="dropdown" onmouseenter="openMaisFlyout()" onmouseleave="scheduleCloseMaisFlyout()">
+                <button class="tab-btn" id="tab-mais-main" title="Mais">
+                    <i class="fa-solid fa-ellipsis"></i> Mais
+                    <i class="fa-solid fa-chevron-right" style="font-size: 0.7rem; margin-left: auto; opacity: 0.6;"></i>
+                </button>
+                <div id="mais-flyout" class="dropdown-content sb-flyout sb-flyout--compacto" onmouseenter="cancelCloseMaisFlyout()" onmouseleave="scheduleCloseMaisFlyout()">
+                    <div class="sb-flyout-grupo">Atendimento e IA</div>
+                    <button class="sb-flyout-item" onclick="switchTab('agendamentos')" id="tab-agendamentos" title="Histórico de agendamentos e quem marcou">
+                        <span class="sb-flyout-item-icon"><i class="fa-regular fa-calendar-check"></i></span>
+                        <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Agendamentos</div></span>
+                    </button>
+                    <button class="sb-flyout-item" onclick="switchTab('fluxos')" id="tab-fluxos" title="Fluxos automáticos de atendimento no WhatsApp">
+                        <span class="sb-flyout-item-icon"><i class="fa-solid fa-diagram-project"></i></span>
+                        <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Fluxos</div></span>
+                    </button>
+                    <button class="sb-flyout-item" onclick="switchTab('midias')" id="tab-midias" title="Biblioteca de mídia para enviar aos leads">
+                        <span class="sb-flyout-item-icon"><i class="fa-solid fa-photo-film"></i></span>
+                        <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Mídias</div></span>
+                    </button>
+                    <button class="sb-flyout-item" onclick="switchTab('procedimentos')" id="tab-procedimentos" title="Procedimentos da clínica e os valores que a IA pode informar">
+                        <span class="sb-flyout-item-icon"><i class="fa-solid fa-tags"></i></span>
+                        <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Procedimentos</div></span>
+                    </button>
+                    <button class="sb-flyout-item" onclick="switchTab('suplementos')" id="tab-suplementos" title="Busca de suplementos: para que serve, composição e valor">
+                        <span class="sb-flyout-item-icon"><i class="fa-solid fa-capsules"></i></span>
+                        <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Suplementos</div></span>
+                    </button>
+                    <button class="sb-flyout-item" onclick="switchTab('cerebro')" id="tab-cerebro" title="Segundo Cérebro: notas da clínica que a IA consulta">
+                        <span class="sb-flyout-item-icon"><i class="fa-solid fa-brain"></i></span>
+                        <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Segundo Cérebro</div></span>
+                    </button>
+                    <div class="sb-flyout-grupo">Gestão</div>
+                    <button class="sb-flyout-item" onclick="switchTab('dashboard')" id="tab-dashboard" title="Dashboard">
+                        <span class="sb-flyout-item-icon"><i class="fa-solid fa-chart-line"></i></span>
+                        <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Dashboard</div></span>
+                    </button>
+                    <button class="sb-flyout-item" onclick="switchTab('historico')" title="Financeiro: agendamentos, recebimentos e contas a receber">
+                        <span class="sb-flyout-item-icon"><i class="fa-solid fa-sack-dollar"></i></span>
+                        <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Financeiro</div></span>
+                    </button>
+                    <button class="sb-flyout-item" onclick="exportarCSVFinanceiro()" title="Baixar Planilha Financeira">
+                        <span class="sb-flyout-item-icon"><i class="fa-solid fa-file-csv"></i></span>
+                        <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Baixar Planilha</div></span>
+                    </button>
+                    <div class="sb-flyout-grupo">Sistema</div>
+                    <button class="sb-flyout-item" onclick="openEquipeModal()" title="Ver quem está online">
+                        <span class="sb-flyout-item-icon"><i class="fa-solid fa-circle-nodes"></i></span>
+                        <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Equipe</div></span>
+                    </button>
+                    <button class="sb-flyout-item" onclick="openSettingsModal()" title="Configurações do CRM">
+                        <span class="sb-flyout-item-icon"><i class="fa-solid fa-gear"></i></span>
+                        <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Configurações</div></span>
+                    </button>
+                    <button class="sb-flyout-item" onclick="openWhatsappAiSettingsModal()" id="sb-tool-ai-agent" title="Configurar o agente de IA do WhatsApp" style="display: none;">
+                        <span class="sb-flyout-item-icon"><span class="lqa" data-liquid aria-hidden="true"></span></span>
+                        <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Agente de IA</div></span>
+                    </button>
+                </div>
+            </div>
         </nav>
 
-        <div class="sb-section-label">Ferramentas</div>
-        <div class="sb-tools">
-            <button class="sb-tool-btn" onclick="openEquipeModal()" title="Ver quem está online">
-                <i class="fa-solid fa-circle-nodes"></i> Equipe
-            </button>
-            <button class="sb-tool-btn" onclick="switchTab('historico')" title="Financeiro — agendamentos, recebimentos e contas a receber">
-                <i class="fa-solid fa-sack-dollar"></i> Financeiro
-            </button>
-            <button class="sb-tool-btn" onclick="exportarCSVFinanceiro()" title="Baixar Planilha Financeira">
-                <i class="fa-solid fa-file-csv"></i> Baixar Planilha
-            </button>
-            <button class="sb-tool-btn" onclick="openSettingsModal()" title="Configurações do CRM">
-                <i class="fa-solid fa-gear"></i> Configurações
-            </button>
-            <button class="sb-tool-btn" id="sb-tool-ai-agent" onclick="openWhatsappAiSettingsModal()" title="Configurar o agente de IA do WhatsApp" style="display: none;">
-                <span class="lqa" data-liquid aria-hidden="true"></span> Agente de IA
-            </button>
-        </div>
     </header>
 
     <!-- ============================================================ -->
@@ -6001,7 +6021,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.min.js"></script>
     <script src="wa_chat_logic.js?v=68"></script>
     <script src="disparo-lista.js?v=1"></script>
-    <script src="app.js?v=68"></script>
+    <script src="app.js?v=69"></script>
     <script src="hoje.js?v=1"></script>
     <script src="procedimentos.js?v=2"></script>
     <script src="precos-agenda.js?v=1"></script>
@@ -6519,7 +6539,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     /* Close mobile sidebar when nav item clicked on mobile */
-    document.querySelectorAll('header .tab-btn, header .sb-tool-btn').forEach(btn => {
+    document.querySelectorAll('header .tab-btn:not([id$="-main"]), header .sb-tool-btn, header .sb-flyout-item').forEach(btn => {
         btn.addEventListener('click', () => { if (window.innerWidth <= 768) closeMobileSidebar(); });
     });
 
