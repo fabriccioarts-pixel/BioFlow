@@ -7357,12 +7357,15 @@ async function fetchNotifications() {
                         item.classList.add('notif-item--priority', 'notif-item--click');
                         item.setAttribute('role', 'button');
                         item.tabIndex = 0;
-                        const go = () => notifOpenChat(n.action_phone);
+                        const go = () => { notifMarcarAberta(item, n.id); notifOpenChat(n.action_phone); };
                         item.addEventListener('click', go);
                         item.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
                     }
                     item.innerHTML = `${iconHTML}<div class="notif-body"><span class="notif-time">${timeStr}</span><p class="notif-text">${escapeHtml(cleanMsg)}</p>${isHandoff ? '<span class="notif-cta">Abrir conversa →</span>' : ''}</div>`;
                     item.dataset.notifId = String(n.id);
+                    if (isHandoff && /^Follow-up da Nati para /.test(cleanMsg)) item.classList.add('notif-item--rascunho');
+                    const abertaEm = isHandoff && notifAbertasLer()[String(n.id)];
+                    if (abertaEm) notifPintarAberta(item, abertaEm);
                     listContainer.prepend(item);
 
                     if (!isFirstLoad && isHandoff) playQualifiedChime();
@@ -7385,8 +7388,8 @@ async function fetchNotifications() {
         // Notificação de resposta que sumiu do servidor (alguém abriu a conversa):
         // tira da lista aqui também.
         if (listContainer) {
-            const vivas = new Set(data.filter(n => n.kind === 'reply').map(n => String(n.id)));
-            listContainer.querySelectorAll('.notif-item--reply').forEach(el => {
+            const vivas = new Set(data.map(n => String(n.id)));
+            listContainer.querySelectorAll('.notif-item--reply, .notif-item--rascunho').forEach(el => {
                 if (!vivas.has(el.dataset.notifId)) {
                     seenNotifications.delete(el.dataset.notifId);
                     el.remove();
@@ -7398,6 +7401,35 @@ async function fetchNotifications() {
 }
 
 // Clique numa notificação de handoff → abre a conversa daquele lead.
+// Notificação que a pessoa já clicou: fica apagada com "Aberta às HH:MM".
+// Guardado neste navegador (cada atendente vê o que ela mesma abriu).
+const NOTIF_ABERTAS_KEY = 'crm_notif_abertas_v1';
+function notifAbertasLer() {
+    try {
+        const o = JSON.parse(localStorage.getItem(NOTIF_ABERTAS_KEY) || '{}');
+        return (o && typeof o === 'object') ? o : {};
+    } catch (e) { return {}; }
+}
+function notifMarcarAberta(item, id) {
+    const agora = Date.now();
+    const o = notifAbertasLer();
+    o[String(id)] = agora;
+    const limite = agora - 30 * 864e5;
+    for (const k of Object.keys(o)) if (!(o[k] > limite)) delete o[k];
+    try { localStorage.setItem(NOTIF_ABERTAS_KEY, JSON.stringify(o)); } catch (e) {}
+    notifPintarAberta(item, agora);
+}
+function notifPintarAberta(item, ms) {
+    if (!item) return;
+    item.classList.add('notif-item--aberta');
+    const cta = item.querySelector('.notif-cta');
+    if (cta) {
+        const h = new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+        const hoje = new Date(ms).toDateString() === new Date().toDateString();
+        cta.innerHTML = `<i class="fa-solid fa-check-double"></i> Aberta ${hoje ? 'às ' + h : 'em ' + new Date(ms).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}`;
+    }
+}
+
 function notifOpenChat(phone) {
     if (!phone) return;
     try {
