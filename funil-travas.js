@@ -26,7 +26,7 @@ export const doAnuncio = (l) => !!l.ad_referral || /^Meta Ads/i.test(l.origem ||
 // eventosAds: [{lead_id, detalhe}] mudanças de etapa no período (JSON {de, para}).
 // campanhaDoAd: Map source_id -> nome da campanha.
 export function montarTravas({ etapas, leads, mudouEm, esperandoIds, eventosAds, campanhaDoAd, agora, desdeAds }) {
-    const ordem = etapas.map(s => s.id).filter(id => id !== 'col-perdido');
+    const ordem = etapas.map(s => s.id).filter(id => id !== 'col-perdido' && id !== 'col-arquivo');
     const idx = (id) => ordem.indexOf(id);
 
     const porEtapa = new Map(etapas.map(s => [s.id, { id: s.id, nome: s.nome, cor: s.cor, total: 0, esperando: 0, faixas: [0, 0, 0, 0], ds: [], lista: [] }]));
@@ -84,7 +84,7 @@ export function montarTravas({ etapas, leads, mudouEm, esperandoIds, eventosAds,
         const i = Math.max(idx(l.column_id), idx(l.parou_em), chegou.get(l.id) ?? -1);
         const c = campanhas.get(nome) || { nome, total: 0, em_follow_up: 0, contagem: passos.map(() => 0) };
         c.total++;
-        if (l.column_id === 'col-perdido') c.em_follow_up++;
+        if (l.column_id === 'col-perdido' || l.column_id === 'col-arquivo') c.em_follow_up++;
         passos.forEach((p, k) => { if (p.id === 'leads' || (i >= 0 && i >= idx(p.id))) c.contagem[k]++; });
         campanhas.set(nome, c);
     }

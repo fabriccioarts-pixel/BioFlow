@@ -11,6 +11,9 @@
     let dados = null;
     let aberta = null;
     let periodo = 60;
+    let arquivo = null;      // { total, pediu_parar, sem_conversa, dias } (só admin)
+    let arquivoPasso = 0;    // 0 = aviso, 1 = confirmando, 2 = movendo
+    const ehAdmin = () => typeof loggedUser !== 'undefined' && loggedUser && loggedUser.role === 'admin';
 
     const diasTxt = d => d == null ? '—' : d === 0 ? 'hoje' : d === 1 ? '1 dia' : `${d} dias`;
 
@@ -22,6 +25,11 @@
             const res = await fetch(`/api/funil/travas?dias=${periodo}`);
             if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Não consegui ler o funil agora.');
             dados = await res.json();
+            arquivo = null;
+            if (ehAdmin()) {
+                const ra = await fetch('/api/funil/arquivo').catch(() => null);
+                if (ra && ra.ok) arquivo = await ra.json().catch(() => null);
+            }
             render();
         } catch (e) {
             box.innerHTML = `<p class="trv-vazio">${esc(e.message)}</p>`;
@@ -40,7 +48,7 @@
                     <strong>${num(d.esperando_total)}</strong>
                     <small>${d.esperando_total ? `a mais antiga há ${diasTxt(d.esperando_mais_antiga_dias)}` : 'ninguém esperando'}</small>
                 </div>
-                ${etapas.filter(e => e.id !== 'col-perdido' && e.id !== 'col-ganho' && e.total >= 10).sort((a, b) => b.faixas[3] / b.total - a.faixas[3] / a.total).slice(0, 1).map(e => `
+                ${etapas.filter(e => !['col-perdido', 'col-ganho', 'col-arquivo'].includes(e.id) && e.total >= 10).sort((a, b) => b.faixas[3] / b.total - a.faixas[3] / a.total).slice(0, 1).map(e => `
                 <div class="trv-kpi">
                     <span class="trv-kpi-rot">Etapa mais parada</span>
                     <strong>${esc(e.nome)}</strong>
@@ -88,8 +96,22 @@
                 </div>
             </div>`).join('') : '<p class="trv-vazio">Nenhum lead de anúncio no período.</p>';
 
+        const blocoArquivo = arquivo && arquivo.total ? `
+            <section class="trv-bloco trv-arquivo">
+                <div class="trv-arquivo-txt">
+                    <h2 class="trv-titulo"><i class="fa-solid fa-box-archive"></i> Limpar o Follow Up</h2>
+                    <p>${num(arquivo.total)} leads do Follow Up estão sem conversa há mais de ${arquivo.dias} dias${arquivo.pediu_parar ? ` ou pediram pra parar (${num(arquivo.pediu_parar)})` : ''}. No Arquivo eles saem da frente, sem apagar nada. Se escreverem de novo, voltam sozinhos pro Follow Up.</p>
+                </div>
+                <div class="trv-arquivo-acoes">
+                    ${arquivoPasso === 0 ? `<button type="button" class="trv-btn" data-acao="arquivar">Mandar ${num(arquivo.total)} pro Arquivo</button>`
+                    : arquivoPasso === 1 ? `<span class="trv-arquivo-conf">Mover ${num(arquivo.total)} leads?</span><button type="button" class="trv-btn is-forte" data-acao="arquivar-sim">Sim, mover</button><button type="button" class="trv-link" data-acao="arquivar-nao">Cancelar</button>`
+                    : '<span class="trv-arquivo-conf">Movendo…</span>'}
+                </div>
+            </section>` : '';
+
         $('travas-conteudo').innerHTML = `
             ${topo}
+            ${blocoArquivo}
             <section class="trv-bloco">
                 <div class="trv-bloco-topo">
                     <h2 class="trv-titulo">Etapas do funil</h2>
@@ -137,7 +159,24 @@
         const per = ev.target.closest('[data-periodo]');
         if (per) { periodo = Number(per.dataset.periodo); carregarTravas(); return; }
         if (ev.target.closest('[data-acao="recarregar"]')) carregarTravas();
+        if (ev.target.closest('[data-acao="arquivar"]')) { arquivoPasso = 1; render(); return; }
+        if (ev.target.closest('[data-acao="arquivar-nao"]')) { arquivoPasso = 0; render(); return; }
+        if (ev.target.closest('[data-acao="arquivar-sim"]')) { arquivar(); return; }
     });
+
+    async function arquivar() {
+        arquivoPasso = 2; render();
+        try {
+            const res = await fetch('/api/funil/arquivo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirmar: true }) });
+            const j = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(j.error || 'Não deu pra arquivar agora.');
+            if (typeof showToast === 'function') showToast(`${num(j.movidos)} leads foram pro Arquivo.`, 'success');
+        } catch (e) {
+            if (typeof showToast === 'function') showToast(e.message, 'info');
+        }
+        arquivoPasso = 0;
+        carregarTravas();
+    }
 
     window.carregarTravas = carregarTravas;
 })();

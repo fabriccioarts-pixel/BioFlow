@@ -658,6 +658,11 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                     await aplicarPedidoExclusao(resolvedLeadId, from, msg_body).catch(e => console.error('pedido de exclusão falhou:', e.message));
                 }
 
+                // Escreveu estando no Arquivo: volta pro Follow Up (e daí as regras de sempre).
+                if (!pediuParar && resolvedLeadId) {
+                    await desarquivarSeEscreveu(resolvedLeadId).catch(e => console.error('desarquivar falhou:', e.message));
+                }
+
                 // Respondeu a um disparo de template estando no Follow Up: volta pra
                 // Entrada com a IA ligada, pra Nati atender daqui em diante.
                 if (!pediuParar && resolvedLeadId && ['text', 'audio', 'voice', 'image', 'button'].includes(msg_type)) {
@@ -4729,6 +4734,20 @@ async function handleTemplateButtonClick(leadId, phone, clickWamid, clickTs, quo
 
     await sendWhatsappTextInternal(phone, text, 'ia');
     logLeadEvent(leadId, 'retomada_ia', 'ia', 'Lead aceitou retomar a conversa');
+    return true;
+}
+
+// Lead do Arquivo mandou mensagem: volta pro Follow Up. O gatilho do parou_em
+// gravaria "col-arquivo"; devolve onde o lead tinha parado de verdade.
+async function desarquivarSeEscreveu(leadId) {
+    const rows = await queryD1('SELECT column_id, parou_em, parou_em_at FROM leads WHERE id = ?', [leadId]);
+    const lead = rows && rows[0];
+    if (!lead || lead.column_id !== 'col-arquivo') return false;
+    const r = await queryD1Meta("UPDATE leads SET column_id = 'col-perdido' WHERE id = ? AND column_id = 'col-arquivo'", [leadId]);
+    if (!(r && r.meta && r.meta.changes)) return false;
+    await queryD1('UPDATE leads SET parou_em = ?, parou_em_at = ? WHERE id = ?', [lead.parou_em, lead.parou_em_at, leadId]);
+    logLeadEvent(leadId, 'mudanca_coluna', 'sistema', JSON.stringify({ de: 'col-arquivo', para: 'col-perdido', motivo: 'escreveu de novo' }));
+    broadcastLeadsUpdate('updated', leadId);
     return true;
 }
 
@@ -9420,6 +9439,9 @@ const PIPELINE_SYSTEM_STAGES = [
     { id: 'col-agendado',  nome: 'Agendado',  cor: '#2dd4bf', icone: 'fa-solid fa-calendar-check' },
     { id: 'col-ganho',     nome: 'Ganho',     cor: '#10b981', icone: 'fa-solid fa-trophy' },
     { id: 'col-perdido',   nome: 'Follow Up', cor: '#fb923c', icone: 'fa-solid fa-arrow-rotate-left' },
+    // Arquivo (16/12/2026): Follow Up parado há mais de 60 dias ou que pediu pra parar.
+    // Nada é apagado; quem escreve de novo volta sozinho pro Follow Up (desarquivarSeEscreveu).
+    { id: 'col-arquivo',   nome: 'Arquivo',   cor: '#71717a', icone: 'fa-solid fa-box-archive' },
 ];
 const PIPELINE_SYSTEM_IDS = new Set(PIPELINE_SYSTEM_STAGES.map(s => s.id));
 
@@ -15694,7 +15716,7 @@ async function apptDetectLeads(atendimentos) {
         const col = lead.column_id || 'col-entrada';
         if (col === 'col-agendado') return 'ja_agendado';
         if (col === 'col-ganho') return 'ja_ganho';
-        if (col === 'col-perdido') return 'mover';
+        if (col === 'col-perdido' || col === 'col-arquivo') return 'mover';
         const ordem = ordemDoFunil(lead);
         const iCol = ordem.indexOf(col), iAg = ordem.indexOf('col-agendado');
         return iCol >= 0 && iAg >= 0 && iCol > iAg ? 'etapa_posterior' : 'mover';
@@ -17535,7 +17557,7 @@ async function gestorBriefing({ momento } = {}) {
              FROM crm_followup_runs WHERE status IN ('agendado','enviando')`, [fimDeHojeUtc]),
         queryD1(
             `SELECT nome, telefone, campaign_opt_out, last_msg_at FROM leads
-             WHERE last_msg_direction = 'in' AND column_id NOT IN ('col-perdido','col-ganho') AND last_msg_at >= ?
+             WHERE last_msg_direction = 'in' AND column_id NOT IN ('col-perdido','col-ganho','col-arquivo') AND last_msg_at >= ?
              ORDER BY last_msg_at ASC`, [gestorUtcDe(gestorSomaDias(hoje, -7))]),
         queryD1("SELECT COUNT(*) AS n FROM leads WHERE column_id = 'col-orcado'", [])
     ]);
@@ -18309,6 +18331,56 @@ app.post('/api/hoje/valores/ignorar', async (req, res) => {
     } catch (e) {
         console.error('[hoje/valores/ignorar]', e);
         res.status(500).json({ error: 'Erro ao salvar.' });
+    }
+});
+
+// ==== ARQUIVO (16/12/2026) ====
+// Tira da frente o Follow Up parado: sem conversa há mais de 60 dias (ou nunca)
+// ou que pediu pra parar. Quem tem agendamento futuro fica. Nada é apagado.
+const ARQUIVO_DIAS = 60;
+function arquivoFiltro() {
+    const corte = new Date(Date.now() - ARQUIVO_DIAS * 86400000).toISOString().slice(0, 10);
+    return {
+        where: `column_id = 'col-perdido'
+            AND (COALESCE(campaign_opt_out, 0) = 1 OR last_msg_at IS NULL OR last_msg_at < ?)
+            AND NOT (COALESCE(agenda_em, '') >= ? AND COALESCE(agenda_status, '') IN ('agendado', 'confirmado'))`,
+        params: [corte, gestorDiaSP()]
+    };
+}
+
+app.get('/api/funil/arquivo', async (req, res) => {
+    try {
+        const f = arquivoFiltro();
+        const r = await queryD1(`SELECT COUNT(*) AS total, SUM(CASE WHEN COALESCE(campaign_opt_out, 0) = 1 THEN 1 ELSE 0 END) AS pediu_parar
+            FROM leads WHERE ${f.where}`, f.params);
+        const fu = await queryD1("SELECT COUNT(*) AS n FROM leads WHERE column_id = 'col-perdido'");
+        const total = Number(r && r[0] && r[0].total) || 0;
+        const pediu = Number(r && r[0] && r[0].pediu_parar) || 0;
+        res.json({ dias: ARQUIVO_DIAS, total, pediu_parar: pediu, sem_conversa: total - pediu, follow_up: Number(fu && fu[0] && fu[0].n) || 0 });
+    } catch (e) {
+        console.error('[arquivo]', e);
+        res.status(500).json({ error: 'Não deu pra contar agora.' });
+    }
+});
+
+app.post('/api/funil/arquivo', async (req, res) => {
+    if (!req.user || req.user.role !== 'admin') return res.status(403).json({ error: 'Só administradores podem arquivar leads.' });
+    if (!req.body || req.body.confirmar !== true) return res.status(400).json({ error: 'Confirme antes de arquivar.' });
+    try {
+        await ensurePipelines();
+        const f = arquivoFiltro();
+        const actor = req.user.username || 'admin';
+        const detalhe = JSON.stringify({ de: 'col-perdido', para: 'col-arquivo', motivo: `Follow Up parado há mais de ${ARQUIVO_DIAS} dias ou pediu pra parar` });
+        await queryD1(`INSERT OR IGNORE INTO crm_lead_events (id, lead_id, tipo, actor, detalhe)
+            SELECT 'ev-arq-' || id || '-' || strftime('%s', 'now'), id, 'mudanca_coluna', ?, ? FROM leads WHERE ${f.where}`, [actor, detalhe, ...f.params]);
+        const r = await queryD1Meta(`UPDATE leads SET column_id = 'col-arquivo' WHERE ${f.where}`, f.params);
+        const movidos = (r && r.meta && r.meta.changes) || 0;
+        console.log(`[arquivo] ${actor} arquivou ${movidos} leads do Follow Up.`);
+        broadcastLeadsUpdate('updated');
+        res.json({ success: true, movidos });
+    } catch (e) {
+        console.error('[arquivo]', e);
+        res.status(500).json({ error: 'Não deu pra arquivar agora. Nada foi apagado.' });
     }
 });
 
