@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=93">
+    <link rel="stylesheet" href="style.css?v=94">
     <script src="theme.js?v=7"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -744,12 +744,23 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
                 </div>
             </div>
 
+            <section class="hoje-bloco hoje-agenda" id="hoje-agenda-bloco" aria-labelledby="hoje-t-agenda">
+                <div class="hoje-agenda-topo">
+                    <h2 class="hoje-titulo" id="hoje-t-agenda"><i class="fa-regular fa-clock"></i> Agenda de hoje</h2>
+                    <span class="hoje-agenda-resumo" id="hoje-agenda-resumo"></span>
+                    <button type="button" class="hoje-btn-texto hoje-agenda-abrir" onclick="switchTab('agenda')">Abrir agenda <i class="fa-solid fa-arrow-right"></i></button>
+                </div>
+                <div class="hoje-agenda-proximo" id="hoje-agenda-proximo"></div>
+                <div class="hoje-agenda-trilho" id="hoje-agenda-trilho"><p class="hoje-vazio">Lendo a agenda…</p></div>
+            </section>
+
             <div class="hoje-grade">
                 <div class="hoje-coluna">
                     <section class="hoje-bloco hoje-bloco--principal" aria-labelledby="hoje-t-resumo">
                         <h2 class="hoje-titulo" id="hoje-t-resumo"><i class="fa-regular fa-sun"></i> Para começar o dia</h2>
                         <div id="hoje-resumo" class="hoje-resumo"><p class="hoje-vazio">Montando o dia…</p></div>
                         <ol id="hoje-prioridades" class="hoje-prioridades"></ol>
+                        <div id="hoje-progresso" class="hoje-progresso" hidden></div>
                     </section>
                     <section class="hoje-bloco" aria-labelledby="hoje-t-relatorio">
                         <h2 class="hoje-titulo" id="hoje-t-relatorio"><i class="fa-solid fa-chart-simple"></i> Relatório resumido</h2>
@@ -6022,7 +6033,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="wa_chat_logic.js?v=68"></script>
     <script src="disparo-lista.js?v=1"></script>
     <script src="app.js?v=71"></script>
-    <script src="hoje.js?v=2"></script>
+    <script src="hoje.js?v=3"></script>
     <script src="procedimentos.js?v=2"></script>
     <script src="precos-agenda.js?v=1"></script>
     <script src="personalizacao.js?v=4"></script>

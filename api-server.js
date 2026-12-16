@@ -17890,6 +17890,8 @@ async function gestorBriefing({ momento } = {}) {
         conversas_esperando: aguardando.length,
         conversas_esperando_hoje: esperando.deHoje.length,
         conversas_esperando_anteriores: esperando.anteriores.length,
+        // Nome e telefone das mais antigas: a página Hoje transforma o nome em link pra conversa.
+        conversas_esperando_lista: aguardando.slice(0, 10).map(r => ({ nome: r.nome || '', telefone: r.telefone || '' })),
         conversas_ignoradas: esperando.ignoradas,
         followups: { hoje: _num(fu.hoje), ativos: _num(fu.total) },
         ultimo_sync_meta: ultimoSync && ultimoSync.at
@@ -18087,6 +18089,14 @@ async function hojeNumerosLeads(dia) {
     };
 }
 
+// Recebido no mês (Financeiro: crm_pagamentos pagos do dia 1 até hoje). Barato, vai ao vivo.
+async function hojeRecebidoMes(dia) {
+    try {
+        const rows = await queryD1("SELECT SUM(valor_centavos) AS c FROM crm_pagamentos WHERE status = 'pago' AND substr(pago_em, 1, 10) >= ? AND substr(pago_em, 1, 10) <= ?", [dia.slice(0, 8) + '01', dia]);
+        return { recebido_mes: (_num(rows && rows[0] && rows[0].c)) / 100 };
+    } catch (e) { console.error('[hoje] recebido:', e.message); return null; }
+}
+
 // Gemini em modo JSON. Mesmo modelo do copiloto.
 async function hojeGeminiJSON(systemPrompt, userText) {
     const apiKey = process.env.GEMINI_API_KEY;
@@ -18153,7 +18163,8 @@ async function hojeGerarResumo(origem) {
         ia = await hojeGeminiJSON(HOJE_PROMPT, `Hoje é ${diaSemana}.\nDados do dia (JSON):\n${JSON.stringify(dados)}\n\nPrioridades que o briefing do gestor já apontou:\n${briefing ? briefing.prioridades.slice(0, 6).join('\n') : '(sem briefing)'}`);
     } catch (e) { erroIa = e.message; console.error('[hoje] Gemini:', e.message); }
 
-    const registro = { dia, gerado_em: new Date().toISOString(), origem, dados, ia, erro_ia: erroIa, erro_briefing: erroBriefing };
+    const contatos_esperando = briefing && Array.isArray(briefing.conversas_esperando_lista) ? briefing.conversas_esperando_lista : [];
+    const registro = { dia, gerado_em: new Date().toISOString(), origem, dados, contatos_esperando, ia, erro_ia: erroIa, erro_briefing: erroBriefing };
     await queryD1("INSERT INTO crm_settings (key, value) VALUES ('hoje_resumo', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [JSON.stringify(registro)]);
     return registro;
 }
@@ -18193,10 +18204,10 @@ async function hojeTick(origem = 'flow-tick', minimoMin = HOJE_HORA_MIN) {
 app.get('/api/hoje', async (req, res) => {
     try {
         const dia = gestorDiaSP();
-        const [r, leads] = await Promise.all([hojeGarantirResumo('abertura'), hojeNumerosLeads(dia)]);
+        const [r, leads, financeiro] = await Promise.all([hojeGarantirResumo('abertura'), hojeNumerosLeads(dia), hojeRecebidoMes(dia)]);
         res.json({
             dia, agora_min: hojeMinutosSP(), hora_resumo: '07:30',
-            leads, comemorativas: hojeDatasComemorativas(dia),
+            leads, financeiro, comemorativas: hojeDatasComemorativas(dia),
             resumo: r.registro, gerando: !!r.gerando, antes_do_horario: !!r.antes_do_horario
         });
     } catch (e) {
