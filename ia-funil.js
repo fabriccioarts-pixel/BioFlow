@@ -81,6 +81,14 @@ const TEM_VALOR = /r\$\s*\d/i;
 // disparo pra muita gente não é valor apresentado na conversa.
 const EH_TEMPLATE = /^\s*📋\s*_?template/i;
 
+// Mensagem nossa, escrita na conversa (não automática nem template), com valor em R$.
+export function mensagemDaConversa(m) {
+    return m && m.direction === 'out' && !AUTOMATICAS.has(m.sent_by) && !EH_TEMPLATE.test(String(m.message || ''));
+}
+export function mensagemComValor(m) {
+    return mensagemDaConversa(m) && TEM_VALOR.test(norm(m.message));
+}
+
 // Etapa mais avançada que a conversa já alcançou (dentro de ORDEM_AUTOMATICA).
 // msgs: [{ direction: 'in'|'out', message, sent_by, timestamp }] em ordem de tempo.
 export function etapaPelaConversa(msgs) {
@@ -91,7 +99,7 @@ export function etapaPelaConversa(msgs) {
     ciclo.forEach((m, i) => {
         const texto = norm(m.message);
         if (m.direction === 'out') {
-            if (!AUTOMATICAS.has(m.sent_by) && !EH_TEMPLATE.test(String(m.message || '')) && TEM_VALOR.test(texto)) { sobe('col-orcado'); valorEm = i; }
+            if (mensagemComValor(m)) { sobe('col-orcado'); valorEm = i; }
             return;
         }
         if (m.direction !== 'in') return;

@@ -12568,3 +12568,15 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 /* Follow Up: etapa em que o lead parou (funil automático) */
 .card .tag.tag-parou-em { margin-top: 0; }
 .card .tag.tag-parou-em i { font-size: 0.65rem; color: #fb923c; }
+
+/* Oportunidade de ganho: valor apresentado na conversa */
+.card .tag.tag-oportunidade { margin-top: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card .tag.tag-oportunidade i { font-size: 0.65rem; color: #fbbf24; }
+.lpp-oport { display: flex; flex-direction: column; gap: 0.2rem; }
+.lpp-oport + .lpp-oport { margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--border-color); }
+.lpp-oport--antiga { opacity: 0.7; }
+.lpp-oport__topo { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.lpp-oport__valor { font-size: 1.05rem; font-weight: 600; color: var(--text-main); font-variant-numeric: tabular-nums; }
+.lpp-oport__proc { font-size: 0.85rem; color: var(--text-main); }
+.lpp-oport__meta { font-size: 0.75rem; color: var(--text-muted); }
+.lpp-oport .lpp-ia-reler { align-self: flex-start; }

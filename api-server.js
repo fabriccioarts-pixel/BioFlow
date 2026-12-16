@@ -45,6 +45,7 @@ import { compraDoAtendimento } from './capi-atendimento.js';
 import { aberturaRule, ehPrimeiraResposta, PRECO_EM_DEGRAUS_RULE, LASER_DESCOBERTA_RULE } from './ia-abertura.js';
 import { WHATSAPP_AI_ADIAMENTO_RULE, ehReacaoPositiva, ehPropostaDeRetorno, mensagemDeConfirmacao, pedidoDeRetorno, varsDoTemplateRetorno } from './ia-retorno.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
+import { oportunidadeDoTexto, ultimaOfertaDaConversa } from './ia-oportunidade.js';
 import { ETAPAS_DA_IA, ORDEM_AUTOMATICA, ORDEM_DO_FUNIL, ETAPAS_NOVAS, etapaPelaConversa, proximaEtapa, destinoAoVoltar, encaixarEtapasNovas, renomearPadrao } from './ia-funil.js';
 import { gerarPixCopiaECola, normalizarChavePix, montarPedidoPixWhatsapp } from './pix.js';
 import { PIX_TOOL_DECLARATION, whatsappAiPixRule, validarPixDaIa, valoresPermitidos, valorDoPixNoHistorico } from './ia-pix.js';
@@ -9429,7 +9430,8 @@ async function funilAutomaticoMigrar() {
 let _funilColsReady = false;
 async function ensureFunilColumns() {
     if (_funilColsReady) return;
-    for (const col of ['parou_em TEXT', 'parou_em_at DATETIME', 'funil_lido_ate TEXT']) {
+    for (const col of ['parou_em TEXT', 'parou_em_at DATETIME', 'funil_lido_ate TEXT',
+        'oport_valor_cents INTEGER', 'oport_procedimento TEXT', 'oport_at TEXT', 'oport_autor TEXT', 'oport_msg_id TEXT']) {
         try { await queryD1('ALTER TABLE leads ADD COLUMN ' + col); } catch (e) { /* já existe */ }
     }
     try {
@@ -9439,6 +9441,25 @@ async function ensureFunilColumns() {
                 UPDATE leads SET parou_em = COALESCE(OLD.column_id, 'col-entrada'), parou_em_at = CURRENT_TIMESTAMP WHERE id = NEW.id;
             END`);
     } catch (e) { console.error('[funil] gatilho parou_em:', e.message); }
+    // Histórico de valores apresentados (a ficha do lead mostra; o card usa o último, em leads.oport_*).
+    await queryD1(`CREATE TABLE IF NOT EXISTS lead_oportunidades (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        lead_id TEXT NOT NULL,
+        msg_id TEXT NOT NULL,
+        procedimento TEXT,
+        valor_cents INTEGER NOT NULL,
+        opcoes TEXT,
+        autor TEXT,
+        apresentado_em TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (lead_id, msg_id)
+    )`);
+    // Uma vez só: relê as conversas já lidas pelo funil, pra anotar os valores já passados.
+    const relido = await queryD1("SELECT value FROM crm_settings WHERE key = 'oportunidade_v1'").catch(() => null);
+    if (!(relido && relido[0])) {
+        await queryD1('UPDATE leads SET funil_lido_ate = NULL WHERE funil_lido_ate IS NOT NULL');
+        await queryD1("INSERT OR IGNORE INTO crm_settings (key, value) VALUES ('oportunidade_v1', datetime('now'))");
+    }
     _funilColsReady = true;
 }
 
@@ -9455,17 +9476,18 @@ async function funilAutomaticoTick() {
     const funis = await etapasDosFunis();
     const cols = ORDEM_AUTOMATICA;
     const fila = await queryD1(
-        `SELECT id, nome, telefone, column_id, pipeline_id, last_msg_at FROM leads
+        `SELECT id, nome, telefone, column_id, pipeline_id, last_msg_at, oport_msg_id FROM leads
          WHERE (column_id IS NULL OR column_id IN (${cols.map(() => '?').join(',')}))
            AND telefone IS NOT NULL AND telefone != '' AND last_msg_at IS NOT NULL
            AND (funil_lido_ate IS NULL OR funil_lido_ate < last_msg_at)
          ORDER BY last_msg_at DESC LIMIT ${FUNIL_LOTE}`, cols) || [];
     if (!fila.length) return { lidos: 0 };
-    let movidos = 0, erros = 0;
+    let movidos = 0, erros = 0, oportunidades = 0;
+    const tabela = await getPrecosIa().catch(() => []);
     await Promise.all(fila.map(async (lead) => {
         try {
             const variantes = [...buildPhoneVariants(String(lead.telefone || ''))];
-            const msgs = variantes.length ? (await queryD1(`SELECT direction, message, sent_by, timestamp FROM wa_messages WHERE phone IN (${variantes.map(() => '?').join(',')}) ORDER BY timestamp ASC`, variantes) || []) : [];
+            const msgs = variantes.length ? (await queryD1(`SELECT id, direction, message, sent_by, timestamp FROM wa_messages WHERE phone IN (${variantes.map(() => '?').join(',')}) ORDER BY timestamp ASC`, variantes) || []) : [];
             const etapas = funis.get(lead.pipeline_id || DEFAULT_PIPELINE_ID) || funis.get(DEFAULT_PIPELINE_ID);
             const para = proximaEtapa(lead.column_id, etapaPelaConversa(msgs), etapas);
             if (para) {
@@ -9475,12 +9497,33 @@ async function funilAutomaticoTick() {
                     logLeadEvent(lead.id, 'mudanca_coluna', 'funil-automatico', JSON.stringify({ de: lead.column_id || 'col-entrada', para, motivo: 'conversa' }));
                 }
             }
+            // Oportunidade de ganho: a última resposta nossa com valor, se ainda não anotada.
+            const oferta = ultimaOfertaDaConversa(msgs);
+            if (oferta && oferta.msg_id !== lead.oport_msg_id) {
+                const op = oportunidadeDoTexto(oferta.texto, tabela, oferta.contexto);
+                if (op) {
+                    await queryD1(`INSERT OR IGNORE INTO lead_oportunidades (lead_id, msg_id, procedimento, valor_cents, opcoes, autor, apresentado_em)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)`, [lead.id, oferta.msg_id, op.procedimento, op.valor_cents, JSON.stringify(op.opcoes), oferta.autor, oferta.timestamp]);
+                    await queryD1('UPDATE leads SET oport_valor_cents = ?, oport_procedimento = ?, oport_at = ?, oport_autor = ?, oport_msg_id = ? WHERE id = ?',
+                        [op.valor_cents, op.procedimento, oferta.timestamp, oferta.autor, oferta.msg_id, lead.id]);
+                    oportunidades++;
+                }
+            }
             await queryD1('UPDATE leads SET funil_lido_ate = ? WHERE id = ?', [lead.last_msg_at, lead.id]);
         } catch (e) { erros++; console.error('[funil] lead', lead.id, e.message); }
     }));
-    if (movidos) broadcastLeadsUpdate('updated');
-    return { lidos: fila.length, movidos, erros };
+    if (movidos || oportunidades) broadcastLeadsUpdate('updated');
+    return { lidos: fila.length, movidos, oportunidades, erros };
 }
+
+// Valores apresentados ao lead (ficha do lead), do mais recente pro mais antigo.
+app.get('/api/leads/:id/oportunidades', async (req, res) => {
+    try {
+        await ensureFunilColumns();
+        const rows = await queryD1('SELECT procedimento, valor_cents, opcoes, autor, apresentado_em FROM lead_oportunidades WHERE lead_id = ? ORDER BY apresentado_em DESC, id DESC LIMIT 20', [req.params.id]) || [];
+        res.json({ oportunidades: rows.map(r => { let opcoes = []; try { opcoes = JSON.parse(r.opcoes || '[]'); } catch (e) {} return { ...r, opcoes }; }) });
+    } catch (e) { console.error('[oportunidades]', e.message); res.status(500).json({ error: 'Não deu para carregar as oportunidades.' }); }
+});
 
 // Lazy, igual ensureCapiColumns: na Vercel o boot nem sempre roda os ALTERs.
 let _pipelinesReady = false;

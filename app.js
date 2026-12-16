@@ -2023,6 +2023,24 @@ function parouEmSeloHTML(lead) {
     return `<div class="tag tag-parou-em" title="Etapa em que o lead estava quando foi pro Follow Up"><i class="fa-solid fa-pause"></i> Parou em ${escapeHtml(nome)}${ha}</div>`;
 }
 
+// Oportunidade de ganho: o último valor apresentado na conversa (Nati ou equipe).
+// Some quando o card já tem orçamento ou valor recebido, que são o valor de verdade.
+function oportunidadeValor(lead) {
+    if (!lead || !(Number(lead.oport_valor_cents) > 0)) return 0;
+    if (lead.valor_recebido || valorOrcamento(lead.orcamento) > 0) return 0;
+    return Number(lead.oport_valor_cents) / 100;
+}
+function oportunidadeSeloHTML(lead) {
+    const v = oportunidadeValor(lead);
+    if (!v || lead.column === 'col-ganho') return '';
+    const valor = v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    const quem = lead.oport_autor === 'ia' ? 'pela Nati' : lead.oport_autor ? 'por ' + resolveDisplayName(lead.oport_autor) : '';
+    const quando = lead.oport_at ? (parseSqlDate(String(lead.oport_at)) || new Date(lead.oport_at)) : null;
+    const dia = quando && !isNaN(quando) ? ' em ' + quando.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) : '';
+    const titulo = `Oportunidade: valor apresentado${quem ? ' ' + quem : ''}${dia}${lead.oport_procedimento ? ' · ' + lead.oport_procedimento : ''}`;
+    return `<div class="tag tag-oportunidade" title="${escapeHtml(titulo)}"><i class="fa-solid fa-lightbulb"></i> ${escapeHtml(valor)}${lead.oport_procedimento ? ' · ' + escapeHtml(lead.oport_procedimento) : ''}</div>`;
+}
+
 function renderBoard() {
 updateKanbanEntradaBadge();
 renderKanbanColumns();
@@ -2266,6 +2284,7 @@ valorBadgeHTML = `<div class="tag" style="background: rgba(16, 185, 129, 0.12); 
 
 const agendaBadgeHTML = agendaSeloHTML(lead);
 const parouBadgeHTML = parouEmSeloHTML(lead);
+const oportBadgeHTML = oportunidadeSeloHTML(lead);
 
 let ownerTag = '';
 if (lead.owner_id) {
@@ -2291,6 +2310,7 @@ ${metadataIconsHTML.trim() ? `<div style="display: flex; align-items: center; ga
 <div style="display: flex; gap: 0.35rem; flex-wrap: wrap; align-items: center;">
 ${origemBadgeHTML}
 ${ownerTag}
+${oportBadgeHTML}
 ${parouBadgeHTML}
 ${agendaBadgeHTML}
 ${valorBadgeHTML}
@@ -2344,6 +2364,8 @@ val = parseFloat(l.valor_recebido) || 0;
 } else {
 val = valorOrcamento(l.orcamento);
 }
+// Sem orçamento: conta o valor apresentado na conversa (fora de Ganho).
+if (!val && stage.id !== 'col-ganho') val = oportunidadeValor(l);
 totalVal += val;
 });
 
@@ -10846,6 +10868,58 @@ function lppNovoOrcamento() {
 // Card "Pela conversa": o que a IA entendeu lendo a conversa do lead.
 const LPP_DUVIDAS = { preco: 'Preço', pagamento: 'Pagamento', local: 'Endereço', horarios: 'Horários', como_funciona: 'Como funciona', resultado: 'Resultado', dor: 'Dor', recuperacao: 'Recuperação', sessoes: 'Sessões', seguranca: 'Segurança', profissional: 'Quem faz', consulta: 'Avaliação', outra: 'Outra' };
 const LPP_SITUACAO_COR = { quer_agendar: 'var(--accent-success)', agendado: 'var(--accent-success)', ja_paciente: 'var(--accent-success)', negociando: 'var(--accent-primary)', vai_pensar: 'var(--accent-warning, #d39b2a)', achou_caro: 'var(--accent-warning, #d39b2a)', sumiu: 'var(--text-muted)', nunca_respondeu: 'var(--text-muted)', sem_interesse: 'var(--accent-danger)', pediu_parar: 'var(--accent-danger)', fora_perfil: 'var(--accent-danger)' };
+// Card "Valores apresentados": o que a Nati ou a equipe ofereceu na conversa.
+const LPP_OPORT_SITUACAO = {
+    aberta: ['Em aberto', 'var(--accent-primary)'],
+    ganha: ['Ganha', 'var(--accent-success)'],
+    parada: ['Parada no Follow Up', 'var(--accent-warning, #d39b2a)'],
+};
+let _lppOportunidades = [];
+async function lppCarregarOportunidades(leadId) {
+    const box = document.getElementById('lpp-oportunidade');
+    if (!box) return;
+    box.innerHTML = '<div class="lpp-ia-vazio">Carregando…</div>';
+    try {
+        const r = await fetch(`/api/leads/${encodeURIComponent(leadId)}/oportunidades`);
+        const { oportunidades = [] } = await r.json();
+        if (_lppCurrentLeadId !== leadId) return;
+        _lppOportunidades = oportunidades;
+        if (!oportunidades.length) { box.innerHTML = '<div class="lpp-ia-vazio">Ninguém passou valor nessa conversa ainda.</div>'; return; }
+        const lead = leads.find(l => l.id === leadId) || {};
+        const col = lead.column;
+        const sit = col === 'col-agendado' || col === 'col-ganho' ? 'ganha' : col === 'col-perdido' ? 'parada' : 'aberta';
+        const [sitNome, sitCor] = LPP_OPORT_SITUACAO[sit];
+        const money = c => (Number(c) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+        const quem = a => a === 'ia' ? 'Nati' : a ? resolveDisplayName(a) : 'Equipe';
+        const quando = ts => { const d = parseSqlDate(String(ts || '')); return d && !isNaN(d) ? d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' }) : ''; };
+        box.innerHTML = oportunidades.map((o, i) => `
+            <div class="lpp-oport${i ? ' lpp-oport--antiga' : ''}">
+                <div class="lpp-oport__topo">
+                    <span class="lpp-oport__valor">${money(o.valor_cents)}</span>
+                    ${i === 0 ? `<span class="lpp-ia-situacao" style="color:${sitCor};border-color:color-mix(in srgb, ${sitCor} 35%, transparent);background:color-mix(in srgb, ${sitCor} 10%, transparent)">${sitNome}</span>` : ''}
+                </div>
+                ${o.procedimento ? `<div class="lpp-oport__proc">${escapeHtml(o.procedimento)}</div>` : ''}
+                ${(o.opcoes || []).length > 1 ? `<div class="lpp-ia-outros">Opções: ${o.opcoes.map(x => money(x.cents) + (x.nome && x.nome !== o.procedimento ? ' (' + escapeHtml(x.nome) + ')' : '')).join(' · ')}</div>` : ''}
+                <div class="lpp-oport__meta">${escapeHtml(quem(o.autor))} · ${quando(o.apresentado_em)}</div>
+                ${i === 0 && sit !== 'ganha' ? `<button class="lpp-ia-reler" onclick="lppOportunidadeParaOrcamento(0)"><i class="fa-solid fa-file-invoice-dollar"></i> Virar orçamento</button>` : ''}
+            </div>`).join('');
+    } catch (e) {
+        box.innerHTML = '<div class="lpp-ia-vazio">Não deu para carregar agora.</div>';
+    }
+}
+
+// Leva a oportunidade pro orçamento (que aí entra no Financeiro): abre o editor já preenchido.
+function lppOportunidadeParaOrcamento(i) {
+    const o = _lppOportunidades[i];
+    if (!o || !_lppCurrentLeadId || typeof openOrcamentoModal !== 'function') return;
+    openOrcamentoModal(_lppCurrentLeadId);
+    const proc = document.getElementById('orc-procedimento');
+    const valor = document.getElementById('orc-valor');
+    if (proc) proc.value = o.procedimento || '';
+    if (valor) { valor.value = String(o.valor_cents); maskCurrencyInput(valor); }
+    if (typeof orcUpdatePreview === 'function') orcUpdatePreview();
+}
+
 async function lppCarregarPerfilConversa(leadId, reler = false) {
     const box = document.getElementById('lpp-perfil-ia');
     if (!box) return;
@@ -10927,6 +11001,7 @@ async function openLeadProfile(leadId) {
     badge.style.color = colInfo.color;
 
     lppCarregarPerfilConversa(leadId);
+    lppCarregarOportunidades(leadId);
 
     // Origem
     const origemEl = document.getElementById('lpp-origem');
