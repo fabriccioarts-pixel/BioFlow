@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=88">
+    <link rel="stylesheet" href="style.css?v=89">
     <script src="theme.js?v=7"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -3233,7 +3233,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <div class="view-section" id="view-agente" style="display: none;">
         <div class="agt-pagina" id="agt-pagina">
             <div class="agt-lado">
-                <button class="agt-nova" onclick="agtNovaConversa()"><i class="fa-solid fa-plus"></i> Nova conversa</button>
+                <button class="agt-nova" onclick="agtNovaConversa()"><i class="fa-regular fa-pen-to-square"></i> Nova conversa</button>
                 <div class="agt-lista" id="agt-lista"></div>
             </div>
             <div class="agt-principal">
@@ -3247,6 +3247,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                         <textarea id="agt-input" rows="1" placeholder="Pergunte ou peça algo ao agente..." onkeydown="agtTeclado(event)" oninput="agtAutoAltura(this)"></textarea>
                         <button class="agt-entrada__enviar" id="agt-enviar" onclick="agtEnviar()" title="Enviar"><i class="fa-solid fa-arrow-up"></i></button>
                     </div>
+                    <div class="agt-atalhos" id="agt-atalhos"></div>
                     <div class="agt-entrada__nota">As ações só acontecem quando alguém clica no botão. As conversas ficam visíveis para toda a equipe.</div>
                 </div>
             </div>
@@ -6006,7 +6007,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="precos-agenda.js?v=1"></script>
     <script src="personalizacao.js?v=4"></script>
     <script src="flows.js?v=26"></script>
-    <script src="agente.js?v=2"></script>
+    <script src="agente.js?v=3"></script>
     <script src="agendamentos.js?v=5"></script>
     <script type="module" src="suplementos.js?v=5"></script>
 

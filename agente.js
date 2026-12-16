@@ -82,27 +82,32 @@ function agtMostrarInicio() {
     const main = document.getElementById('agt-conteudo');
     if (!main) return;
     const nome = (typeof loggedUser !== 'undefined' && loggedUser && (loggedUser.display_name || loggedUser.username)) || '';
+    // Tela inicial no estilo dos assistentes de IA: saudação e caixa de texto no
+    // meio da tela, os agentes como atalhos logo abaixo da caixa.
+    document.getElementById('agt-pagina')?.classList.add('is-inicio');
     main.innerHTML = `
         <div class="agt-inicio">
-            <h2 class="agt-inicio__titulo">${nome ? `Olá, ${agtEsc(String(nome).split(' ')[0])}.` : 'Olá.'} Com quem você quer trabalhar?</h2>
-            <p class="agt-inicio__sub">Escolha um agente ou escreva direto. Toda ação que ele sugerir aparece como botão e só acontece quando você clicar.</p>
-            <div class="agt-cards">
-                ${agt.agentes.map(a => `
-                    <button class="agt-card" data-agente="${a.id}" onclick="agtEscolherAgente('${a.id}')">
-                        <span class="agt-card__ico"><i class="${a.icone}"></i></span>
-                        <span class="agt-card__nome">${agtEsc(a.nome)}</span>
-                        <span class="agt-card__desc">${agtEsc(a.descricao)}</span>
-                    </button>`).join('')}
-            </div>
-            <div id="agt-sugestoes-inicio" class="agt-chips"></div>
+            <h2 class="agt-inicio__titulo">${nome ? `<span class="agt-inicio__ola">Olá, ${agtEsc(String(nome).split(' ')[0])}.</span> ` : ''}Por onde começamos?</h2>
         </div>`;
+    const atalhos = document.getElementById('agt-atalhos');
+    if (atalhos) atalhos.innerHTML = `
+        <div class="agt-atalhos__lista">
+            ${agt.agentes.map(a => `
+                <button class="agt-atalho" data-agente="${a.id}" onclick="agtEscolherAgente('${a.id}')" title="${agtEsc(a.descricao)}">
+                    <i class="${a.icone}"></i> ${agtEsc(a.nome)}
+                </button>`).join('')}
+        </div>
+        <p class="agt-atalhos__desc" id="agt-atalho-desc"></p>
+        <div id="agt-sugestoes-inicio" class="agt-chips"></div>`;
     agtAtualizarCabecalho();
 }
 
 function agtEscolherAgente(id) {
     agt.agenteNovo = agt.agenteNovo === id ? '' : id;
-    document.querySelectorAll('.agt-card').forEach(c => c.classList.toggle('is-ativo', c.dataset.agente === agt.agenteNovo));
+    document.querySelectorAll('.agt-atalho').forEach(c => c.classList.toggle('is-ativo', c.dataset.agente === agt.agenteNovo));
     const a = agtAgente(agt.agenteNovo);
+    const desc = document.getElementById('agt-atalho-desc');
+    if (desc) desc.textContent = a ? a.descricao : '';
     const box = document.getElementById('agt-sugestoes-inicio');
     if (box) box.innerHTML = a ? a.sugestoes.map(s => `<button class="agt-chip" onclick="agtEnviar(${agtEsc(JSON.stringify(s))})">${agtEsc(s)}</button>`).join('') : '';
     agtAtualizarCabecalho();
@@ -221,6 +226,9 @@ function agtRenderConversa() {
     const main = document.getElementById('agt-conteudo');
     if (!main || !agt.atual) return;
     const { mensagens, acoes } = agt.atual;
+    document.getElementById('agt-pagina')?.classList.remove('is-inicio');
+    const atalhos = document.getElementById('agt-atalhos');
+    if (atalhos) atalhos.innerHTML = '';
     const eu = typeof loggedUser !== 'undefined' && loggedUser ? loggedUser.username : '';
     let html = '<div class="agt-msgs">';
     mensagens.forEach((m, i) => {
