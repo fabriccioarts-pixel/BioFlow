@@ -18315,25 +18315,6 @@ app.get('/api/hoje/valores', async (req, res) => {
     }
 });
 
-// "Não cobrar / já está lançado em outro lugar": some da lista do Hoje.
-app.post('/api/hoje/valores/ignorar', async (req, res) => {
-    try {
-        const id = String((req.body && req.body.attendance_id) || '').trim();
-        if (!/^\d{1,20}$/.test(id)) return res.status(400).json({ error: 'Atendimento inválido.' });
-        const rows = await queryD1('SELECT value FROM crm_settings WHERE key = ?', [HOJE_VALORES_IGNORADOS]).catch(() => []);
-        let ign = {};
-        try { ign = JSON.parse((rows && rows[0] && rows[0].value) || '{}') || {}; } catch (e) { ign = {}; }
-        ign[id] = { por: req.user?.username || null, em: new Date().toISOString().slice(0, 10) };
-        const chaves = Object.keys(ign);
-        if (chaves.length > 2000) chaves.slice(0, chaves.length - 2000).forEach(k => delete ign[k]);
-        await queryD1('INSERT INTO crm_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [HOJE_VALORES_IGNORADOS, JSON.stringify(ign)]);
-        res.json({ success: true });
-    } catch (e) {
-        console.error('[hoje/valores/ignorar]', e);
-        res.status(500).json({ error: 'Erro ao salvar.' });
-    }
-});
-
 // ==== ARQUIVO (16/12/2026) ====
 // Tira da frente o Follow Up parado: sem conversa há mais de 60 dias (ou nunca)
 // ou que pediu pra parar. Quem tem agendamento futuro fica. Nada é apagado.
