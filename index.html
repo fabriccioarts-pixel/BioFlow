@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=94">
+    <link rel="stylesheet" href="style.css?v=95">
     <script src="theme.js?v=7"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -563,6 +563,10 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
                         <span class="sb-flyout-item-icon"><i class="fa-solid fa-chart-line"></i></span>
                         <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Dashboard</div></span>
                     </button>
+                    <button class="sb-flyout-item" onclick="switchTab('travas')" id="tab-travas" title="Onde o funil trava: etapas paradas e quem espera resposta">
+                        <span class="sb-flyout-item-icon"><i class="fa-solid fa-filter-circle-xmark"></i></span>
+                        <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Onde trava</div></span>
+                    </button>
                     <button class="sb-flyout-item" onclick="switchTab('historico')" title="Financeiro: agendamentos, recebimentos e contas a receber">
                         <span class="sb-flyout-item-icon"><i class="fa-solid fa-sack-dollar"></i></span>
                         <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Financeiro</div></span>
@@ -783,6 +787,19 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
                     </section>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <!-- ONDE TRAVA: etapas paradas, quem espera resposta e funil dos anúncios -->
+    <div class="view-section" id="view-travas" style="display: none;">
+        <div class="trv">
+            <div class="trv-cabeca">
+                <div>
+                    <h1 class="trv-h1">Onde trava</h1>
+                    <p class="trv-sub">Em que etapa os leads param, há quanto tempo e quem está esperando resposta da equipe.</p>
+                </div>
+            </div>
+            <div id="travas-conteudo"></div>
         </div>
     </div>
 
@@ -6032,8 +6049,9 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.min.js"></script>
     <script src="wa_chat_logic.js?v=68"></script>
     <script src="disparo-lista.js?v=1"></script>
-    <script src="app.js?v=71"></script>
+    <script src="app.js?v=72"></script>
     <script src="hoje.js?v=3"></script>
+    <script src="travas.js?v=1"></script>
     <script src="procedimentos.js?v=2"></script>
     <script src="precos-agenda.js?v=1"></script>
     <script src="personalizacao.js?v=4"></script>

@@ -2702,6 +2702,7 @@ const FERRAMENTAS_BUSCA = [
     { nome: 'Agendamentos', icone: 'fa-regular fa-calendar-check', desc: 'Histórico de agendamentos e quem marcou', chaves: 'agendados marcacoes historico', acao: "switchTab('agendamentos')" },
     { nome: 'Contatos', icone: 'fa-solid fa-address-book', desc: 'Base de contatos do WhatsApp', chaves: 'contatos base pacientes lista publicos', acao: "switchTab('contatos')" },
     { nome: 'Dashboard', icone: 'fa-solid fa-chart-line', desc: 'Números e gráficos', chaves: 'dashboard graficos metricas relatorio indicadores', acao: "switchTab('dashboard')" },
+    { nome: 'Onde trava', icone: 'fa-solid fa-filter-circle-xmark', desc: 'Etapas paradas e quem espera resposta', chaves: 'onde trava gargalo parados funil esperando resposta conversao anuncios', acao: "switchTab('travas')" },
     { nome: 'Fluxos', icone: 'fa-solid fa-diagram-project', desc: 'Automações e follow-up', chaves: 'fluxos automacao follow-up followup lembretes', acao: "switchTab('fluxos')" },
     { nome: 'Mídias', icone: 'fa-solid fa-photo-film', desc: 'Fotos e vídeos para enviar aos leads', chaves: 'midias fotos videos imagens biblioteca antes depois', acao: "switchTab('midias')" },
     { nome: 'Procedimentos', icone: 'fa-solid fa-tags', desc: 'Procedimentos e valores que a IA informa', chaves: 'procedimentos precos valores tabela de precos', acao: "switchTab('procedimentos')" },
@@ -4743,7 +4744,7 @@ function cancelCloseCampanhasFlyout() { cancelCloseSidebarFlyout('campanhas-flyo
 function openMaisFlyout() { openSidebarFlyout('mais-flyout', 'tab-mais-main'); }
 function scheduleCloseMaisFlyout() { scheduleCloseSidebarFlyout('mais-flyout'); }
 function cancelCloseMaisFlyout() { cancelCloseSidebarFlyout('mais-flyout'); }
-const ABAS_DO_MAIS = ['agendamentos', 'fluxos', 'midias', 'procedimentos', 'suplementos', 'cerebro', 'dashboard', 'historico'];
+const ABAS_DO_MAIS = ['agendamentos', 'fluxos', 'midias', 'procedimentos', 'suplementos', 'cerebro', 'dashboard', 'historico', 'travas'];
 
 function switchTab(tabId) {
     if (window.closeAllAirDatepickers) window.closeAllAirDatepickers();
@@ -4778,6 +4779,7 @@ function switchTab(tabId) {
         suplementos: 'Suplementos',
         cerebro: 'Segundo Cérebro',
         agente: 'Agente de IA',
+        travas: 'Onde trava',
         historico: 'Financeiro',
     };
     if (tabTitles[tabId]) document.title = 'Natuclinic CRM · ' + tabTitles[tabId];
@@ -4818,6 +4820,8 @@ function switchTab(tabId) {
     
     const hojeView = document.getElementById('view-hoje');
     if (hojeView) hojeView.style.display = 'none';
+    const travasView = document.getElementById('view-travas');
+    if (travasView) travasView.style.display = 'none';
     document.getElementById('view-kanban').style.display = 'none';
     document.getElementById('view-agenda').style.display = 'none';
     const chatView = document.getElementById('view-chat');
@@ -4871,6 +4875,9 @@ function switchTab(tabId) {
     } else if (tabId === 'hoje') {
         if (hojeView) hojeView.style.display = 'flex';
         if (typeof carregarHoje === 'function') carregarHoje();
+    } else if (tabId === 'travas') {
+        if (travasView) travasView.style.display = 'flex';
+        if (typeof carregarTravas === 'function') carregarTravas();
     } else if(tabId === 'kanban') {
         document.getElementById('view-kanban').style.display = 'flex';
     } else if (tabId === 'dashboard') {
