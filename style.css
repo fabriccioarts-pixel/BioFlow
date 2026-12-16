@@ -12587,3 +12587,93 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 #notifications-list .notif-item.notif-item--aberta .notif-text { font-weight: 400; }
 #notifications-list .notif-item.notif-item--aberta .notif-cta { color: var(--text-muted); font-weight: 500; }
 #notifications-list .notif-item.notif-item--aberta .notif-cta i { font-size: 0.68rem; margin-right: 0.2rem; }
+
+/* ============================================================================
+   AGENTE DE IA — visual de assistente (pedido de 16/12/2026): saudação e caixa
+   em forma de pílula no centro com brilho atrás, agentes como atalhos embaixo,
+   lista lateral só com o título, minha mensagem num balão cinza à direita e a
+   resposta em texto corrido, sem cartão.
+   ============================================================================ */
+.agt-pagina { --agt-brilho: 66 98 214; --agt-coluna: 760px; }
+.agt-lado { background: var(--bg-card); border-right: 0; gap: 0.2rem; padding: 0.8rem 0.55rem; }
+.agt-nova {
+    justify-content: flex-start; border: 0; background: transparent; border-radius: 99px;
+    padding: 0.55rem 0.75rem; font-weight: 500; margin-bottom: 0.6rem;
+}
+.agt-nova:hover { background: color-mix(in srgb, var(--text-main) 7%, transparent); color: var(--text-main); }
+.agt-nova i { font-size: 0.9rem; width: 18px; }
+.agt-lista__grupo { font-weight: 500; padding: 0.9rem 0.75rem 0.35rem; }
+.agt-item { padding: 0.48rem 0.75rem; border-radius: 99px; gap: 0.4rem; }
+.agt-item:hover { background: color-mix(in srgb, var(--text-main) 6%, transparent); }
+.agt-item.is-ativo { background: color-mix(in srgb, var(--text-main) 11%, transparent); }
+.agt-item__ico, .agt-item__quem { display: none; }
+.agt-item__titulo { font-size: 0.84rem; }
+
+.agt-topo { border-bottom: 0; padding: 0.7rem 1.2rem; }
+.agt-topo__nome { font-weight: 500; font-size: 0.95rem; }
+.agt-topo__nome i { color: var(--text-muted); }
+
+/* Conversa */
+.agt-msgs { max-width: var(--agt-coluna); gap: 1.8rem; }
+.agt-msg__balao {
+    background: color-mix(in srgb, var(--text-main) 9%, var(--bg-main)); border-radius: 22px;
+    padding: 0.7rem 1.1rem; max-width: 70%;
+}
+.agt-msg--agente { gap: 0; }
+.agt-msg--agente > .agt-msg__avatar:not(.is-pensando) { display: none; }
+.agt-msg__avatar.is-pensando { width: 26px; height: 26px; margin-right: 0.6rem; background: transparent; color: rgb(var(--agt-brilho)); font-size: 0.95rem; }
+.agt-md { font-size: 0.95rem; line-height: 1.7; }
+.agt-erro { padding-left: 0; }
+
+/* Caixa de texto em pílula */
+.agt-entrada { padding: 0.5rem 1.4rem 0.9rem; }
+.agt-entrada__caixa {
+    max-width: var(--agt-coluna); border: 0; border-radius: 28px; align-items: center;
+    background: color-mix(in srgb, var(--text-main) 7%, var(--bg-main));
+    padding: 0.55rem 0.55rem 0.55rem 1.4rem; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+.agt-entrada__caixa:focus-within { border: 0; box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-main) 14%, transparent); }
+.agt-entrada .agt-entrada__caixa textarea { font-size: 0.98rem !important; }
+.agt-entrada__enviar { width: 40px; height: 40px; border-radius: 50%; }
+.agt-entrada__nota { max-width: var(--agt-coluna); margin-top: 0.55rem; }
+
+/* Tela inicial: tudo no meio, com brilho atrás da caixa */
+.agt-atalhos:empty { display: none; }
+.agt-pagina.is-inicio .agt-principal {
+    justify-content: center; position: relative;
+    background: radial-gradient(ellipse 46% 38% at 50% 52%, rgb(var(--agt-brilho) / 0.22), rgb(var(--agt-brilho) / 0.07) 55%, transparent 78%);
+}
+.agt-pagina.is-inicio .agt-topo { position: absolute; top: 0; left: 0; right: 0; }
+.agt-pagina.is-inicio .agt-topo__nome { display: none; }
+.agt-pagina.is-inicio .agt-conteudo { flex: none; overflow: visible; padding-bottom: 1.6rem; }
+.agt-pagina.is-inicio .agt-entrada { padding-bottom: 12vh; }
+.agt-pagina.is-inicio .agt-entrada__nota { display: none; }
+.agt-inicio { max-width: var(--agt-coluna); margin: 0 auto; align-items: center; text-align: center; }
+.agt-inicio__titulo { font-size: clamp(1.6rem, 2.6vw, 2.2rem); font-weight: 400; letter-spacing: -0.01em; }
+.agt-inicio__ola { color: var(--text-muted); }
+.agt-atalhos { max-width: var(--agt-coluna); margin: 0.9rem auto 0; display: flex; flex-direction: column; align-items: center; gap: 0.5rem; }
+.agt-atalhos__lista { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.4rem; }
+.agt-atalho {
+    display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.5rem 0.95rem; border-radius: 99px;
+    border: 0; background: transparent; color: var(--text-main); font: inherit; font-size: 0.86rem; cursor: pointer;
+    transition: background var(--nc-dur, 180ms);
+}
+.agt-atalho i { color: var(--text-muted); font-size: 0.82rem; }
+.agt-atalho:hover { background: color-mix(in srgb, var(--text-main) 7%, transparent); }
+.agt-atalho.is-ativo { background: color-mix(in srgb, var(--text-main) 12%, transparent); }
+.agt-atalho.is-ativo i { color: rgb(var(--agt-brilho)); }
+.agt-atalhos__desc { margin: 0; font-size: 0.8rem; color: var(--text-muted); text-align: center; min-height: 1em; }
+.agt-atalhos__desc:empty { display: none; }
+.agt-atalhos .agt-chips { justify-content: center; margin-top: 0.2rem; }
+.agt-chip { border-radius: 99px; background: transparent; }
+.agt-chip:hover { background: color-mix(in srgb, var(--text-main) 6%, transparent); border-color: var(--border-color); color: var(--text-main); }
+[data-theme="light"] .agt-pagina { --agt-brilho: 66 98 214; }
+[data-theme="light"] .agt-pagina.is-inicio .agt-principal {
+    background: radial-gradient(ellipse 46% 38% at 50% 52%, rgb(var(--agt-brilho) / 0.12), rgb(var(--agt-brilho) / 0.04) 55%, transparent 78%);
+}
+@media (max-width: 860px) {
+    .agt-pagina.is-inicio .agt-entrada { padding-bottom: 6vh; }
+    .agt-msg__balao { max-width: 85%; }
+}
+.agt-entrada__enviar { background: color-mix(in srgb, var(--text-main) 12%, transparent); color: var(--text-main); }
+.agt-entrada__enviar:hover { background: var(--accent-primary); color: #fff; }
