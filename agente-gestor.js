@@ -43,14 +43,16 @@ export const AGENTES = {
 
 export const ETAPAS = {
     'col-entrada': 'Entrada',
-    'col-contatado': 'Contatado',
-    'col-orcado': 'Orçado',
+    'col-contatado': 'Em conversa',
+    'col-descoberta': 'Descoberta',
+    'col-orcado': 'Valor apresentado',
+    'col-negociando': 'Negociando',
     'col-agendado': 'Agendado',
     'col-ganho': 'Ganho',
     'col-perdido': 'Follow Up',
 };
 // O agente não põe ninguém em Agendado/Ganho: isso depende de agenda e pagamento de verdade.
-export const ETAPAS_QUE_O_AGENTE_MOVE = ['col-entrada', 'col-contatado', 'col-orcado', 'col-perdido'];
+export const ETAPAS_QUE_O_AGENTE_MOVE = ['col-entrada', 'col-contatado', 'col-descoberta', 'col-orcado', 'col-negociando', 'col-perdido'];
 
 export const TELAS = {
     kanban: 'CRM Vendas',
@@ -206,7 +208,7 @@ const FILTROS_SCHEMA = {
     type: 'OBJECT',
     description: 'Filtros do grupo. Combine só os que fizerem sentido.',
     properties: {
-        etapa: { type: 'STRING', description: 'col-entrada | col-contatado | col-orcado | col-agendado | col-ganho | col-perdido (Follow Up)' },
+        etapa: { type: 'STRING', description: 'col-entrada | col-contatado (Em conversa) | col-descoberta | col-orcado (Valor apresentado) | col-negociando | col-agendado | col-ganho | col-perdido (Follow Up)' },
         origem: { type: 'STRING', description: 'Origem exata do lead (veja em resumo_funil).' },
         owner: { type: 'STRING', description: 'Usuário responsável, ou "__none" para sem responsável.' },
         tag: { type: 'STRING', description: 'Id da etiqueta (veja em resumo_funil).' },

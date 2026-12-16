@@ -1732,7 +1732,7 @@ function isChatHandledByAI(chat) {
         }
         // Se está em colunas avançadas do funil (agendado, ganho, perdido etc.):
         const col = lead.column || lead.column_id;
-        if (col && !['col-entrada', 'col-contatado'].includes(col)) {
+        if (col && !['col-entrada', 'col-contatado', 'col-descoberta', 'col-orcado', 'col-negociando'].includes(col)) {
             return false;
         }
         // Se ai_enabled é 1 (ou padrão) nas colunas de entrada/contatado e sem responsável:
@@ -2332,7 +2332,7 @@ async function ligarIaSelecionadas() {
             lead.owner_id = null;
             lead.ai_enabled = 1;
             lead.qualificado_em = null;
-            if (!travadas.has(lead.id) && !['col-entrada', 'col-contatado'].includes(lead.column_id || lead.column)) {
+            if (!travadas.has(lead.id) && !['col-entrada', 'col-contatado', 'col-descoberta', 'col-orcado', 'col-negociando'].includes(lead.column_id || lead.column)) {
                 lead.column_id = 'col-contatado'; lead.column = 'col-contatado';
             }
             if (typeof lead.tags === 'string') lead.tags = lead.tags.split(',').map(s => s.trim()).filter(t => t && t !== 'ia-qualificado').join(',');
@@ -6303,17 +6303,8 @@ async function openChat(phone, name, silent = false) {
         let currentLead = leads.find(l => isSamePhone(l.telefone, phone));
 
         if (currentLead) {
-            if (!silent && (!currentLead.column || currentLead.column === 'col-entrada')) {
-                currentLead.column = 'col-contatado';
-                if (typeof renderBoard === 'function') renderBoard();
-                // no_auto_assign: abrir a conversa move pra "Contatado" mas NÃO torna
-                // o atendente dono do lead — atribuição só no envio da 1ª mensagem.
-                fetch(`/api/leads/${currentLead.id}`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ column_id: 'col-contatado', no_auto_assign: true, advance_only: true })
-                }).catch(console.error);
-            }
+            // Abrir a conversa não muda a etapa (funil automático, 16/12/2026): só olhar
+            // não é conversar. Quem anda o card é a conversa (ver ia-funil.js no servidor).
 
             activeColumn = currentLead.column || 'col-contatado';
         } else if (phone && !silent) {

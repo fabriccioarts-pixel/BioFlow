@@ -1393,11 +1393,13 @@ let _kanbanTabInitialized = false;
 // funil (é isso que mantém CAPI/Financeiro/IA/follow-up funcionando); etapas
 // livres têm id stg_... e existem só no funil onde foram criadas.
 const DEFAULT_PIPELINE_ID = 'principal';
-const PIPELINE_SYSTEM_IDS = ['col-entrada', 'col-contatado', 'col-orcado', 'col-agendado', 'col-ganho', 'col-perdido'];
+const PIPELINE_SYSTEM_IDS = ['col-entrada', 'col-contatado', 'col-descoberta', 'col-orcado', 'col-negociando', 'col-agendado', 'col-ganho', 'col-perdido'];
 const DEFAULT_PIPELINE_STAGES = [
     { id: 'col-entrada',   nome: 'Entrada',   cor: '#8c7b74', icone: 'fa-solid fa-inbox' },
-    { id: 'col-contatado', nome: 'Contatado', cor: '#fbbf24', icone: 'fa-brands fa-whatsapp' },
-    { id: 'col-orcado',    nome: 'Orçado',    cor: '#a3655d', icone: 'fa-solid fa-file-invoice-dollar' },
+    { id: 'col-contatado', nome: 'Em conversa', cor: '#fbbf24', icone: 'fa-brands fa-whatsapp' },
+    { id: 'col-descoberta', nome: 'Descoberta', cor: '#a78bfa', icone: 'fa-solid fa-magnifying-glass' },
+    { id: 'col-orcado',    nome: 'Valor apresentado', cor: '#a3655d', icone: 'fa-solid fa-file-invoice-dollar' },
+    { id: 'col-negociando', nome: 'Negociando', cor: '#f472b6', icone: 'fa-solid fa-handshake' },
     { id: 'col-agendado',  nome: 'Agendado',  cor: '#2dd4bf', icone: 'fa-solid fa-calendar-check' },
     { id: 'col-ganho',     nome: 'Ganho',     cor: '#10b981', icone: 'fa-solid fa-trophy' },
     { id: 'col-perdido',   nome: 'Follow Up', cor: '#fb923c', icone: 'fa-solid fa-arrow-rotate-left' },
@@ -1653,8 +1655,10 @@ const PLE_ICONS = [
 ];
 const PLE_SYSTEM_HINT = {
     'col-entrada': 'Leads novos do WhatsApp entram aqui e a IA atende',
-    'col-contatado': 'O lead vem pra cá quando alguém responde; a IA atende',
-    'col-orcado': 'Criar um orçamento move o lead pra cá',
+    'col-contatado': 'Automático: o paciente respondeu ou a equipe entrou na conversa; a IA atende',
+    'col-descoberta': 'Automático: o paciente contou a região, o procedimento ou o que incomoda; a IA atende',
+    'col-orcado': 'Automático: mandamos o valor (ou criamos um orçamento); a IA atende',
+    'col-negociando': 'Automático: depois do valor, falou de preço, pagamento ou horário; a IA atende',
     'col-agendado': 'Abre o agendamento e avisa o Meta (Schedule)',
     'col-ganho': 'Entra no Financeiro e avisa o Meta (Purchase)',
     'col-perdido': 'Destino de leads inativados e do follow-up automático',
@@ -2004,6 +2008,21 @@ function kanbanMostrarMais(colId) {
     if (depois) depois.scrollTop = rolagem;
 }
 
+// Selo do Follow Up: em que etapa o lead estava quando esfriou e há quanto tempo.
+function parouEmSeloHTML(lead) {
+    if (lead.column !== 'col-perdido' || !lead.parou_em || lead.parou_em === 'col-perdido') return '';
+    const etapa = (getPipeline(leadPipelineId(lead)).stages || []).find(s => s.id === lead.parou_em)
+        || DEFAULT_PIPELINE_STAGES.find(s => s.id === lead.parou_em);
+    const nome = etapa ? etapa.nome : 'outra etapa';
+    let ha = '';
+    const quando = lead.parou_em_at ? (parseSqlDate(String(lead.parou_em_at)) || new Date(lead.parou_em_at)) : null;
+    if (quando && !isNaN(quando)) {
+        const dias = Math.floor((Date.now() - quando.getTime()) / 86400000);
+        ha = dias <= 0 ? ' · hoje' : dias === 1 ? ' · há 1 dia' : ` · há ${dias} dias`;
+    }
+    return `<div class="tag tag-parou-em" title="Etapa em que o lead estava quando foi pro Follow Up"><i class="fa-solid fa-pause"></i> Parou em ${escapeHtml(nome)}${ha}</div>`;
+}
+
 function renderBoard() {
 updateKanbanEntradaBadge();
 renderKanbanColumns();
@@ -2246,6 +2265,7 @@ valorBadgeHTML = `<div class="tag" style="background: rgba(16, 185, 129, 0.12); 
 }
 
 const agendaBadgeHTML = agendaSeloHTML(lead);
+const parouBadgeHTML = parouEmSeloHTML(lead);
 
 let ownerTag = '';
 if (lead.owner_id) {
@@ -2271,6 +2291,7 @@ ${metadataIconsHTML.trim() ? `<div style="display: flex; align-items: center; ga
 <div style="display: flex; gap: 0.35rem; flex-wrap: wrap; align-items: center;">
 ${origemBadgeHTML}
 ${ownerTag}
+${parouBadgeHTML}
 ${agendaBadgeHTML}
 ${valorBadgeHTML}
 ${tagsBadges}
@@ -2733,6 +2754,7 @@ async function changeLeadStatusFromChat(newColumn) {
 
     if (lead) {
         const wasAlreadyInColumn = lead.column === newColumn;
+        if (newColumn === 'col-perdido' && lead.column !== 'col-perdido') { lead.parou_em = lead.column; lead.parou_em_at = new Date().toISOString(); }
         lead.column = newColumn;
         renderBoard();
         await updateLeadColumnOnServer(lead.id, newColumn);
@@ -3840,7 +3862,7 @@ async function addOrcamentoItem() {
         if (!res.ok) throw new Error(data.error || 'Erro ao adicionar orçamento');
 
         lead.orcamento = JSON.stringify(data.items);
-        if (!String(lead.column || '').startsWith('stg_')) lead.column = 'col-orcado';
+        if (!String(lead.column || '').startsWith('stg_') && lead.column !== 'col-negociando') lead.column = 'col-orcado';
         renderBoard();
         cancelEditOrcamentoItem();
         renderOrcamentoItemsList(id);
@@ -8987,7 +9009,7 @@ function renderCharts(origemMap = {}, isInPeriod = () => true) {
     // Recompra: dos leads do período, quantos foram atendidos no Amigo depois de
     // entrar no CRM, quantos voltaram outro dia e quantos fizeram outro
     // procedimento. Liga lead e paciente pelo celular.
-    const FUNIL_ORDEM = { 'col-entrada': 0, 'col-contatado': 1, 'col-orcado': 2, 'col-agendado': 3, 'col-ganho': 4 };
+    const FUNIL_ORDEM = { 'col-entrada': 0, 'col-contatado': 1, 'col-descoberta': 1, 'col-orcado': 2, 'col-negociando': 2, 'col-agendado': 3, 'col-ganho': 4 };
     const funil = [0, 0, 0, 0, 0];
     let recAtendido = 0, recVoltou = 0, recRecomprou = 0;
     const rec = dashboardRecompra;
@@ -9002,6 +9024,8 @@ function renderCharts(origemMap = {}, isInPeriod = () => true) {
         if (tel) { if (vistos.has(tel)) return; vistos.add(tel); }
         let etapa = FUNIL_ORDEM[l.column] ?? 0;
         if (l.column === 'col-perdido' && tel && clinicaFalou.has(tel)) etapa = 1;
+        // Esfriou: conta até a etapa onde parou.
+        if (l.column === 'col-perdido' && FUNIL_ORDEM[l.parou_em] != null) etapa = Math.max(etapa, FUNIL_ORDEM[l.parou_em]);
         if (rec && rec.porTel && tel && rec.porTel.has(tel)) {
             const criado = (parseSqlDate(String(l.created_at)) || new Date(l.created_at));
             const desde = isNaN(criado) ? '' : new Date(criado.getTime() - 86400000).toISOString().slice(0, 10);
@@ -9039,8 +9063,8 @@ function renderCharts(origemMap = {}, isInPeriod = () => true) {
 
         const data = [
             { label: 'Entrada', value: colEnt },
-            { label: 'Contatado', value: colCont },
-            { label: 'Orçado', value: colOrc },
+            { label: 'Em conversa', value: colCont },
+            { label: 'Valor apresentado', value: colOrc },
             { label: 'Agendado', value: colAgen },
             { label: 'Ganho', value: colGanho },
             // Só aparecem depois que a agenda do Amigo carregou (senão sairiam 0).
@@ -10418,6 +10442,7 @@ async function advanceLeadStage(leadId) {
 async function inativarLead(leadId) {
     const lead = leads.find(l => l.id === leadId);
     if (!lead) return;
+    if (lead.column !== 'col-perdido') { lead.parou_em = lead.column; lead.parou_em_at = new Date().toISOString(); }
     lead.column = 'col-perdido';
     lead.ai_enabled = 0;
     renderBoard();
