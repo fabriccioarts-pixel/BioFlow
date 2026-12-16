@@ -105,7 +105,7 @@
                         ${[30, 60, 90].map(p => `<button type="button" data-periodo="${p}" class="${p === periodo ? 'is-ativo' : ''}">${p} dias</button>`).join('')}
                     </div>
                 </div>
-                <p class="trv-nota">Até onde cada lead de anúncio chegou, contando a etapa atual e as que ele já passou. "Agendaram" só conta quem foi marcado no CRM ou na agenda do Amigo. Agendamento feito fora deles (como a lista de Planaltina) não aparece.</p>
+                <p class="trv-nota">Até onde cada lead de anúncio chegou, contando a etapa atual e as que ele já passou. "Agendaram" só conta quem aparece na agenda do Amigo ligada ao CRM. Hoje só Taguatinga está ligada: quem agendou em Planaltina ainda não aparece aqui (falta cadastrar o acesso do Amigo de Planaltina em Configurações → Unidades).</p>
                 ${funil}
             </section>
             <p class="trv-rodape">Atualizado às ${esc(hora)} · <button type="button" class="trv-link" data-acao="recarregar">atualizar</button></p>`;
