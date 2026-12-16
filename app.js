@@ -1393,7 +1393,7 @@ let _kanbanTabInitialized = false;
 // funil (é isso que mantém CAPI/Financeiro/IA/follow-up funcionando); etapas
 // livres têm id stg_... e existem só no funil onde foram criadas.
 const DEFAULT_PIPELINE_ID = 'principal';
-const PIPELINE_SYSTEM_IDS = ['col-entrada', 'col-contatado', 'col-descoberta', 'col-orcado', 'col-negociando', 'col-agendado', 'col-ganho', 'col-perdido'];
+const PIPELINE_SYSTEM_IDS = ['col-entrada', 'col-contatado', 'col-descoberta', 'col-orcado', 'col-negociando', 'col-agendado', 'col-ganho', 'col-perdido', 'col-arquivo'];
 const DEFAULT_PIPELINE_STAGES = [
     { id: 'col-entrada',   nome: 'Entrada',   cor: '#8c7b74', icone: 'fa-solid fa-inbox' },
     { id: 'col-contatado', nome: 'Em conversa', cor: '#fbbf24', icone: 'fa-brands fa-whatsapp' },
@@ -1403,6 +1403,7 @@ const DEFAULT_PIPELINE_STAGES = [
     { id: 'col-agendado',  nome: 'Agendado',  cor: '#2dd4bf', icone: 'fa-solid fa-calendar-check' },
     { id: 'col-ganho',     nome: 'Ganho',     cor: '#10b981', icone: 'fa-solid fa-trophy' },
     { id: 'col-perdido',   nome: 'Follow Up', cor: '#fb923c', icone: 'fa-solid fa-arrow-rotate-left' },
+    { id: 'col-arquivo',   nome: 'Arquivo',   cor: '#71717a', icone: 'fa-solid fa-box-archive' },
 ];
 let pipelines = [{ id: DEFAULT_PIPELINE_ID, nome: 'Principal', stages: DEFAULT_PIPELINE_STAGES }];
 let currentPipelineId = (() => {
@@ -1432,7 +1433,7 @@ function getStageMeta(columnId, pipelineId) {
 
 // Próxima etapa na ordem do funil do lead (Follow Up fica de fora, igual antes).
 function nextStageFor(lead) {
-    const order = getPipeline(leadPipelineId(lead)).stages.map(s => s.id).filter(id => id !== 'col-perdido');
+    const order = getPipeline(leadPipelineId(lead)).stages.map(s => s.id).filter(id => id !== 'col-perdido' && id !== 'col-arquivo');
     const i = order.indexOf(lead.column);
     return i >= 0 && i < order.length - 1 ? order[i + 1] : null;
 }
@@ -1662,6 +1663,7 @@ const PLE_SYSTEM_HINT = {
     'col-agendado': 'Abre o agendamento e avisa o Meta (Schedule)',
     'col-ganho': 'Entra no Financeiro e avisa o Meta (Purchase)',
     'col-perdido': 'Destino de leads inativados e do follow-up automático',
+    'col-arquivo': 'Follow Up parado há mais de 60 dias ou que pediu pra parar; volta pro Follow Up se escrever de novo',
 };
 let _pleDraft = null;
 
@@ -1920,7 +1922,8 @@ function pleAddStage() {
     const novo = { id: 'stg_' + rand, nome: 'Nova etapa', cor: '#8b5cf6', icone: 'fa-solid fa-circle' };
     // Entra antes do Follow Up se ele for a última coluna (posição mais comum).
     const st = _pleDraft.stages;
-    const pos = st.length && st[st.length - 1].id === 'col-perdido' ? st.length - 1 : st.length;
+    let pos = st.length;
+    while (pos > 0 && ['col-perdido', 'col-arquivo'].includes(st[pos - 1].id)) pos--;
     st.splice(pos, 0, novo);
     pleRender();
     const inputs = document.querySelectorAll('#ple-stages .ple-name');
@@ -11130,7 +11133,7 @@ async function lppCarregarOportunidades(leadId) {
         if (!oportunidades.length) { box.innerHTML = '<div class="lpp-ia-vazio">Ninguém passou valor nessa conversa ainda.</div>'; return; }
         const lead = leads.find(l => l.id === leadId) || {};
         const col = lead.column;
-        const sit = col === 'col-agendado' || col === 'col-ganho' ? 'ganha' : col === 'col-perdido' ? 'parada' : 'aberta';
+        const sit = col === 'col-agendado' || col === 'col-ganho' ? 'ganha' : col === 'col-perdido' || col === 'col-arquivo' ? 'parada' : 'aberta';
         const [sitNome, sitCor] = LPP_OPORT_SITUACAO[sit];
         const money = c => (Number(c) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
         const quem = a => a === 'ia' ? 'Nati' : a ? resolveDisplayName(a) : 'Equipe';
