@@ -4566,7 +4566,7 @@ function scheduleCloseSidebarFlyout(flyoutId) {
 
 // Só solta a sidebar quando NENHUM flyout de submenu está visível.
 function releaseSidebarFlyoutPin() {
-    const anyOpen = ['relacionamento-flyout', 'campanhas-flyout'].some(fid => {
+    const anyOpen = ['relacionamento-flyout', 'campanhas-flyout', 'mais-flyout'].some(fid => {
         const f = document.getElementById(fid);
         return f && f.style.display && f.style.display !== 'none';
     });
@@ -4592,12 +4592,20 @@ function openCampanhasFlyout() { openSidebarFlyout('campanhas-flyout', 'tab-camp
 function scheduleCloseCampanhasFlyout() { scheduleCloseSidebarFlyout('campanhas-flyout'); }
 function cancelCloseCampanhasFlyout() { cancelCloseSidebarFlyout('campanhas-flyout'); }
 
+// "Mais": o que não é do dia a dia (menu enxuto, 16/12/2026).
+function openMaisFlyout() { openSidebarFlyout('mais-flyout', 'tab-mais-main'); }
+function scheduleCloseMaisFlyout() { scheduleCloseSidebarFlyout('mais-flyout'); }
+function cancelCloseMaisFlyout() { cancelCloseSidebarFlyout('mais-flyout'); }
+const ABAS_DO_MAIS = ['agendamentos', 'fluxos', 'midias', 'procedimentos', 'suplementos', 'cerebro', 'dashboard', 'historico'];
+
 function switchTab(tabId) {
     if (window.closeAllAirDatepickers) window.closeAllAirDatepickers();
     const relFlyout = document.getElementById('relacionamento-flyout');
     if (relFlyout) relFlyout.style.display = 'none';
     const campFlyout = document.getElementById('campanhas-flyout');
     if (campFlyout) campFlyout.style.display = 'none';
+    const maisFlyout = document.getElementById('mais-flyout');
+    if (maisFlyout) maisFlyout.style.display = 'none';
     const sbHeader = document.querySelector('header');
     if (sbHeader) sbHeader.classList.remove('sb-flyout-open');
 
@@ -4643,7 +4651,7 @@ function switchTab(tabId) {
     // (position:fixed, z-index alto) fica cobrindo a view nova.
     if (typeof closeLeadProfile === 'function') closeLeadProfile();
 
-    document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+    document.querySelectorAll('.tab-btn, .sb-flyout-item').forEach(btn => btn.classList.remove('active'));
     
     // Ativa o botão da aba atual
     const btn = document.querySelector(`[onclick="switchTab('${tabId}')"]`);
@@ -4659,6 +4667,7 @@ function switchTab(tabId) {
         const mainCampBtn = document.getElementById('tab-campanhas-main');
         if (mainCampBtn) mainCampBtn.classList.add('active');
     }
+    if (ABAS_DO_MAIS.includes(tabId)) document.getElementById('tab-mais-main')?.classList.add('active');
     
     const hojeView = document.getElementById('view-hoje');
     if (hojeView) hojeView.style.display = 'none';

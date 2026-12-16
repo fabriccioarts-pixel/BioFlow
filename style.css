@@ -12677,3 +12677,18 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 }
 .agt-entrada__enviar { background: color-mix(in srgb, var(--text-main) 12%, transparent); color: var(--text-main); }
 .agt-entrada__enviar:hover { background: var(--accent-primary); color: #fff; }
+
+/* Menu enxuto: o submenu "Mais" é compacto (só o nome; a descrição vai no title),
+   com três grupos pequenos. */
+.sb-flyout--compacto { width: 240px; }
+.sb-flyout--compacto .sb-flyout-grupo {
+    font-size: 0.66rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+    color: var(--text-muted); padding: 0.6rem 0.6rem 0.25rem;
+}
+.sb-flyout--compacto .sb-flyout-grupo:first-child { padding-top: 0.3rem; }
+.sb-flyout--compacto .sb-flyout-item { align-items: center; gap: 0.6rem; padding: 0.42rem 0.6rem; }
+.sb-flyout--compacto .sb-flyout-item-icon { width: 28px; height: 28px; border-radius: 8px; font-size: 0.85rem; }
+.sb-flyout--compacto .sb-flyout-item-title { font-weight: 500; }
+.sb-flyout--compacto .sb-flyout-item.active,
+.sb-flyout--compacto .sb-flyout-item[data-ativo-fixo] { background: var(--header-btn-hover, rgba(255, 255, 255, 0.06)); }
+.sb-flyout-item .lqa { --lqa-size: 18px; }
