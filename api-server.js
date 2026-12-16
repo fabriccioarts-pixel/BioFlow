@@ -14660,6 +14660,22 @@ async function fuIaFalhasCol() {
     _fuIaFalhasOk = true;
 }
 
+// O número como está gravado nas mensagens do WhatsApp. A Meta entrega o celular
+// BR sem o 9º dígito (556193119105), mas o lead ou a sequência de follow-up podem
+// ter o número com o 9 (5561993119105). O histórico da Nati busca pelo número
+// exato: com o formato errado ela via a conversa vazia e o follow-up saía com o
+// texto fixo ("sem histórico da conversa") — em dezembro/2026, todos saíam assim.
+async function telefoneDaConversa(...numeros) {
+    const brutos = numeros.map(n => String(n || '').trim()).filter(Boolean);
+    const variantes = [...new Set(brutos.flatMap(n => phoneVariants(n)))];
+    if (!variantes.length) return brutos[0] || '';
+    try {
+        const r = await queryD1(`SELECT phone FROM wa_messages WHERE phone IN (${variantes.map(() => '?').join(',')}) ORDER BY timestamp DESC LIMIT 1`, variantes);
+        if (r && r[0] && r[0].phone) return r[0].phone;
+    } catch (e) { /* segue com o número que veio */ }
+    return brutos[0] || '';
+}
+
 async function followupTextoDaNati(lead, phone, passoIdx, total) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) return { texto: '', sem: false, motivo: 'sem GEMINI_API_KEY' };
@@ -14927,7 +14943,7 @@ async function followupTick() {
                 if (iaGeradosNoTick >= FU_IA_MAX_POR_TICK) continue;
                 iaGeradosNoTick++;
                 try {
-                    const nati = await followupTextoDaNati(lead, lead.telefone || run.phone, run.step_idx, steps.length);
+                    const nati = await followupTextoDaNati(lead, await telefoneDaConversa(lead.telefone, run.phone), run.step_idx, steps.length);
                     if (nati.sem) {
                         await queryD1("UPDATE crm_followup_runs SET status = 'encerrado', updated_at = CURRENT_TIMESTAMP WHERE id = ?", [run.id]);
                         logLeadEvent(lead.id, 'follow_up_cancelado', 'sistema', 'a Nati leu na conversa que não cabe follow-up');
