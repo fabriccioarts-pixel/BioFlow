@@ -12692,3 +12692,102 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 .sb-flyout--compacto .sb-flyout-item.active,
 .sb-flyout--compacto .sb-flyout-item[data-ativo-fixo] { background: var(--header-btn-hover, rgba(255, 255, 255, 0.06)); }
 .sb-flyout-item .lqa { --lqa-size: 18px; }
+
+/* ============================================================================
+   HOJE — visual em cartões (pedido de 16/12/2026). Só aparência: mesmos dados,
+   mesma ordem. Cada bloco vira um cartão; o número principal de cada bloco
+   vira um destaque grande; prioridades com marcador redondo; alertas num aviso.
+   ============================================================================ */
+#view-hoje .hoje { max-width: 1160px; padding: 2.5rem 2.5rem 4rem; }
+#view-hoje .hoje-cabeca { border-bottom: 0; padding-bottom: 0; align-items: center; }
+#view-hoje .hoje-dia-semana { font-size: clamp(2.2rem, 3.6vw, 3rem); font-weight: 500; letter-spacing: -0.03em; }
+#view-hoje .hoje-data { margin-top: 0.45rem; font-size: 0.95rem; }
+#view-hoje .hoje-btn-texto { border-radius: 99px; padding: 0.45rem 0.95rem; background: var(--bg-card); border-color: color-mix(in srgb, var(--text-main) 10%, transparent); }
+#view-hoje .hoje-btn-texto:hover { background: color-mix(in srgb, var(--text-main) 8%, var(--bg-card)); border-color: color-mix(in srgb, var(--text-main) 16%, transparent); }
+
+#view-hoje .hoje-grade { gap: 1.25rem; margin-top: 2rem; align-items: start; }
+#view-hoje .hoje-coluna { gap: 1.25rem; }
+#view-hoje .hoje-bloco {
+    background: var(--bg-card);
+    border: 1px solid color-mix(in srgb, var(--text-main) 7%, transparent);
+    border-radius: 18px;
+    padding: 1.4rem 1.5rem 1.5rem;
+}
+#view-hoje .hoje-bloco--principal {
+    background:
+        radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--text-main) 5%, transparent), transparent 60%),
+        var(--bg-card);
+    padding: 1.7rem 1.8rem 1.6rem;
+}
+#view-hoje .hoje-titulo {
+    display: flex; align-items: center; gap: 0.5rem;
+    font-size: 0.74rem; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase;
+    color: var(--text-muted); margin-bottom: 1rem;
+}
+#view-hoje .hoje-titulo i {
+    width: 26px; height: 26px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center;
+    background: color-mix(in srgb, var(--text-main) 7%, transparent); color: var(--text-main); font-size: 0.75rem;
+}
+
+/* Resumo e prioridades */
+#view-hoje .hoje-resumo p { font-size: 1.14rem; line-height: 1.7; max-width: 64ch; letter-spacing: -0.005em; }
+#view-hoje .hoje-prioridades { margin-top: 1.4rem; gap: 0.5rem; }
+#view-hoje .hoje-prioridades li {
+    grid-template-columns: 28px 1fr; gap: 0.75rem; align-items: center;
+    padding: 0.7rem 0.85rem; border-top: 0; border-radius: 12px;
+    background: color-mix(in srgb, var(--text-main) 4%, transparent);
+    font-size: 0.92rem;
+}
+#view-hoje .hoje-prioridades li::before {
+    content: counter(prio);
+    width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+    background: color-mix(in srgb, var(--text-main) 10%, transparent); color: var(--text-main); font-size: 0.78rem;
+}
+
+/* Linhas de números: sem pontilhado, separador fino; o destaque vira número grande */
+#view-hoje .hoje-razao { gap: 0; }
+#view-hoje .hoje-linha { justify-content: space-between; padding: 0.62rem 0; border-top: 1px solid color-mix(in srgb, var(--text-main) 6%, transparent); font-size: 0.9rem; }
+#view-hoje .hoje-linha::before { content: none; }
+#view-hoje .hoje-linha dd { order: 2; }
+#view-hoje .hoje-linha.is-destaque {
+    flex-direction: column-reverse; align-items: flex-start; gap: 0.15rem;
+    border-top: 0; padding: 0 0 1rem;
+}
+#view-hoje .hoje-linha.is-destaque dd { font-size: 2.6rem; font-weight: 600; line-height: 1; letter-spacing: -0.03em; }
+#view-hoje .hoje-linha.is-destaque dt { color: var(--text-muted); font-size: 0.85rem; }
+#view-hoje .hoje-razao--compacta .hoje-linha { font-size: 0.85rem; padding: 0.5rem 0; }
+
+/* Alertas num aviso discreto (o texto da Meta é longo e tem link) */
+#view-hoje .hoje-alertas { margin-top: 1.1rem; gap: 0.5rem; }
+#view-hoje .hoje-alertas li {
+    padding: 0.65rem 0.8rem 0.65rem 2.1rem; border-radius: 12px;
+    background: color-mix(in srgb, var(--accent-warning) 9%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent-warning) 22%, transparent);
+    font-size: 0.78rem; line-height: 1.5; overflow-wrap: anywhere;
+}
+#view-hoje .hoje-alertas li::before {
+    content: "\f071"; font-family: "Font Awesome 6 Free"; font-weight: 900;
+    left: 0.8rem; top: 0.68rem; font-size: 0.75rem;
+}
+
+/* Data comemorativa e conteúdo */
+#view-hoje .hoje-data-nome { font-size: 1.35rem; }
+#view-hoje .hoje-texto { line-height: 1.65; }
+#view-hoje .hoje-formato {
+    background: color-mix(in srgb, var(--text-main) 9%, transparent); color: var(--text-main);
+    font-weight: 600; padding: 0.18rem 0.6rem;
+}
+#view-hoje .hoje-conteudo-tema { font-size: 1.02rem; }
+#view-hoje .hoje-legenda {
+    position: relative; margin: 1.1rem 0 0.9rem; padding: 1rem 1.1rem 1rem 2.4rem; border-radius: 14px;
+    background: color-mix(in srgb, var(--text-main) 5%, transparent);
+    border: 1px solid color-mix(in srgb, var(--text-main) 7%, transparent);
+}
+#view-hoje .hoje-legenda::before {
+    content: "\201C"; position: absolute; left: 0.85rem; top: 0.35rem;
+    font-size: 2rem; line-height: 1; color: var(--text-muted); font-family: Georgia, serif;
+}
+@media (max-width: 900px) {
+    #view-hoje .hoje { padding: 1.5rem 1rem 3rem; }
+    #view-hoje .hoje-bloco, #view-hoje .hoje-bloco--principal { padding: 1.2rem 1.1rem; }
+}
