@@ -2665,6 +2665,31 @@ function openLeadChat(phone, name) {
 }
 
 // === BUSCA GLOBAL DE PACIENTE (barra superior, presente em todas as páginas) ===
+// Formas de um telefone pra comparar com o que foi digitado: só dígitos, com e
+// sem o 55, e com e sem o 9º dígito (a Meta grava 556193119105; a equipe digita
+// 61 99311-9105). Assim acha pelo número inteiro em qualquer formato ou pelo final.
+function telefoneFormasBusca(tel) {
+    const d = String(tel || '').replace(/\D/g, '');
+    if (!d) return [];
+    const formas = new Set([d]);
+    const semPais = d.startsWith('55') && d.length >= 12 ? d.slice(2) : d;
+    formas.add(semPais);
+    if (semPais.length === 10) formas.add(semPais.slice(0, 2) + '9' + semPais.slice(2));      // sem 9 -> com 9
+    if (semPais.length === 11 && semPais[2] === '9') formas.add(semPais.slice(0, 2) + semPais.slice(3)); // com 9 -> sem 9
+    return [...formas];
+}
+function telefoneBateBusca(tel, digitos) {
+    if (!digitos) return false;
+    const alvo = digitos.startsWith('55') && digitos.length >= 12 ? digitos.slice(2) : digitos;
+    const alvos = new Set([digitos, alvo]);
+    if (alvo.length === 11 && alvo[2] === '9') alvos.add(alvo.slice(0, 2) + alvo.slice(3));
+    if (alvo.length === 10) alvos.add(alvo.slice(0, 2) + '9' + alvo.slice(2));
+    if (alvo.length === 9 && alvo[0] === '9') alvos.add(alvo.slice(1));
+    const formas = telefoneFormasBusca(tel);
+    for (const a of alvos) if (formas.some(f => f.includes(a))) return true;
+    return false;
+}
+
 function buscarPacienteTopbar(term) {
     const dropdown = document.getElementById('topbar-patient-dropdown');
     if (!dropdown) return;
@@ -2677,27 +2702,50 @@ function buscarPacienteTopbar(term) {
 
     const nomesVistos = new Set();
     const resultados = [];
+    // Digitou número (4 dígitos ou mais e nenhuma letra): busca pelo telefone.
+    const digitos = termLower.replace(/\D/g, '');
+    const porNumero = digitos.length >= 4 && !/[a-zà-ú]/i.test(termLower);
+    const bate = (nomeCru, tel) => porNumero
+        ? telefoneBateBusca(tel, digitos)
+        : String(nomeCru || '').trim().toLowerCase().includes(termLower);
+    const telVistos = new Set();
+    const chave = (nome, tel) => porNumero ? (telefoneFormasBusca(tel).pop() || nome) : nome;
 
     (leads || []).forEach(lead => {
-        if (!lead.nome) return;
-        const nome = lead.nome.trim().toLowerCase();
-        if (!nome.includes(termLower) || nomesVistos.has(nome)) return;
-        nomesVistos.add(nome);
-        resultados.push({ name: lead.nome, phone: lead.telefone || '' });
+        if (!lead.nome && !porNumero) return;
+        const nome = String(lead.nome || '').trim().toLowerCase();
+        if (!bate(lead.nome, lead.telefone)) return;
+        const k = chave(nome, lead.telefone);
+        if (nomesVistos.has(k)) return;
+        nomesVistos.add(k);
+        resultados.push({ name: lead.nome || ('Contato ' + (lead.telefone || '')), phone: lead.telefone || '' });
     });
+
+    // Conversas do WhatsApp já carregadas (pega contato que ainda não virou lead).
+    if (porNumero && typeof allChatsList !== 'undefined') {
+        (allChatsList || []).forEach(c => {
+            if (!c || !c.phone || !telefoneBateBusca(c.phone, digitos)) return;
+            const k = chave('', c.phone);
+            if (nomesVistos.has(k)) return;
+            nomesVistos.add(k);
+            resultados.push({ name: c.name || ('Contato ' + c.phone), phone: c.phone });
+        });
+    }
 
     // Na tela de Histórico, também busca nos agendamentos já carregados na página
     // (cobre pacientes que ainda não têm lead no Kanban).
     (window.historicoData || []).forEach(row => {
         if (!row.nome_paciente) return;
         const nome = row.nome_paciente.trim().toLowerCase();
-        if (!nome.includes(termLower) || nomesVistos.has(nome)) return;
-        nomesVistos.add(nome);
+        if (!bate(row.nome_paciente, row.telefone_paciente)) return;
+        const k = chave(nome, row.telefone_paciente);
+        if (nomesVistos.has(k)) return;
+        nomesVistos.add(k);
         resultados.push({ name: row.nome_paciente, phone: row.telefone_paciente || '' });
     });
 
     if (resultados.length === 0) {
-        dropdown.innerHTML = `<div style="padding: 0.8rem 1rem; color: var(--text-muted); font-size: 0.85rem; text-align: center;">Nenhum paciente encontrado.</div>`;
+        dropdown.innerHTML = `<div style="padding: 0.8rem 1rem; color: var(--text-muted); font-size: 0.85rem; text-align: center;">${porNumero ? 'Nenhum paciente com esse número.' : 'Nenhum paciente encontrado.'}</div>`;
     } else {
         dropdown.innerHTML = resultados.slice(0, 20).map(r => {
             const phoneDisplay = r.phone
