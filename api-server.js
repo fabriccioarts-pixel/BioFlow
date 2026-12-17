@@ -32,6 +32,7 @@ import { deveReativarPorTemplate } from './reativacao-template.js';
 import { formatoWhatsapp } from './formato-whatsapp.js';
 import { IDIOMA_RULE } from './ia-idioma.js';
 import { periodoDoDiaRule, deveFicarQuieta } from './ia-encerramento.js';
+import { paramsDoUso, resumirUso, SQL_CRIAR_IA_USO, SQL_SOMAR_IA_USO } from './ia-uso.js';
 import { montarPedidoEnquete, textoEnqueteHistorico, montarPedidoEvento, textoEventoHistorico } from './wa-interativo.js';
 import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
 import { separarEsperando, motivoIgnorarEsperando } from './conversas-esperando.js';
@@ -2710,6 +2711,7 @@ async function callGeminiWithAgendaTool(systemPrompt, contents, unidadeId) {
             body: JSON.stringify(b)
         });
         const j = await r.json();
+        await registrarUsoGemini('nati-agenda', j);
         if (!r.ok) throw new Error(j.error ? j.error.message : 'Erro desconhecido na API do Gemini');
         return j;
     };
@@ -3120,6 +3122,7 @@ async function callGeminiWithMediaTool(systemPrompt, contents) {
             body: JSON.stringify(b)
         });
         const j = await r.json();
+        await registrarUsoGemini('nati-midia', j);
         if (!r.ok) throw new Error(j.error ? j.error.message : 'Erro desconhecido na API do Gemini');
         return j;
     };
@@ -3279,16 +3282,29 @@ async function callGeminiForWhatsappReply(phone) {
     const valorRule = valorAntesDeAgendarRule({ temFerramentaPreco: precoAtivo, temFerramentaFoto: mediaEnabled, temFerramentaPix: pixAtivo });
     // DDD depois das regras de valor: vale sobre o "você é de Brasília ou região?" do contexto.
     const pixRule = pixAtivo ? whatsappAiPixRule({ sinalValor: CONSULTA_AVALIACAO.valor, abatimento: CONSULTA_AVALIACAO.abatimento }) : '';
-    const systemPrompt = context + nowContext + adContext + brainRule + behaviorRule + mediaRule + precoRule + pixRule + valorRule + regraDddParaIa(phone) + WHATSAPP_AI_ADIAMENTO_RULE + WHATSAPP_AI_RETORNO_RULE + WHATSAPP_AI_FORMAT_RULE
-        + WHATSAPP_AI_NAO_REPETIR_RULE + perguntaPendenteRule(historyMeta.rows) + retomadaRule(retomada)
-        // Abertura curta e preço em degraus (ver ia-abertura.js).
-        + PRECO_EM_DEGRAUS_RULE + LASER_DESCOBERTA_RULE + aberturaRule(!retomada && ehPrimeiraResposta(historyMeta.todas))
-        // Fatos: no fim, pra pesar mais que os exemplos do contexto (ver ia-fatos.js).
+    // ORDEM (17/12/2026): primeiro tudo que é IGUAL em toda conversa, depois o
+    // que muda (hora, anúncio, segundo cérebro, DDD, agendamento, retomada,
+    // abertura). O Gemini cobra menos pelo começo do prompt que se repete entre
+    // chamadas (cache); com a hora logo no começo, nada se repetia. A ordem
+    // relativa entre as regras é a mesma de antes: só as partes que variam
+    // foram pro fim (onde também pesam mais, o que elas já pediam).
+    const regrasFixas = context + behaviorRule + mediaRule + precoRule + pixRule + valorRule
+        + WHATSAPP_AI_ADIAMENTO_RULE + WHATSAPP_AI_RETORNO_RULE + WHATSAPP_AI_FORMAT_RULE + WHATSAPP_AI_NAO_REPETIR_RULE
+        // Preço em degraus e laser (ver ia-abertura.js).
+        + PRECO_EM_DEGRAUS_RULE + LASER_DESCOBERTA_RULE
+        // Fatos: depois do contexto, pra pesar mais que os exemplos dele (ver ia-fatos.js).
         + WHATSAPP_AI_FATOS_RULE + IDIOMA_RULE
         + (agendaAtiva ? WHATSAPP_AI_HORARIOS_RULE : '')
-        + (agendarAtivo ? WHATSAPP_AI_AGENDAR_RULE + WHATSAPP_AI_TAXA_RESERVA_RULE + (marcaSozinha ? '' : WHATSAPP_AI_COMBINAR_RULE) + jaAgendado.texto : '')
-        // Laser: valor já com horário (ver ia-abertura.js); depois da AGENDA pra valer sobre a pergunta do período.
+        + (agendarAtivo ? WHATSAPP_AI_AGENDAR_RULE + WHATSAPP_AI_TAXA_RESERVA_RULE + (marcaSozinha ? '' : WHATSAPP_AI_COMBINAR_RULE) : '')
+        // Laser: valor já com horário; depois da AGENDA pra valer sobre a pergunta do período.
         + laserFechamentoRule(agendaAtiva);
+    const destaConversa = nowContext + adContext + brainRule
+        // DDD depois das regras de valor: vale sobre o "você é de Brasília ou região?" do contexto.
+        + regraDddParaIa(phone)
+        + (agendarAtivo ? jaAgendado.texto : '')
+        + perguntaPendenteRule(historyMeta.rows) + retomadaRule(retomada)
+        + aberturaRule(!retomada && ehPrimeiraResposta(historyMeta.todas));
+    const systemPrompt = regrasFixas + destaConversa;
 
     const body = {
         systemInstruction: { parts: [{ text: systemPrompt }] },
@@ -3311,6 +3327,7 @@ async function callGeminiForWhatsappReply(phone) {
             body: JSON.stringify(b)
         });
         const j = await r.json();
+        await registrarUsoGemini('nati', j);
         if (!r.ok) throw new Error(j.error ? j.error.message : 'Erro desconhecido na API do Gemini');
         return j;
     };
@@ -3780,7 +3797,7 @@ app.post('/api/brain/assistant', async (req, res) => {
         res.set('Cache-Control', 'no-store');
         const reader = r.body.getReader();
         const decoder = new TextDecoder();
-        let buf = '', fim = null;
+        let buf = '', fim = null, comUso = null;
         for (;;) {
             const { done, value } = await reader.read();
             if (done) break;
@@ -3790,6 +3807,7 @@ app.post('/api/brain/assistant', async (req, res) => {
             for (const l of linhas) {
                 if (!l.startsWith('data: ')) continue;
                 let ev; try { ev = JSON.parse(l.slice(6)); } catch (e) { continue; }
+                if (ev.usageMetadata) comUso = ev;
                 const cand = ev.candidates && ev.candidates[0];
                 const t = ((cand && cand.content && cand.content.parts) || []).filter(p => !p.thought).map(p => p.text || '').join('');
                 if (t) res.write(t);
@@ -3798,6 +3816,7 @@ app.post('/api/brain/assistant', async (req, res) => {
         }
         if (fim === 'MAX_TOKENS') res.write('\n\n[resposta cortada por limite de tamanho]');
         res.end();
+        await registrarUsoGemini('assistente', comUso);
     } catch (e) {
         console.error('brain assistant:', e.message);
         if (!res.headersSent) res.status(502).json({ error: 'Falha ao falar com a IA.' });
@@ -3886,7 +3905,20 @@ async function copilotTranscript(phone, limit = 20) {
 
 // cru: devolve o texto como veio. Obrigatório pra quem espera JSON — o
 // normalizeAiReply transforma array em texto de balões e estraga a leitura.
-async function callGeminiCopilot(systemPrompt, userText, { cru = false, maxTokens = 2048 } = {}) {
+// Consumo do Gemini por origem (ver ia-uso.js). Nunca derruba a chamada: se o
+// banco falhar, só loga.
+let _iaUsoPronto = null;
+async function registrarUsoGemini(origem, resposta) {
+    try {
+        const p = paramsDoUso(origem, resposta);
+        if (!p) return;
+        if (!_iaUsoPronto) _iaUsoPronto = queryD1(SQL_CRIAR_IA_USO).catch(e => { _iaUsoPronto = null; throw e; });
+        await _iaUsoPronto;
+        await queryD1(SQL_SOMAR_IA_USO, p);
+    } catch (e) { console.error('ia_uso: não registrou:', e.message); }
+}
+
+async function callGeminiCopilot(systemPrompt, userText, { cru = false, maxTokens = 2048, origem = 'copiloto' } = {}) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) throw new Error('GEMINI_API_KEY não configurada no servidor.');
     const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${COPILOT_MODEL}:generateContent`, {
@@ -3906,6 +3938,7 @@ async function callGeminiCopilot(systemPrompt, userText, { cru = false, maxToken
         })
     });
     const json = await response.json();
+    await registrarUsoGemini(origem, json);
     if (!response.ok) throw new Error(json.error ? json.error.message : 'Erro na API do Gemini');
     const candidate = json.candidates?.[0];
     const text = (candidate?.content?.parts?.map(p => p.text).join('') || '').trim();
@@ -3945,7 +3978,7 @@ app.post('/api/leads/:id/sugerir-proxima-acao', async (req, res) => {
         const perfil = await queryD1('SELECT resumo, situacao FROM lead_perfil_ia WHERE lead_id = ?', [lead.id]).then(r => r && r[0]).catch(() => null);
         const hoje = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
         const { sistema, usuario } = proxMontarPrompt({ lead, etapaNome: PERFIL_ETAPA_NOME[lead.column_id], perfil, conversa, hoje });
-        const sugestao = proxValidarSugestao(lerJsonDaIa(await callGeminiCopilot(sistema, usuario, { cru: true, maxTokens: 2048 })));
+        const sugestao = proxValidarSugestao(lerJsonDaIa(await callGeminiCopilot(sistema, usuario, { cru: true, maxTokens: 2048, origem: 'proxima-acao' })));
         res.json(sugestao);
     } catch (e) {
         console.error('sugerir-proxima-acao:', e.message);
@@ -3964,7 +3997,7 @@ app.post('/api/copilot/summarize', async (req, res) => {
         const sys = `${contexto}
 
 Você é um assistente interno de CRM de uma clínica. NÃO fala com o paciente — só ajuda o atendente humano. A partir do histórico abaixo, escreva um briefing curto (no máximo 3 linhas, em português) dizendo: o que o paciente quer, em que ponto a conversa está, e qual a pendência / próximo passo do atendente. Sem saudação, sem despedida, direto ao ponto.`;
-        const summary = await callGeminiCopilot(sys, `Histórico:\n${transcript}`);
+        const summary = await callGeminiCopilot(sys, `Histórico:\n${transcript}`, { origem: 'copiloto-resumo' });
         res.json({ summary: summary || 'Não consegui resumir.' });
     } catch (e) {
         console.error('copilot/summarize:', e.message);
@@ -3997,7 +4030,8 @@ BASE DE CONHECIMENTO DA CLÍNICA (trechos do Segundo Cérebro; use só como refe
 ${trechos}` : ''}`;
         const text = await callGeminiCopilot(
             sys,
-            `Conversa até aqui:\n${transcript || '(sem histórico)'}\n\n${instruction ? `O atendente quer dizer: "${instruction}"` : 'O atendente não disse o que quer: escreva o melhor próximo passo seguindo o método de venda.'}\n\nEscreva a mensagem:`
+            `Conversa até aqui:\n${transcript || '(sem histórico)'}\n\n${instruction ? `O atendente quer dizer: "${instruction}"` : 'O atendente não disse o que quer: escreva o melhor próximo passo seguindo o método de venda.'}\n\nEscreva a mensagem:`,
+            { origem: 'copiloto-rascunho' }
         );
         res.json({ text: text || '' });
     } catch (e) {
@@ -4725,6 +4759,7 @@ async function generateRetomadaText(phone, rule) {
         body: JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt }] }, contents: history })
     });
     const j = await r.json();
+    await registrarUsoGemini('retomada', j);
     if (!r.ok) throw new Error(j.error ? j.error.message : 'Erro desconhecido na API do Gemini');
     const text = normalizeAiReply((j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').trim());
     return (!text || isQualifiedSilenceToken(text)) ? '' : text;
@@ -7577,6 +7612,20 @@ app.put('/api/settings/orcamento-empresa', async (req, res) => {
 // a regra crítica de silêncio (WHATSAPP_AI_SILENCE_RULE) NÃO é editável por
 // aqui, é sempre anexada pelo backend, pra ninguém quebrar o mecanismo de
 // handoff sem querer ao editar o texto.
+// Consumo do Gemini por origem nos últimos N dias (ver ia-uso.js).
+app.get('/api/ia-uso', async (req, res) => {
+    if (!req.user || req.user.role !== 'admin') return res.status(403).json({ error: 'Só administradores.' });
+    const dias = Math.min(Math.max(parseInt(req.query.dias, 10) || 7, 1), 90);
+    try {
+        await queryD1(SQL_CRIAR_IA_USO);
+        const desde = new Date(Date.now() - 3 * 3600000 - (dias - 1) * 86400000).toISOString().slice(0, 10);
+        const linhas = await queryD1('SELECT dia, origem, chamadas, entrada, cache, saida, pensando FROM ia_uso WHERE dia >= ? ORDER BY dia DESC, entrada DESC', [desde]);
+        res.json({ desde, dias, ...resumirUso(linhas || []), por_dia: linhas || [] });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
 app.get('/api/settings/whatsapp-ai-context', async (req, res) => {
     try {
         const context = await getWhatsappAiContext();
@@ -11693,7 +11742,7 @@ Responda APENAS com um JSON, sem texto antes ou depois, neste formato:
 - nascimento: AAAA-MM-DD (converta "15/07/94" para "1994-07-15").
 - telefone: só dígitos, com DDD.
 - Se um dado não aparecer claramente, deixe "". Nunca invente.`;
-        const texto = await callGeminiCopilot(sys, `Conversa:\n${conversa.slice(-12000)}`);
+        const texto = await callGeminiCopilot(sys, `Conversa:\n${conversa.slice(-12000)}`, { origem: 'extrair-dados' });
         const m = String(texto || '').match(/\{[\s\S]*\}/);
         let bruto = {};
         try { bruto = m ? JSON.parse(m[0]) : {}; } catch (e) { bruto = {}; }
@@ -14395,6 +14444,7 @@ ${conversa}`;
             body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }] })
         });
         const j = await r.json();
+        await registrarUsoGemini('followup-checagem', j);
         if (!r.ok) throw new Error(j.error ? j.error.message : 'Gemini');
         const out = (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').trim();
         const m = out.match(/^ENCERRADA\s*:?\s*(.*)$/im);
@@ -14595,6 +14645,7 @@ async function retornoPorReacao(leadId, phone, quotedId) {
         }),
     });
     const j = await r.json().catch(() => ({}));
+    await registrarUsoGemini('retorno-reacao', j);
     let args = null;
     try { args = JSON.parse((j.candidates?.[0]?.content?.parts || []).map(x => x.text || '').join('')); } catch (e) {}
     if (!args || !args.data || !args.mensagem) { console.warn('retorno por reação: a IA não devolveu a data'); return; }
@@ -14804,6 +14855,7 @@ async function followupTextoDaNati(lead, phone, passoIdx, total) {
                 }),
             });
             const j = await r.json().catch(() => ({}));
+            await registrarUsoGemini('followup', j);
             // Limite de uso ou instabilidade do Gemini: tenta de novo uma vez.
             if (!r.ok && tentativa === 1 && [429, 500, 502, 503, 504].includes(r.status)) {
                 await new Promise(res => setTimeout(res, 2500));
@@ -16330,7 +16382,7 @@ Seja RIGOROSO: se a conversa já foi bem encaminhada, se o lead só agradeceu/de
 
     let veredito = [];
     try {
-        veredito = lerJsonDaIa(await callGeminiCopilot(sys, userText, { cru: true, maxTokens: 8192 }), 'array');
+        veredito = lerJsonDaIa(await callGeminiCopilot(sys, userText, { cru: true, maxTokens: 8192, origem: 'detector-oportunidades' }), 'array');
     } catch (e) {
         console.error('opps: leitura da IA falhou:', e.message);
         dbg.erro = e.message;
@@ -16501,7 +16553,7 @@ Regras: cada item das listas em no máximo 1 linha direta; no máximo 5 itens po
 
     let digest = null;
     try {
-        digest = lerJsonDaIa(await callGeminiCopilot(sys, userText, { cru: true, maxTokens: 8192 }));
+        digest = lerJsonDaIa(await callGeminiCopilot(sys, userText, { cru: true, maxTokens: 8192, origem: 'insights' }));
     } catch (e) {
         console.error('ai-insights: geração do digest falhou:', e.message);
         return dbg; // já registrado acima: tenta de novo em 1h
@@ -16652,7 +16704,7 @@ Se a pergunta pedir algo que não está nos dados acima, diga isso claramente em
         const userText = historico.map(h => `${h.role === 'user' ? 'Atendente' : 'Você'}: ${h.text}`).join('\n')
             + (historico.length ? '\n' : '') + `Atendente: ${pergunta}`;
 
-        const resposta = await callGeminiCopilot(sys, userText);
+        const resposta = await callGeminiCopilot(sys, userText, { origem: 'pergunte-a-ia' });
         res.json({ resposta: resposta || 'Não consegui gerar uma resposta agora.' });
     } catch (e) {
         console.error('ai-agent/ask:', e.message);
@@ -16864,6 +16916,7 @@ async function rodarAgenteGestor({ conversaId, agente, historico, usuario }) {
             })
         });
         const j = await r.json();
+        await registrarUsoGemini('agente-gestor', j);
         if (!r.ok) throw new Error(j.error ? j.error.message : 'Erro na API do Gemini');
         const parts = j.candidates?.[0]?.content?.parts || [];
         const chamadas = parts.filter(p => p.functionCall);
@@ -17242,6 +17295,7 @@ async function perfilChamarIA(sistema, usuario) {
             }),
         });
         const j = await r.json().catch(() => ({}));
+        await registrarUsoGemini('perfil', j);
         if (!r.ok) {
             const e = new Error((j.error && j.error.message) || ('Gemini ' + r.status));
             // Cota/instabilidade: para o lote e tenta no próximo tick sem marcar nada.
@@ -18223,6 +18277,7 @@ async function hojeGeminiJSON(systemPrompt, userText) {
         })
     });
     const json = await r.json();
+    await registrarUsoGemini('resumo-hoje', json);
     if (!r.ok) throw new Error(json.error ? json.error.message : 'Erro na API do Gemini');
     const texto = (json.candidates?.[0]?.content?.parts?.map(p => p.text).join('') || '').trim();
     const inicio = texto.indexOf('{'), fim = texto.lastIndexOf('}');
