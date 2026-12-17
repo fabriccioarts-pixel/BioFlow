@@ -11225,13 +11225,17 @@ let _lppOportunidades = [];
 async function lppCarregarOportunidades(leadId) {
     const box = document.getElementById('lpp-oportunidade');
     if (!box) return;
-    box.innerHTML = '<div class="lpp-ia-vazio">Carregando…</div>';
+    const secaoOport = document.getElementById('lpp-oport-section');
+    if (secaoOport) secaoOport.hidden = true;
+    box.innerHTML = '';
     try {
         const r = await fetch(`/api/leads/${encodeURIComponent(leadId)}/oportunidades`);
         const { oportunidades = [] } = await r.json();
         if (_lppCurrentLeadId !== leadId) return;
         _lppOportunidades = oportunidades;
-        if (!oportunidades.length) { box.innerHTML = '<div class="lpp-ia-vazio">Ninguém passou valor nessa conversa ainda.</div>'; return; }
+        const secao = document.getElementById('lpp-oport-section');
+        if (secao) secao.hidden = !oportunidades.length;
+        if (!oportunidades.length) { box.innerHTML = ''; return; }
         const lead = leads.find(l => l.id === leadId) || {};
         const col = lead.column;
         const sit = col === 'col-agendado' || col === 'col-ganho' ? 'ganha' : col === 'col-perdido' || col === 'col-arquivo' ? 'parada' : 'aberta';
@@ -11279,8 +11283,9 @@ async function lppCarregarPerfilConversa(leadId, reler = false) {
         const r = await fetch(`/api/perfil-leads/lead/${encodeURIComponent(leadId)}`);
         const { perfil: p } = await r.json();
         if (_lppCurrentLeadId !== leadId) return;
-        const botao = `<button class="lpp-ia-reler" onclick="lppCarregarPerfilConversa('${String(leadId).replace(/'/g, "\\'")}', true)"><i class="fa-solid fa-rotate"></i> Ler a conversa de novo</button>`;
-        if (!p) { box.innerHTML = `<div class="lpp-ia-vazio">A IA ainda não leu a conversa desse lead.</div>${botao}`; return; }
+        const relerSlot = document.getElementById('lpp-perfil-reler');
+        if (relerSlot) relerSlot.innerHTML = `<button type="button" class="lpp-reler-mini" title="Ler a conversa de novo" aria-label="Ler a conversa de novo" onclick="lppCarregarPerfilConversa('${String(leadId).replace(/'/g, "\\'")}', true)"><i class="fa-solid fa-rotate"></i></button>`;
+        if (!p) { box.innerHTML = `<div class="lpp-ia-vazio">A IA ainda não leu a conversa desse lead.</div>`; return; }
         const cor = LPP_SITUACAO_COR[p.situacao] || 'var(--text-muted)';
         box.innerHTML = `
             <div class="lpp-ia-linha">
@@ -11289,8 +11294,7 @@ async function lppCarregarPerfilConversa(leadId, reler = false) {
             </div>
             ${(p.outros_interesses || []).length ? `<div class="lpp-ia-outros">Também perguntou: ${p.outros_interesses.map(escapeHtml).join(', ')}</div>` : ''}
             ${p.resumo ? `<p class="lpp-ia-resumo">${escapeHtml(p.resumo)}</p>` : ''}
-            ${(p.perguntas || []).length ? `<div class="lpp-ia-rotulo">Dúvidas que ele teve</div><ul class="lpp-ia-perguntas">${p.perguntas.map(q => `<li>${escapeHtml(q.texto || q)}${q.duvida ? ` <span>${escapeHtml(LPP_DUVIDAS[q.duvida] || '')}</span>` : ''}</li>`).join('')}</ul>` : ''}
-            ${botao}`;
+            ${(p.perguntas || []).length ? `<div class="lpp-duvidas">${p.perguntas.map(q => `<span class="lpp-duvida" title="${escapeHtml(LPP_DUVIDAS[q.duvida] || 'Dúvida')}"><i class="fa-regular fa-circle-question"></i> ${escapeHtml(q.texto || q)}</span>`).join('')}</div>` : ''}`;
     } catch (e) {
         box.innerHTML = `<div class="lpp-ia-vazio">Não deu para carregar agora.</div>`;
     }
@@ -11380,11 +11384,9 @@ async function openLeadProfile(leadId) {
                 ${!adAttr.ad ? `<div class="lpp-ad-attr-sub">${adAttr.sourceType === 'post' ? 'Veio de um post impulsionado.' : 'Anúncio ainda não sincronizado do Meta Ads — campanha e conjunto aparecem depois do próximo sync.'}</div>` : ''}
             </div>
         </div>` : '';
+    const origemSecao = document.getElementById('lpp-origem-section');
+    if (origemSecao) origemSecao.hidden = !(adAttrHtml || clickId);
     origemEl.innerHTML = `
-        <span class="lpp-origem-badge ${isMeta ? 'lpp-origem-meta' : 'lpp-origem-organic'}">
-            <i class="fa-${isMeta ? 'brands fa-meta' : 'solid fa-seedling'}"></i>
-            ${escapeHtml(lead.origem || 'Orgânico')}
-        </span>
         ${adAttrHtml}
         ${clickId ? `<div style="margin-top:0.6rem;">
             <div style="font-size:0.72rem;color:var(--text-muted);margin-bottom:0.3rem;">${clickLabel}</div>
@@ -11402,28 +11404,20 @@ async function openLeadProfile(leadId) {
     const createdDate = lppFormatDate(lead.created_at);
     const owner = lead.owner_id;
 
-    let bdayHtml = '';
-    if (bday) {
-        bdayHtml = `
-        <div class="lpp-row">
-            <i class="fa-solid fa-cake-candles"></i>
-            <div>
-                <div><span class="lpp-row-label">Nascimento</span> <span class="lpp-row-value">${bday.date} &middot; ${bday.age} anos</span></div>
-                ${bday.daysUntil <= 30 ? `<div class="lpp-birthday-alert"><i class="fa-solid fa-party-horn"></i> Aniversário em ${bday.daysUntil} dia${bday.daysUntil !== 1 ? 's' : ''}!</div>` :
-                  `<div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.2rem;">Próximo aniversário em ${bday.daysUntil} dias</div>`}
-            </div>
-        </div>`;
-    }
-
-    infoEl.innerHTML = `
-        ${createdDate ? `<div class="lpp-row"><i class="fa-solid fa-calendar-plus"></i><span class="lpp-row-label">Criado em</span><span class="lpp-row-value">${createdDate}</span></div>` : ''}
-        ${relTime ? `<div class="lpp-row"><i class="fa-solid fa-clock"></i><span class="lpp-row-label">Último contato</span><span class="lpp-row-value">${relTime}</span></div>` : ''}
-        ${owner ? `<div class="lpp-row"><i class="fa-solid fa-user-tie"></i><span class="lpp-row-label">Responsável</span><span class="lpp-row-value">${owner}</span></div>` : ''}
-        <div class="lpp-row" id="lpp-last-agent-row"><i class="fa-solid fa-headset"></i><span class="lpp-row-label">Último a responder</span><span class="lpp-row-value" id="lpp-last-agent-value">—</span></div>
-        <div class="lpp-row" id="lpp-followup-row" style="display:none;"><i class="fa-solid fa-clock-rotate-left"></i><span class="lpp-row-label">Follow-up</span><span class="lpp-row-value" id="lpp-followup-value">—</span></div>
-        ${lead.valor_recebido ? `<div class="lpp-row"><i class="fa-solid fa-money-bill-wave"></i><span class="lpp-row-label">Valor recebido</span><span class="lpp-row-value" style="color:var(--accent-success);font-weight:700;">${lppFormatMoney(lead.valor_recebido)}</span></div>` : ''}
-        ${bdayHtml}
-    `;
+    // Faixa de resumo: um item por informação, rótulo no tooltip.
+    const item = (icon, titulo, valor, extra = '') => `<span class="lpp-resumo-item"${extra} title="${escapeHtml(titulo)}"><i class="${icon}"></i> ${valor}</span>`;
+    const origemTxt = lead.origem || 'Orgânico';
+    const bdayTxt = bday ? `${bday.age} anos · ${bday.daysUntil === 0 ? '<b class="lpp-resumo-destaque">aniversário hoje</b>' : bday.daysUntil <= 30 ? `<b class="lpp-resumo-destaque">aniversário em ${bday.daysUntil} dia${bday.daysUntil !== 1 ? 's' : ''}</b>` : `aniversário em ${bday.daysUntil} dias`}` : '';
+    infoEl.innerHTML = [
+        item(`fa-${isMeta ? 'brands fa-meta' : 'solid fa-seedling'}`, 'Origem', `<span class="lpp-resumo-valor lpp-resumo-origem">${escapeHtml(origemTxt)}</span>`),
+        owner ? item('fa-solid fa-user-tie', 'Responsável', `<span class="lpp-resumo-valor">${escapeHtml(resolveDisplayName ? resolveDisplayName(owner) : owner)}</span>`) : '',
+        relTime ? item('fa-solid fa-clock', 'Último contato', `contato <span class="lpp-resumo-valor">${relTime}</span>`) : '',
+        item('fa-solid fa-headset', 'Último a responder', `<span class="lpp-resumo-valor" id="lpp-last-agent-value">—</span>`, ' id="lpp-last-agent-row"'),
+        item('fa-solid fa-clock-rotate-left', 'Follow-up', `<span class="lpp-resumo-valor" id="lpp-followup-value">—</span>`, ' id="lpp-followup-row" style="display:none;"'),
+        lead.valor_recebido ? item('fa-solid fa-money-bill-wave', 'Valor recebido', `<span class="lpp-resumo-valor" style="color:var(--accent-success);">${lppFormatMoney(lead.valor_recebido)}</span>`) : '',
+        bday ? item('fa-solid fa-cake-candles', `Nascimento: ${bday.date}`, bdayTxt) : '',
+        createdDate ? item('fa-solid fa-calendar-plus', 'Criado em', `desde <span class="lpp-resumo-valor">${createdDate}</span>`) : '',
+    ].filter(Boolean).join('');
 
     // Follow-up automático em andamento pra esse lead (async).
     (async () => {
