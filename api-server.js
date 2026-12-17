@@ -2202,6 +2202,7 @@ async function natiMarcaSozinha() {
     } catch (e) { return false; }
 }
 
+const NATI_HISTORICO_MSGS = 20;              // mensagens da conversa que a Nati recebe
 const AI_MAX_IMAGES = 2;                       // quantas imagens recentes o agente enxerga
 const AI_MAX_AUDIOS = 1;                       // só a nota de voz mais recente — custa mais token
 const AI_IMG_MAX_BYTES = 5 * 1024 * 1024;
@@ -3322,7 +3323,9 @@ async function callGeminiForWhatsappReply(phone) {
     const historyMeta = {};
     // 40 mensagens: com 12, a Nati pediu de novo o nome que a paciente tinha mandado 16
     // mensagens antes (14/12/2026). Mesma janela que a marcação confere.
-    const history = await getWhatsappAiHistory(phone, 40, historyMeta, 12);
+    // ECONOMIA (17/12/2026): 20 mensagens em vez de 40. O que é mais antigo já
+    // está resumido no perfil do lead e nos fatos da conversa.
+    const history = await getWhatsappAiHistory(phone, NATI_HISTORICO_MSGS, historyMeta, 12);
     // Paciente que volta depois de dias/meses: marca a pausa, senão a IA responde
     // à objeção antiga ("deixa pra depois") como se fosse da mensagem anterior.
     const retomada = retomadaDaConversa(historyMeta.todas);
@@ -3952,6 +3955,12 @@ function brainConsultaDoHistorico(history, extra = '') {
 // mensagem sozinho e não encosta no fluxo do agente automático (webhook).
 // ============================================================================
 const COPILOT_MODEL = 'gemini-3.6-flash';
+// ECONOMIA (17/12/2026): tarefas de fundo que só leem e classificam (perfil do
+// lead, próxima ação, resumo do dia, detector, insights, checagem do
+// follow-up) usam o Flash-Lite: US$ 0,30/M tokens de entrada contra 0,75 do
+// 3.6 Flash (que vai a 1,50 em 01/01/2027). Quem fala com o paciente (Nati,
+// follow-up, retomada, rascunho) continua no modelo de cima.
+const MODELO_FUNDO = 'gemini-3.5-flash-lite';
 const copilotLastCall = new Map(); // username -> timestamp (anti-spam simples)
 
 function copilotRedact(text) {
@@ -3985,10 +3994,10 @@ async function registrarUsoGemini(origem, resposta) {
     } catch (e) { console.error('ia_uso: não registrou:', e.message); }
 }
 
-async function callGeminiCopilot(systemPrompt, userText, { cru = false, maxTokens = 2048, origem = 'copiloto' } = {}) {
+async function callGeminiCopilot(systemPrompt, userText, { cru = false, maxTokens = 2048, origem = 'copiloto', modelo = COPILOT_MODEL } = {}) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) throw new Error('GEMINI_API_KEY não configurada no servidor.');
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${COPILOT_MODEL}:generateContent`, {
+    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
         body: JSON.stringify({
@@ -4045,7 +4054,7 @@ app.post('/api/leads/:id/sugerir-proxima-acao', async (req, res) => {
         const perfil = await queryD1('SELECT resumo, situacao FROM lead_perfil_ia WHERE lead_id = ?', [lead.id]).then(r => r && r[0]).catch(() => null);
         const hoje = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
         const { sistema, usuario } = proxMontarPrompt({ lead, etapaNome: PERFIL_ETAPA_NOME[lead.column_id], perfil, conversa, hoje });
-        const sugestao = proxValidarSugestao(lerJsonDaIa(await callGeminiCopilot(sistema, usuario, { cru: true, maxTokens: 2048, origem: 'proxima-acao' })));
+        const sugestao = proxValidarSugestao(lerJsonDaIa(await callGeminiCopilot(sistema, usuario, { cru: true, maxTokens: 2048, origem: 'proxima-acao', modelo: MODELO_FUNDO })));
         res.json(sugestao);
     } catch (e) {
         console.error('sugerir-proxima-acao:', e.message);
@@ -14505,7 +14514,7 @@ Responda numa única linha, exatamente "ENCERRADA: <motivo em até 8 palavras>" 
 
 CONVERSA:
 ${conversa}`;
-        const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent', {
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODELO_FUNDO}:generateContent`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
             body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }] })
@@ -16449,7 +16458,7 @@ Seja RIGOROSO: se a conversa já foi bem encaminhada, se o lead só agradeceu/de
 
     let veredito = [];
     try {
-        veredito = lerJsonDaIa(await callGeminiCopilot(sys, userText, { cru: true, maxTokens: 8192, origem: 'detector-oportunidades' }), 'array');
+        veredito = lerJsonDaIa(await callGeminiCopilot(sys, userText, { cru: true, maxTokens: 8192, origem: 'detector-oportunidades', modelo: MODELO_FUNDO }), 'array');
     } catch (e) {
         console.error('opps: leitura da IA falhou:', e.message);
         dbg.erro = e.message;
@@ -16620,7 +16629,7 @@ Regras: cada item das listas em no máximo 1 linha direta; no máximo 5 itens po
 
     let digest = null;
     try {
-        digest = lerJsonDaIa(await callGeminiCopilot(sys, userText, { cru: true, maxTokens: 8192, origem: 'insights' }));
+        digest = lerJsonDaIa(await callGeminiCopilot(sys, userText, { cru: true, maxTokens: 8192, origem: 'insights', modelo: MODELO_FUNDO }));
     } catch (e) {
         console.error('ai-insights: geração do digest falhou:', e.message);
         return dbg; // já registrado acima: tenta de novo em 1h
@@ -17352,7 +17361,7 @@ async function perfilChamarIA(sistema, usuario) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 40000);
     try {
-        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${COPILOT_MODEL}:generateContent`, {
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODELO_FUNDO}:generateContent`, {
             method: 'POST', signal: ctrl.signal,
             headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
             body: JSON.stringify({
@@ -17457,8 +17466,13 @@ async function perfilGetConfig() {
 
 const PERFIL_SELECT = `SELECT l.id, l.nome, l.telefone, l.origem, l.column_id, l.tags, l.orcamento, l.notas, l.last_msg_at, p.msgs_ate, p.situacao
     FROM leads l LEFT JOIN lead_perfil_ia p ON p.lead_id = l.id`;
+// ECONOMIA (17/12/2026): lead novo é lido logo; depois, a mesma conversa só é
+// relida se a última leitura tem 4 h ou mais (antes relia a cada pausa de 10
+// min do papo, várias vezes por dia por lead). O botão "Reler" continua na hora.
+const PERFIL_RELER_HORAS = 4;
 const PERFIL_PENDENTE = `l.telefone IS NOT NULL AND l.telefone != '' AND l.last_msg_at IS NOT NULL
-    AND (p.lead_id IS NULL OR p.msgs_ate IS NULL OR p.msgs_ate < l.last_msg_at)`;
+    AND (p.lead_id IS NULL OR p.msgs_ate IS NULL
+        OR (p.msgs_ate < l.last_msg_at AND (p.updated_at IS NULL OR p.updated_at <= datetime('now', '-${PERFIL_RELER_HORAS} hours'))))`;
 
 async function perfilLeadTick() {
     const cfg = await perfilGetConfig();
@@ -17480,7 +17494,7 @@ async function perfilLeadTick() {
             // Erro que não é de cota (resposta estranha etc.): marca como lido até aqui
             // pra não travar a fila; volta a ler quando chegar mensagem nova.
             console.error('perfil do lead', lead.id, e.message);
-            try { await queryD1('INSERT INTO lead_perfil_ia (lead_id, telefone, msgs_ate, updated_at) VALUES (?, ?, ?, datetime(\'now\')) ON CONFLICT(lead_id) DO UPDATE SET msgs_ate = excluded.msgs_ate', [lead.id, lead.telefone || '', lead.last_msg_at]); } catch (e2) { /* segue */ }
+            try { await queryD1('INSERT INTO lead_perfil_ia (lead_id, telefone, msgs_ate, updated_at) VALUES (?, ?, ?, datetime(\'now\')) ON CONFLICT(lead_id) DO UPDATE SET msgs_ate = excluded.msgs_ate, updated_at = excluded.updated_at', [lead.id, lead.telefone || '', lead.last_msg_at]); } catch (e2) { /* segue */ }
         }
     }));
     return { lidos: ia, sem_ia: semIa, erros, parou };
@@ -18334,7 +18348,7 @@ async function hojeRecebidoMes(dia) {
 async function hojeGeminiJSON(systemPrompt, userText) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) throw new Error('GEMINI_API_KEY não configurada no servidor.');
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${COPILOT_MODEL}:generateContent`, {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODELO_FUNDO}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
         body: JSON.stringify({
