@@ -10204,6 +10204,7 @@ async function openWhatsappAiSettingsModal() {
         console.error('Erro ao buscar configuração da IA:', e);
     }
     document.getElementById('modalWhatsappAiSettings').classList.add('active');
+    if (typeof iafCarregar === 'function') iafCarregar();
 }
 
 async function saveWhatsappAiSettings() {

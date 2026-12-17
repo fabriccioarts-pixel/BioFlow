@@ -33,6 +33,7 @@ import { formatoWhatsapp } from './formato-whatsapp.js';
 import { IDIOMA_RULE } from './ia-idioma.js';
 import { periodoDoDiaRule, deveFicarQuieta } from './ia-encerramento.js';
 import { paramsDoUso, resumirUso, SQL_CRIAR_IA_USO, SQL_SOMAR_IA_USO } from './ia-uso.js';
+import { IA_FUNCOES, funcaoPorId, estaLigada, comAtivo } from './ia-funcoes.js';
 import { SQL_CRIAR_FIGURINHAS, SQL_GUARDAR_FIGURINHA, pareceFigurinha, listaDoPainel, ehFigurinhaMsg, FIGURINHA_ROTULO_IA } from './figurinhas.js';
 import { montarPedidoEnquete, textoEnqueteHistorico, montarPedidoEvento, textoEventoHistorico } from './wa-interativo.js';
 import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
@@ -7688,6 +7689,28 @@ app.put('/api/settings/orcamento-empresa', async (req, res) => {
 // a regra crítica de silêncio (WHATSAPP_AI_SILENCE_RULE) NÃO é editável por
 // aqui, é sempre anexada pelo backend, pra ninguém quebrar o mecanismo de
 // handoff sem querer ao editar o texto.
+// Interruptores das funções automáticas de IA (ver ia-funcoes.js). Cada um
+// grava no "ativo" da config que a própria função já lê.
+app.get('/api/ia-funcoes', async (req, res) => {
+    try {
+        const chaves = IA_FUNCOES.map(f => f.chave);
+        const rows = await queryD1(`SELECT key, value FROM crm_settings WHERE key IN (${chaves.map(() => '?').join(',')})`, chaves);
+        const por = new Map((rows || []).map(r => [r.key, r.value]));
+        res.json({ funcoes: IA_FUNCOES.map(f => ({ id: f.id, nome: f.nome, descricao: f.descricao, ligada: estaLigada(f, por.get(f.chave)) })) });
+    } catch (e) { console.error('ia-funcoes:', e); res.status(500).json({ error: 'Erro ao ler as funções.' }); }
+});
+app.put('/api/ia-funcoes/:id', async (req, res) => {
+    if (!req.user || req.user.role !== 'admin') return res.status(403).json({ error: 'Só administradores podem ligar ou desligar funções.' });
+    const f = funcaoPorId(req.params.id);
+    if (!f) return res.status(404).json({ error: 'Função desconhecida.' });
+    try {
+        const r = await queryD1('SELECT value FROM crm_settings WHERE key = ?', [f.chave]);
+        const valor = comAtivo(r && r[0] ? r[0].value : null, !!(req.body && req.body.ligada));
+        await queryD1('INSERT INTO crm_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [f.chave, valor]);
+        res.json({ id: f.id, ligada: estaLigada(f, valor) });
+    } catch (e) { console.error('ia-funcoes:', e); res.status(500).json({ error: 'Erro ao salvar.' }); }
+});
+
 // Consumo do Gemini por origem nos últimos N dias (ver ia-uso.js).
 app.get('/api/ia-uso', async (req, res) => {
     if (!req.user || req.user.role !== 'admin') return res.status(403).json({ error: 'Só administradores.' });
@@ -18406,7 +18429,8 @@ async function hojeGerarResumo(origem) {
     };
 
     let ia = null, erroIa = null;
-    try {
+    if (!(await hojeIaLigada())) erroIa = 'desligado';
+    else try {
         const diaSemana = new Date(`${dia}T12:00:00Z`).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
         ia = await hojeGeminiJSON(HOJE_PROMPT, `Hoje é ${diaSemana}.\nDados do dia (JSON):\n${JSON.stringify(dados)}\n\nPrioridades que o briefing do gestor já apontou:\n${briefing ? briefing.prioridades.slice(0, 6).join('\n') : '(sem briefing)'}`);
     } catch (e) { erroIa = e.message; console.error('[hoje] Gemini:', e.message); }
@@ -18415,6 +18439,14 @@ async function hojeGerarResumo(origem) {
     const registro = { dia, gerado_em: new Date().toISOString(), origem, dados, contatos_esperando, ia, erro_ia: erroIa, erro_briefing: erroBriefing };
     await queryD1("INSERT INTO crm_settings (key, value) VALUES ('hoje_resumo', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [JSON.stringify(registro)]);
     return registro;
+}
+
+// Interruptor "Resumo do dia" (ver ia-funcoes.js).
+async function hojeIaLigada() {
+    try {
+        const r = await queryD1("SELECT value FROM crm_settings WHERE key = 'hoje_ia_config'");
+        return estaLigada(funcaoPorId('resumo_hoje'), r && r[0] ? r[0].value : null);
+    } catch (e) { return true; }
 }
 
 async function hojeLerResumo() {

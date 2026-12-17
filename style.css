@@ -13332,3 +13332,7 @@ body[data-theme="light"] .kc-temp.is-frio   { color: #0369a1; }
 @media (max-width: 640px) {
     .lead-profile-panel.lpp-compacta .lpp-identity-row { padding-right: 0; padding-top: 2rem; }
 }
+
+/* Funções automáticas de IA (ia-funcoes-ui.js) */
+.iaf-lista { display: flex; flex-direction: column; gap: 0.55rem; margin-top: 0.6rem; }
+.iaf-item { padding: 0.55rem 0.7rem; border: 1px solid var(--border-color); border-radius: 10px; }
