@@ -24,12 +24,17 @@ test('proíbe insinuar desconto não documentado e a pergunta de nota fiscal', (
 
 test('entra no prompt do WhatsApp depois das regras de venda e anti-repetição', () => {
     const src = fs.readFileSync(new URL('../api-server.js', import.meta.url), 'utf8');
-    const i = src.indexOf('const systemPrompt = context + nowContext + adContext');
+    // Desde 17/12/2026 o prompt é regrasFixas + destaConversa (cache do Gemini):
+    // os fatos ficam nas regras fixas, depois das regras de venda e da
+    // anti-repetição fixa; a pergunta pendente (que muda por conversa) vai no fim.
+    const i = src.indexOf('const regrasFixas = ');
     assert.ok(i > 0, 'montagem do prompt não encontrada');
     const montagem = src.slice(i, src.indexOf(';', i));
     const pos = (s) => montagem.indexOf(s);
     assert.ok(pos('WHATSAPP_AI_FATOS_RULE') > 0, 'a regra não entra no prompt');
     assert.ok(pos('WHATSAPP_AI_FATOS_RULE') > pos('behaviorRule'));
-    assert.ok(pos('WHATSAPP_AI_FATOS_RULE') > pos('perguntaPendenteRule'));
+    assert.ok(pos('WHATSAPP_AI_FATOS_RULE') > pos('WHATSAPP_AI_NAO_REPETIR_RULE'));
+    const j = src.indexOf('const destaConversa = ', i);
+    assert.ok(src.slice(j, src.indexOf(';', j)).includes('perguntaPendenteRule'));
     assert.match(src, /import \{ WHATSAPP_AI_FATOS_RULE \} from '\.\/ia-fatos\.js';/);
 });
