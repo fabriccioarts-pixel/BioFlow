@@ -13336,3 +13336,16 @@ body[data-theme="light"] .kc-temp.is-frio   { color: #0369a1; }
 /* Funções automáticas de IA (ia-funcoes-ui.js) */
 .iaf-lista { display: flex; flex-direction: column; gap: 0.55rem; margin-top: 0.6rem; }
 .iaf-item { padding: 0.55rem 0.7rem; border: 1px solid var(--border-color); border-radius: 10px; }
+
+/* Ajustes de consumo da IA (ia-funcoes-ui.js) */
+.iaj-lista { display: flex; flex-direction: column; gap: 0.9rem; margin-top: 0.6rem; }
+.iaj-grupo { display: flex; flex-direction: column; gap: 0.55rem; padding: 0.7rem 0.8rem; border: 1px solid var(--border-color); border-radius: 10px; }
+.iaj-grupo-nome { font-size: 0.78rem; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
+.iaj-item .aix-field-label { margin-top: 0; }
+.iaj-faixa { font-weight: 400; color: var(--text-muted); font-size: 0.75rem; }
+.iaj-num { display: flex; align-items: center; gap: 0.5rem; }
+.iaj-num .aix-input { width: 6rem; }
+.iaj-unidade { font-size: 0.8rem; color: var(--text-muted); }
+.iaj-ajuda { margin: 0.2rem 0 0; }
+.iaj-salvar { margin-top: 0.8rem; }
+#modalWhatsappAiSettings .iaj-num .aix-input { width: 6rem; min-width: 0; flex: none; }

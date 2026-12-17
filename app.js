@@ -10205,6 +10205,7 @@ async function openWhatsappAiSettingsModal() {
     }
     document.getElementById('modalWhatsappAiSettings').classList.add('active');
     if (typeof iafCarregar === 'function') iafCarregar();
+    if (typeof iajCarregar === 'function') iajCarregar();
 }
 
 async function saveWhatsappAiSettings() {
