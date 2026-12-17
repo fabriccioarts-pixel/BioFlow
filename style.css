@@ -13285,3 +13285,13 @@ body[data-theme="light"] .card-prox-acao.is-atrasada > i,
 body[data-theme="light"] .card-prox-acao.is-atrasada .card-prox-acao__quando { color: #b91c1c; }
 body[data-theme="light"] .card-prox-acao.is-nati.is-futura > i { color: #7c3aed; }
 body[data-theme="light"] .kc-unread { background: #16a34a; }
+
+/* Temperatura do lead (temperatura.js): ícone antes do nome. */
+.kc-temp { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; font-size: 0.66rem; cursor: help; }
+.kc-temp.is-quente { color: #f97316; background: rgba(249, 115, 22, 0.15); }
+.kc-temp.is-morno  { color: #eab308; background: rgba(234, 179, 8, 0.15); }
+.kc-temp.is-frio   { color: #38bdf8; background: rgba(56, 189, 248, 0.15); }
+.kc-temp.is-sem    { color: var(--text-muted); background: color-mix(in srgb, var(--text-main) 7%, transparent); }
+body[data-theme="light"] .kc-temp.is-quente { color: #c2410c; }
+body[data-theme="light"] .kc-temp.is-morno  { color: #a16207; }
+body[data-theme="light"] .kc-temp.is-frio   { color: #0369a1; }

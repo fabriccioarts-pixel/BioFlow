@@ -925,7 +925,7 @@ function kfMostrarPeriodo() {
 }
 
 function clearKanbanFilters() {
-    const ids = ['filter-search', 'filter-owner', 'filter-origem', 'filter-date-start', 'filter-date-end'];
+    const ids = ['filter-search', 'filter-owner', 'filter-origem', 'filter-temp', 'filter-date-start', 'filter-date-end'];
     ids.forEach(id => {
         const el = document.getElementById(id);
         if (el) el.value = '';
@@ -1341,11 +1341,21 @@ const cmp = {
     value_desc:    (a, b) => leadEffectiveValue(b) - leadEffectiveValue(a) || byCreatedAsc(a, b),
     name_asc:      (a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR', { sensitivity: 'base' }),
     activity_desc: (a, b) => (b.assigned_at || b.created_at || '').localeCompare(a.assigned_at || a.created_at || ''),
+    // Mais quentes primeiro: quente > morno > frio > sem chance > sem temperatura;
+    // empate pela conversa mais recente.
+    temp_desc:     (a, b) => leadTempOrdem(b) - leadTempOrdem(a)
+                    || String(b.last_msg_at || '').localeCompare(String(a.last_msg_at || ''))
+                    || byCreatedAsc(a, b),
     attention:     (a, b) => leadAttentionTier(b) - leadAttentionTier(a)
                     || (leadAttentionSince(a) || '9').localeCompare(leadAttentionSince(b) || '9')
                     || byCreatedAsc(a, b),
 };
 return list.slice().sort(cmp[key] || byCreatedAsc);
+}
+
+function leadTempOrdem(l) {
+    const t = typeof leadTemperatura === 'function' ? leadTemperatura(l) : null;
+    return t ? t.ordem : -1;
 }
 
 // "Precisa de atenção": quem a IA marcou como quente vem primeiro, depois quem
@@ -2182,6 +2192,7 @@ if (ownerSelect) {
 const searchVal = (document.getElementById('filter-search')?.value || '').toLowerCase();
 const ownerVal = document.getElementById('filter-owner')?.value || '';
 const origemVal = document.getElementById('filter-origem')?.value || '';
+const tempVal = document.getElementById('filter-temp')?.value || '';
 kfMostrarPeriodo();
 const dateStart = document.getElementById('filter-date-start')?.value || '';
 const dateEnd = document.getElementById('filter-date-end')?.value || '';
@@ -2198,6 +2209,11 @@ if (!nome.includes(searchVal) && !tel.includes(searchVal)) return false;
 }
 // Responsável
 if (ownerVal && lead.owner_id !== ownerVal) return false;
+// Temperatura (temperatura.js)
+if (tempVal) {
+    const tt = typeof leadTemperatura === 'function' ? leadTemperatura(lead) : null;
+    if (!tt || tt.nivel !== tempVal) return false;
+}
 // Origem — prefixo, não igualdade: lead de anúncio vem como "Meta Ads: <título do anúncio>",
 // então "Meta Ads" tem que casar com isso também. As demais origens são exatas e o startsWith cobre.
 if (origemVal) {
@@ -2370,13 +2386,17 @@ const chipsHTML = [oportBadgeHTML, parouBadgeHTML, agendaBadgeHTML, valorBadgeHT
 const tempoHTML = espera
 ? `<span class="card-espera is-${espera.nivel}" title="Paciente esperando resposta há ${espera.label}"><i class="fa-regular fa-hourglass-half"></i> Esperando ${espera.label}</span>`
 : `<span class="kc-tempo" title="Tempo desde a entrada"><i class="fa-regular fa-clock"></i> ${daysSince}</span>`;
+// Temperatura (temperatura.js): ícone antes do nome, motivo no tooltip.
+const temp = typeof leadTemperatura === 'function' ? leadTemperatura(lead) : null;
+const TEMP_ICONE = { quente: 'fa-solid fa-fire', morno: 'fa-solid fa-temperature-half', frio: 'fa-regular fa-snowflake', sem: 'fa-solid fa-ban' };
+const tempHTML = temp ? `<span class="kc-temp is-${temp.nivel}" title="${escapeHtml(temp.rotulo + ': ' + temp.motivo)}"><i class="${TEMP_ICONE[temp.nivel]}"></i></span>` : '';
 card.innerHTML = `
 <button class="card-options-btn" onclick="toggleCardDropdown(event, '${lead.id}')" title="Opções"><i class="fa-solid fa-ellipsis-vertical"></i></button>
 
 <div class="kc-head">
 ${avatarHTML}
 <div class="kc-id">
-<div class="kc-nome-linha"><div class="card-title" title="${escapeHtml(lead.nome)}">${escapeHtml(lead.nome)}</div>${unreadBadge}</div>
+<div class="kc-nome-linha">${tempHTML}<div class="card-title" title="${escapeHtml(lead.nome)}">${escapeHtml(lead.nome)}</div>${unreadBadge}</div>
 <div class="kc-proc${temProcedimento ? '' : ' is-vazio'}">${temProcedimento ? '<i class="fa-solid fa-spa"></i> ' : ''}${procedimentoName}</div>
 </div>
 </div>
