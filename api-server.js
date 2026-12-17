@@ -45,7 +45,7 @@ import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaBioestimuladorParaIa, respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
 import { promessaDoAnuncioRule } from './ia-anuncio.js';
 import { compraDoAtendimento } from './capi-atendimento.js';
-import { aberturaRule, ehPrimeiraResposta, PRECO_EM_DEGRAUS_RULE, LASER_DESCOBERTA_RULE } from './ia-abertura.js';
+import { aberturaRule, ehPrimeiraResposta, PRECO_EM_DEGRAUS_RULE, LASER_DESCOBERTA_RULE, laserFechamentoRule } from './ia-abertura.js';
 import { WHATSAPP_AI_ADIAMENTO_RULE, ehReacaoPositiva, ehPropostaDeRetorno, mensagemDeConfirmacao, pedidoDeRetorno, varsDoTemplateRetorno } from './ia-retorno.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
 import { oportunidadeDoTexto, ultimaOfertaDaConversa } from './ia-oportunidade.js';
@@ -3285,7 +3285,9 @@ async function callGeminiForWhatsappReply(phone) {
         // Fatos: no fim, pra pesar mais que os exemplos do contexto (ver ia-fatos.js).
         + WHATSAPP_AI_FATOS_RULE + IDIOMA_RULE
         + (agendaAtiva ? WHATSAPP_AI_HORARIOS_RULE : '')
-        + (agendarAtivo ? WHATSAPP_AI_AGENDAR_RULE + WHATSAPP_AI_TAXA_RESERVA_RULE + (marcaSozinha ? '' : WHATSAPP_AI_COMBINAR_RULE) + jaAgendado.texto : '');
+        + (agendarAtivo ? WHATSAPP_AI_AGENDAR_RULE + WHATSAPP_AI_TAXA_RESERVA_RULE + (marcaSozinha ? '' : WHATSAPP_AI_COMBINAR_RULE) + jaAgendado.texto : '')
+        // Laser: valor já com horário (ver ia-abertura.js); depois da AGENDA pra valer sobre a pergunta do período.
+        + laserFechamentoRule(agendaAtiva);
 
     const body = {
         systemInstruction: { parts: [{ text: systemPrompt }] },
