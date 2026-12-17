@@ -2097,9 +2097,10 @@ th {
     padding: 1rem 0.5rem;
 }
 
-/* Cards - Metallic Titanium Style */
+/* Cards — base antiga. O fundo e a cor do texto vêm da regra "Kanban: cada lead
+   é uma ficha" mais abaixo (hsl(var(--card))). O degradê escuro que ficava aqui
+   era reescrito pelo theme.js e deixava o card escuro no modo claro. */
 .card {
-    background: linear-gradient(145deg, hsl(230, 9%, 22%), hsl(230, 13%, 10%)) !important;
     border: 1px solid rgba(255, 255, 255, 0.18) !important;
     border-radius: 8px !important;
     padding: 0.85rem !important;
@@ -2107,7 +2108,6 @@ th {
     transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s;
     position: relative;
     box-shadow: none !important;
-    color: #ffffff !important;
 }
 
 .card:active {
@@ -12503,8 +12503,8 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
     .sup-revisar { grid-template-columns: 110px 1fr; gap: 0 1rem; }
     .sup-revisar .sup-foto { width: 110px; height: 110px; }
 }
-
-
+
+
 /* === Barra de pesquisa da lista de conversas, igual à do WhatsApp ===
    Pílula de 40px sem borda, lupa à esquerda, borda verde ao focar e um X pra
    limpar quando tem texto. O fundo acompanha o tema (claro/escuro). */
@@ -13073,3 +13073,225 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 }
 #view-travas .trv-btn:hover { background: color-mix(in srgb, var(--text-main) 12%, transparent); }
 #view-travas .trv-btn.is-forte { background: var(--text-main); color: var(--bg-card); border-color: transparent; }
+
+/* ===== Kanban: urgência, última mensagem e origem em ícone ===== */
+.card-ultima-msg {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    opacity: 0.9;
+}
+.card-ultima-msg i { font-size: 0.68rem; opacity: 0.7; margin-right: 2px; }
+
+.card-origem-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    cursor: help;
+}
+.card-origem-icon .fa-meta { color: #60a5fa; }
+.card-origem-icon .fa-whatsapp { color: #25D366; }
+.card-origem-icon .fa-instagram { color: #e879f9; }
+
+.card-espera {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.card-espera i { font-size: 0.66rem; }
+.card-espera.is-folga   { color: #34d399; background: rgba(52, 211, 153, 0.12); }
+.card-espera.is-atencao { color: var(--accent-warning, #f59e0b); background: rgba(245, 158, 11, 0.14); }
+.card-espera.is-urgente,
+.card-espera.is-parado  { color: #f87171; background: rgba(248, 113, 113, 0.14); }
+
+/* Contorno do card pela urgência (a faixa do topo continua sendo a cor da etapa). */
+#kanban-board .card.card--espera-atencao { border-color: rgba(245, 158, 11, 0.45) !important; }
+#kanban-board .card.card--espera-urgente,
+#kanban-board .card.card--espera-parado  { border-color: rgba(248, 113, 113, 0.5) !important; }
+#kanban-board .card.card--espera-urgente .card-espera { animation: kanbanEsperaPulso 1.8s ease-in-out infinite; }
+@keyframes kanbanEsperaPulso {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(248, 113, 113, 0.45); }
+    50%      { box-shadow: 0 0 0 5px rgba(248, 113, 113, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+    #kanban-board .card.card--espera-urgente .card-espera { animation: none; }
+}
+
+.column-stats-waiting {
+    align-items: center;
+    gap: 4px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: #f87171;
+}
+
+/* ===== Próxima ação (proxima-acao-ui.js) ===== */
+.card-prox-acao {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+    padding: 5px 8px;
+    border-radius: 8px;
+    border: 1px dashed color-mix(in srgb, var(--accent-primary) 45%, transparent);
+    background: color-mix(in srgb, var(--accent-primary) 8%, transparent);
+    color: var(--text-main);
+    font: inherit;
+    font-size: 0.76rem;
+    text-align: left;
+    cursor: pointer;
+}
+.card-prox-acao > i { font-size: 0.68rem; color: var(--accent-primary); flex: none; }
+.card-prox-acao__txt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.card-prox-acao__quando { flex: none; font-size: 0.7rem; font-weight: 600; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.card-prox-acao.is-hoje { border-style: solid; border-color: rgba(245, 158, 11, 0.5); background: rgba(245, 158, 11, 0.1); }
+.card-prox-acao.is-hoje > i, .card-prox-acao.is-hoje .card-prox-acao__quando { color: var(--accent-warning, #f59e0b); }
+.card-prox-acao.is-atrasada { border-style: solid; border-color: rgba(248, 113, 113, 0.55); background: rgba(248, 113, 113, 0.1); }
+.card-prox-acao.is-atrasada > i, .card-prox-acao.is-atrasada .card-prox-acao__quando { color: #f87171; }
+.card-prox-acao:hover { filter: brightness(1.12); }
+
+.pxa-nati {
+    display: inline-flex; align-items: center; gap: 0.5rem;
+    padding: 0.5rem 0.85rem; margin-bottom: 0.4rem;
+    border-radius: 9px; cursor: pointer; font: inherit; font-size: 0.82rem; font-weight: 600;
+    border: 1px solid color-mix(in srgb, var(--accent-primary) 40%, transparent);
+    background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
+    color: var(--text-main);
+}
+.pxa-nati:disabled { opacity: 0.7; cursor: wait; }
+.pxa-nati-motivo { font-size: 0.78rem; color: var(--text-muted); margin-bottom: 0.8rem; line-height: 1.4; }
+.pxa-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.5rem; }
+.pxa-chip {
+    padding: 0.28rem 0.6rem; border-radius: 999px; cursor: pointer; font: inherit; font-size: 0.75rem;
+    border: 1px solid var(--border-color); background: transparent; color: var(--text-muted);
+}
+.pxa-chip:hover { color: var(--text-main); border-color: var(--accent-primary); }
+.pxa-chip.is-on { color: var(--text-main); border-color: var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 15%, transparent); }
+.pxa-modal .form-group input[type="text"], .pxa-data {
+    width: 100%; padding: 0.6rem 0.75rem; border-radius: 9px; font: inherit; font-size: 0.88rem;
+    border: 1px solid var(--border-color); background: var(--bg-input, var(--bg-card)); color: var(--text-main);
+}
+.pxa-data { margin-top: 0.5rem; color-scheme: light dark; }
+.pxa-footer { display: flex; align-items: center; gap: 0.5rem; margin-top: 1.2rem; }
+
+.lpp-prox-vazio { font-size: 0.82rem; color: var(--text-muted); margin-bottom: 0.5rem; }
+.lpp-prox-acao { padding: 0.55rem 0.7rem; border-radius: 9px; border: 1px solid var(--border-color); }
+.lpp-prox-acao.is-hoje { border-color: rgba(245, 158, 11, 0.5); }
+.lpp-prox-acao.is-atrasada { border-color: rgba(248, 113, 113, 0.55); }
+.lpp-prox-acao__txt { font-size: 0.88rem; font-weight: 600; color: var(--text-main); }
+.lpp-prox-acao__meta { font-size: 0.75rem; color: var(--text-muted); margin-top: 0.15rem; }
+.lpp-prox-acao.is-atrasada .lpp-prox-acao__meta { color: #f87171; }
+.lpp-prox-btn {
+    display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.35rem 0.7rem; border-radius: 8px; cursor: pointer;
+    font: inherit; font-size: 0.78rem; font-weight: 600; border: 1px solid var(--border-color); background: transparent; color: var(--text-main);
+}
+.lpp-prox-btn:hover { border-color: var(--accent-primary); }
+/* Ação deixada pela Nati ao ler a conversa: lilás e ícone de varinha (hoje/atrasada mantêm amarelo/vermelho). */
+.card-prox-acao.is-nati.is-futura { border-color: color-mix(in srgb, #a78bfa 45%, transparent); background: color-mix(in srgb, #a78bfa 8%, transparent); }
+.card-prox-acao.is-nati.is-futura > i { color: #a78bfa; }
+
+/* ===== Card do Kanban (17/12/2026): mesma ficha nos dois temas ===== */
+#kanban-board .card {
+    padding: 0.85rem 0.9rem 0.7rem !important;
+    gap: 0.55rem;
+    border-radius: 12px !important;
+    border: 1px solid hsl(var(--border)) !important;
+    border-top: 3px solid var(--stage-color, #64748b) !important;
+}
+body[data-theme="light"] #kanban-board .card {
+    box-shadow: 0 1px 2px rgba(43, 22, 16, 0.05), 0 6px 16px -10px rgba(43, 22, 16, 0.22) !important;
+}
+body[data-theme="light"] #kanban-board .card:hover {
+    box-shadow: 0 2px 4px rgba(43, 22, 16, 0.06), 0 12px 24px -12px rgba(43, 22, 16, 0.3) !important;
+}
+#kanban-board .card .card-options-btn {
+    position: absolute; right: 8px; top: 10px;
+    width: 26px; height: 26px; border-radius: 7px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: none; border: none; cursor: pointer; padding: 0;
+    color: var(--text-muted); font-size: 0.95rem; opacity: 0.55;
+    transition: opacity 0.15s, background-color 0.15s;
+}
+#kanban-board .card:hover .card-options-btn { opacity: 1; }
+#kanban-board .card .card-options-btn:hover { background: color-mix(in srgb, var(--text-main) 8%, transparent); color: var(--text-main); }
+
+.kc-head { display: flex; align-items: center; gap: 0.65rem; padding-right: 26px; min-width: 0; }
+.kc-id { flex: 1; min-width: 0; }
+.kc-nome-linha { display: flex; align-items: center; gap: 0.4rem; min-width: 0; }
+#kanban-board .card .card-title {
+    font-size: 0.93rem; font-weight: 600; color: var(--text-main) !important; line-height: 1.25;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; margin: 0;
+}
+.kc-proc { font-size: 0.77rem; color: var(--text-muted); margin-top: 0.1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kc-proc i { font-size: 0.68rem; color: var(--accent-primary); margin-right: 2px; }
+.kc-proc.is-vazio { opacity: 0.7; font-style: italic; }
+
+.kc-unread {
+    flex: none; display: inline-flex; align-items: center; gap: 3px; cursor: pointer;
+    padding: 1px 7px; border-radius: 999px; font-size: 0.68rem; font-weight: 700; font-variant-numeric: tabular-nums;
+    color: #fff; background: #22c55e;
+}
+.kc-unread i { font-size: 0.72rem; }
+
+/* Última mensagem: balão de duas linhas. */
+#kanban-board .card .card-ultima-msg {
+    white-space: normal;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    padding: 0.4rem 0.6rem; border-radius: 4px 10px 10px 10px;
+    background: color-mix(in srgb, var(--text-main) 5%, transparent);
+    font-size: 0.77rem; line-height: 1.4; color: var(--text-muted); opacity: 1;
+}
+
+.kc-chips { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+#kanban-board .card .tag { margin-top: 0 !important; background: color-mix(in srgb, var(--text-main) 6%, transparent) !important; border-color: transparent !important; }
+
+.kc-rodape {
+    display: flex; align-items: center; gap: 0.4rem; min-width: 0;
+    padding-top: 0.55rem; margin-top: 0.05rem;
+    border-top: 1px solid color-mix(in srgb, var(--text-main) 7%, transparent);
+    font-size: 0.74rem; color: var(--text-muted);
+}
+#kanban-board .card .card-origem-icon { background: color-mix(in srgb, var(--text-main) 6%, transparent); }
+.kc-dono { display: inline-flex; align-items: center; cursor: default; }
+.kc-meta { display: inline-flex; align-items: center; gap: 0.15rem; font-size: 0.78rem; }
+.kc-tempo { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kc-tempo i { font-size: 0.68rem; }
+
+/* Tema claro: cores com contraste em fundo branco. */
+body[data-theme="light"] .card-espera.is-folga { color: #047857; background: rgba(16, 185, 129, 0.12); }
+body[data-theme="light"] .card-espera.is-atencao { color: #b45309; background: rgba(245, 158, 11, 0.14); }
+body[data-theme="light"] .card-espera.is-urgente,
+body[data-theme="light"] .card-espera.is-parado { color: #b91c1c; background: rgba(239, 68, 68, 0.1); }
+body[data-theme="light"] .column-stats-waiting { color: #b91c1c; }
+body[data-theme="light"] .card-prox-acao.is-hoje > i,
+body[data-theme="light"] .card-prox-acao.is-hoje .card-prox-acao__quando { color: #b45309; }
+body[data-theme="light"] .card-prox-acao.is-atrasada > i,
+body[data-theme="light"] .card-prox-acao.is-atrasada .card-prox-acao__quando { color: #b91c1c; }
+body[data-theme="light"] .card-prox-acao.is-nati.is-futura > i { color: #7c3aed; }
+body[data-theme="light"] .kc-unread { background: #16a34a; }
+
+/* Temperatura do lead (temperatura.js): ícone antes do nome. */
+.kc-temp { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; font-size: 0.66rem; cursor: help; }
+.kc-temp.is-quente { color: #f97316; background: rgba(249, 115, 22, 0.15); }
+.kc-temp.is-morno  { color: #eab308; background: rgba(234, 179, 8, 0.15); }
+.kc-temp.is-frio   { color: #38bdf8; background: rgba(56, 189, 248, 0.15); }
+.kc-temp.is-sem    { color: var(--text-muted); background: color-mix(in srgb, var(--text-main) 7%, transparent); }
+body[data-theme="light"] .kc-temp.is-quente { color: #c2410c; }
+body[data-theme="light"] .kc-temp.is-morno  { color: #a16207; }
+body[data-theme="light"] .kc-temp.is-frio   { color: #0369a1; }

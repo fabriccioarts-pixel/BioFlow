@@ -3062,6 +3062,16 @@ async function loadChats(silent = false) {
             allChatsList = newChats;
             hasLoadedChatsOnce = true;
             reapplyChatFilters();
+            // Os cards do Kanban mostram "esperando resposta" e a última mensagem,
+            // que vêm desta lista: com o Kanban na tela, redesenha (agrupado, pra
+            // vários polls seguidos não redesenharem várias vezes).
+            const kb = document.getElementById('kanban-board');
+            if (kb && kb.offsetParent !== null && typeof renderBoard === 'function') {
+                clearTimeout(window._kanbanChatsRedraw);
+                window._kanbanChatsRedraw = setTimeout(() => {
+                    if (!document.body.classList.contains('kanban-dragging-body')) renderBoard();
+                }, 400);
+            }
             // Lista mudou = chegou/saiu mensagem: puxa as notificações agora, sem
             // esperar o poll de 60s delas (a de "lead respondeu" nasce junto).
             if (silent && typeof fetchNotifications === 'function') fetchNotifications();

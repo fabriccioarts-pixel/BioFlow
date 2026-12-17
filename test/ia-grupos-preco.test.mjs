@@ -43,7 +43,9 @@ test('depilação: devolve as regiões com os pacotes, e não o item genérico',
     assert.equal(r.regioes.length, 1);
     assert.equal(r.regioes[0].regiao, 'Glúteos');
     assert.match(r.regioes[0].protocolo_10_sessoes, /719,99/);
-    assert.match(r.instrucao, /DUAS opções de pacote, uma por linha: o protocolo de 10 sessões como o recomendado/);
+    assert.match(r.instrucao, /UM número na frente: o valor da sessão avulsa/);
+    assert.match(r.instrucao, /protocolo de 10 sessões como o jeito de economizar/);
+    assert.match(r.instrucao, /pacote de 5 sessões só se ela perguntar/);
     assert.ok(respostaDepilacaoParaIa(tabela, 'laser nos gluteos', opts));      // "laser" + região
     assert.equal(respostaDepilacaoParaIa(tabela, 'laser led', opts), null);     // laser que não é depilação
     assert.equal(respostaDepilacaoParaIa(tabela, 'botox', opts), null);

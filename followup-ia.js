@@ -89,6 +89,7 @@ Lembrete ${passoIdx + 1} de ${total}. ${ANGULOS[angulo]}
 - Se ele disse que agora não dá, achou caro ou ia pensar, responda a ISSO com empatia (ex.: parcelamento documentado, avaliação antes de decidir), sem insistir na mesma oferta.
 - Se não cabe follow-up (ele já agendou, se despediu, disse que não quer, pediu pra não receber mensagens, ou o assunto foi resolvido), responda só ${SEM_FOLLOWUP}.
 - Nunca diga que é IA, robô ou sistema.
+- DEPILAÇÃO A LASER que parou na hora de marcar (o valor já foi passado e a última pergunta nossa era de unidade, dia, turno ou horário): vale mais que o FORMATO abaixo. Uma mensagem de 1 ou 2 frases, sem recontar a conversa, que oferece já ver um horário pra primeira sessão na unidade que ela escolheu. Ex.: "Oii, Cristiele! Quer que eu já veja um horário essa semana pra sua primeira sessão em Taguatinga? 😊"
 
 FORMATO: uma única mensagem de WhatsApp em 2 ou 3 parágrafos curtos (separados por linha em branco), no tom de conversa de uma atendente, sem listas e sem títulos, terminando com UMA pergunta. Escreva só a mensagem, sem aspas, sem explicação e sem dizer qual roteiro usou.`;
 }

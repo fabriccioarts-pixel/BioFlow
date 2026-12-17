@@ -262,7 +262,16 @@
                     decl.push(`${prop}: ${troca(val)}${r.style.getPropertyPriority(prop) ? ' !important' : ''}`);
                 }
                 if (!decl.length) continue;
-                const regra = `${r.selectorText} { ${decl.join('; ')}; }`;
+                // O tom vem do cartão ESCURO: só vale no modo escuro. Sem esse escopo
+                // a regra reescrita (que entra depois do style.css) ganhava também no
+                // claro e deixava os cards do Kanban escuros (17/12/2026).
+                const seletor = r.selectorText.split(',').map(s => {
+                    s = s.trim();
+                    if (/^body\b/.test(s)) return s.replace(/^body/, 'body:not([data-theme="light"])');
+                    if (/^html\b/.test(s)) return s;
+                    return `body:not([data-theme="light"]) ${s}`;
+                }).join(', ');
+                const regra = `${seletor} { ${decl.join('; ')}; }`;
                 regras.push(dentro ? `${dentro} { ${regra} }` : regra);
             }
         };

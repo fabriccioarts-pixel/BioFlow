@@ -69,3 +69,10 @@ test('rascunho vale só com janela aberta e sem resposta depois dele', () => {
     assert.match(fechou.motivo, /24h/);
     assert.equal(rascunhoAindaValido({ criadoEm: '2026-12-15 14:00:00', ultimaEntrada: null, agoraMs }).ok, false);
 });
+
+test("follow-up do laser que parou na marcação é curto e oferece horário", async () => {
+    const { followupIaRule } = await import("../followup-ia.js");
+    const r = followupIaRule({ passoIdx: 0, total: 3, nome: "Cristiele", perfil: null });
+    assert.match(r, /DEPILAÇÃO A LASER que parou na hora de marcar/);
+    assert.match(r, /1 ou 2 frases, sem recontar a conversa/);
+});

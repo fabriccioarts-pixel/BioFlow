@@ -23,12 +23,15 @@ import { AGENTES, ETAPAS, ETAPAS_QUE_O_AGENTE_MOVE, TELAS, FERRAMENTAS as AGENTE
 import { respostaPrecoParaIa, valorAntesDeAgendarRule, separarHandoff, formatarReais, podeInformarValor, CONSULTA_AVALIACAO } from './ia-valor.js';
 import { ehPedidoDeSoro, ehPedidoDeInjetavel, respostaSoroterapiaParaIa, foraDeLinha } from './ia-soroterapia.js';
 import { lerJsonDaIa, recuoAposErro } from './ia-json.js';
+import { limparAcao as proxLimparAcao, limparQuando as proxLimparQuando, montarPromptSugestao as proxMontarPrompt, validarSugestao as proxValidarSugestao, acaoAutomatica as proxAcaoAutomatica, AUTOR_NATI as PROX_AUTOR_NATI } from './proxima-acao.js';
 import { iaRelClassificar, iaRelTs, IA_REL_ORDEM } from './ia-relatorio.js';
 import { pediuParaParar } from './followup-optout.js';
 import { pediuExclusaoDeDados, RESPOSTA_PEDIDO_EXCLUSAO } from './pedido-exclusao.js';
 import { decidirEsperaIa, horarioDaResposta, RITMO_IA_PADRAO } from './ia-ritmo.js';
 import { deveReativarPorTemplate } from './reativacao-template.js';
 import { formatoWhatsapp } from './formato-whatsapp.js';
+import { IDIOMA_RULE } from './ia-idioma.js';
+import { periodoDoDiaRule, deveFicarQuieta } from './ia-encerramento.js';
 import { montarPedidoEnquete, textoEnqueteHistorico, montarPedidoEvento, textoEventoHistorico } from './wa-interativo.js';
 import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
 import { separarEsperando, motivoIgnorarEsperando } from './conversas-esperando.js';
@@ -43,7 +46,7 @@ import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaBioestimuladorParaIa, respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
 import { promessaDoAnuncioRule } from './ia-anuncio.js';
 import { compraDoAtendimento } from './capi-atendimento.js';
-import { aberturaRule, ehPrimeiraResposta, PRECO_EM_DEGRAUS_RULE, LASER_DESCOBERTA_RULE } from './ia-abertura.js';
+import { aberturaRule, ehPrimeiraResposta, PRECO_EM_DEGRAUS_RULE, LASER_DESCOBERTA_RULE, laserFechamentoRule } from './ia-abertura.js';
 import { WHATSAPP_AI_ADIAMENTO_RULE, ehReacaoPositiva, ehPropostaDeRetorno, mensagemDeConfirmacao, pedidoDeRetorno, varsDoTemplateRetorno } from './ia-retorno.js';
 import { WHATSAPP_AI_PARCELAMENTO_RULE } from './ia-parcelamento.js';
 import { oportunidadeDoTexto, ultimaOfertaDaConversa } from './ia-oportunidade.js';
@@ -3208,7 +3211,7 @@ function getNowContextForPrompt(horario) {
         .map(d => `- ${DIAS_SEMANA_NOME[d]}: ${horario[d].aberto ? `${horario[d].abre} às ${horario[d].fecha}` : 'fechado'}`)
         .join('\n');
 
-    return `\n\n[AGORA] Hoje é ${parts.weekday}, ${parts.day}/${parts.month}/${parts.year}, ${parts.hour}:${parts.minute} (horário de Brasília).${avisoHorario} Quando mencionar um dia da semana que é HOJE, deixe isso explícito ("hoje" ou "ainda hoje") — nunca cite o nome do dia sozinho nesse caso, senão o paciente pode entender como uma data futura.`
+    return `\n\n[AGORA] Hoje é ${parts.weekday}, ${parts.day}/${parts.month}/${parts.year}, ${parts.hour}:${parts.minute} (horário de Brasília).${periodoDoDiaRule(parts.hour)}${avisoHorario} Quando mencionar um dia da semana que é HOJE, deixe isso explícito ("hoje" ou "ainda hoje") — nunca cite o nome do dia sozinho nesse caso, senão o paciente pode entender como uma data futura.`
         + `\n\n[HORÁRIO DE ATENDIMENTO] Horário oficial e atualizado — se o contexto acima citar outro horário, vale este:\n${linhasHorario}`;
 }
 
@@ -3281,9 +3284,11 @@ async function callGeminiForWhatsappReply(phone) {
         // Abertura curta e preço em degraus (ver ia-abertura.js).
         + PRECO_EM_DEGRAUS_RULE + LASER_DESCOBERTA_RULE + aberturaRule(!retomada && ehPrimeiraResposta(historyMeta.todas))
         // Fatos: no fim, pra pesar mais que os exemplos do contexto (ver ia-fatos.js).
-        + WHATSAPP_AI_FATOS_RULE
+        + WHATSAPP_AI_FATOS_RULE + IDIOMA_RULE
         + (agendaAtiva ? WHATSAPP_AI_HORARIOS_RULE : '')
-        + (agendarAtivo ? WHATSAPP_AI_AGENDAR_RULE + WHATSAPP_AI_TAXA_RESERVA_RULE + (marcaSozinha ? '' : WHATSAPP_AI_COMBINAR_RULE) + jaAgendado.texto : '');
+        + (agendarAtivo ? WHATSAPP_AI_AGENDAR_RULE + WHATSAPP_AI_TAXA_RESERVA_RULE + (marcaSozinha ? '' : WHATSAPP_AI_COMBINAR_RULE) + jaAgendado.texto : '')
+        // Laser: valor já com horário (ver ia-abertura.js); depois da AGENDA pra valer sobre a pergunta do período.
+        + laserFechamentoRule(agendaAtiva);
 
     const body = {
         systemInstruction: { parts: [{ text: systemPrompt }] },
@@ -3922,6 +3927,32 @@ function copilotThrottle(req, res) {
     return true;
 }
 
+// Sugestão de próxima ação pela Nati: lê o card, o perfil da conversa e as
+// últimas 30 mensagens. Só roda quando alguém clica (não salva nada: o
+// atendente confirma no modal e aí o PUT /api/leads/:id grava).
+app.post('/api/leads/:id/sugerir-proxima-acao', async (req, res) => {
+    try {
+        if (!copilotThrottle(req, res)) return;
+        const rows = await queryD1('SELECT * FROM leads WHERE id = ?', [req.params.id]);
+        const lead = rows && rows[0];
+        if (!lead) return res.status(404).json({ error: 'Lead não encontrado.' });
+        let conversa = '';
+        const variantes = lead.telefone ? [...buildPhoneVariants(String(lead.telefone))] : [];
+        if (variantes.length) {
+            const msgs = await queryD1(`SELECT direction, message FROM wa_messages WHERE phone IN (${variantes.map(() => '?').join(',')}) ORDER BY timestamp DESC LIMIT 30`, variantes) || [];
+            conversa = msgs.reverse().map(r => `${r.direction === 'in' ? 'Paciente' : 'Clínica'}: ${copilotRedact(String(r.message || '').slice(0, 600))}`).join('\n');
+        }
+        const perfil = await queryD1('SELECT resumo, situacao FROM lead_perfil_ia WHERE lead_id = ?', [lead.id]).then(r => r && r[0]).catch(() => null);
+        const hoje = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+        const { sistema, usuario } = proxMontarPrompt({ lead, etapaNome: PERFIL_ETAPA_NOME[lead.column_id], perfil, conversa, hoje });
+        const sugestao = proxValidarSugestao(lerJsonDaIa(await callGeminiCopilot(sistema, usuario, { cru: true, maxTokens: 2048 })));
+        res.json(sugestao);
+    } catch (e) {
+        console.error('sugerir-proxima-acao:', e.message);
+        res.status(502).json({ error: 'A Nati não conseguiu sugerir agora. Tente de novo em instantes.' });
+    }
+});
+
 app.post('/api/copilot/summarize', async (req, res) => {
     try {
         const phone = String(req.body.phone || '').replace(/\D/g, '');
@@ -4515,6 +4546,17 @@ async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs
         // uma mensagem mais nova do lead já chegou (fila do event loop, retry da
         // Meta etc.), desiste na hora — a invocação da mensagem mais nova cuida.
         if (await aiReplySupersededBy(phone, incomingWamid, triggerTs)) return;
+
+        // Conversa já encerrada por nós (última leva sem pergunta) e a paciente só
+        // agradeceu ou confirmou: não responde, senão vira despedida em loop
+        // (ver ia-encerramento.js). Também poupa a chamada ao Gemini.
+        try {
+            const ult = await queryD1('SELECT direction, message, timestamp FROM wa_messages WHERE phone = ? ORDER BY timestamp DESC, rowid DESC LIMIT 10', [phone]);
+            if (deveFicarQuieta((ult || []).slice().reverse())) {
+                console.log(`IA: ${phone} só agradeceu depois da nossa despedida, sem resposta`);
+                return;
+            }
+        } catch (e) { console.error('IA: checagem de fim de conversa falhou, seguindo:', e.message); }
 
         const { text: replyText, mediaId, pixPedido, protocoloTaxa } = await callGeminiForWhatsappReply(phone);
         if (!replyText) return;
@@ -7979,6 +8021,11 @@ queryD1('ALTER TABLE leads ADD COLUMN empresa_id TEXT').catch(() => {});
 // de novo assim que alguém atende (manda mensagem manual ou faz handoff-ai).
 queryD1('ALTER TABLE leads ADD COLUMN qualificado_em DATETIME').catch(() => {});
 
+// Próxima ação do lead (proxima-acao.js): o que fazer, quando (ISO em UTC) e quem anotou.
+queryD1('ALTER TABLE leads ADD COLUMN proxima_acao TEXT').catch(() => {});
+queryD1('ALTER TABLE leads ADD COLUMN proxima_acao_em TEXT').catch(() => {});
+queryD1('ALTER TABLE leads ADD COLUMN proxima_acao_por TEXT').catch(() => {});
+
 // Guarda qual atendente fechou (criou) o orçamento, pra aparecer no relatório de Histórico.
 queryD1('ALTER TABLE agendamentos_financeiro ADD COLUMN orcado_por TEXT').catch(() => {});
 
@@ -10994,6 +11041,13 @@ app.put('/api/leads/:id', async (req, res) => {
         if (empresa_id !== undefined) {
             updates.push('empresa_id = ?');
             params.push(empresa_id || null);
+        }
+
+        // Próxima ação: texto vazio limpa tudo (ação concluída ou removida).
+        if (req.body.proxima_acao !== undefined) {
+            const acao = proxLimparAcao(req.body.proxima_acao);
+            updates.push('proxima_acao = ?', 'proxima_acao_em = ?', 'proxima_acao_por = ?');
+            params.push(acao || null, acao ? proxLimparQuando(req.body.proxima_acao_em) : null, acao ? ((req.user && req.user.username) || null) : null);
         }
 
         if (updates.length > 0) {
@@ -14729,7 +14783,7 @@ async function followupTextoDaNati(lead, phone, passoIdx, total) {
         perfil = (pr && pr[0]) || null;
     } catch (e) { /* sem perfil, a Nati usa só a conversa */ }
     const systemPrompt = (await getWhatsappAiContext()) + getNowContextForPrompt(await getHorarioAtendimento())
-        + (await getAdContextForPhone(phone)) + WHATSAPP_AI_FATOS_RULE
+        + (await getAdContextForPhone(phone)) + WHATSAPP_AI_FATOS_RULE + IDIOMA_RULE
         + followupIaRule({ passoIdx, total, nome: safeLeadFirstName(lead.nome) || '', perfil });
     // 1º lembrete = prova social: a Nati pode buscar uma foto de resultado do
     // procedimento na biblioteca (a mesma ferramenta do chat). Uma busca só.
@@ -17245,7 +17299,31 @@ async function perfilClassificarLead(lead, anterior, forcar = false) {
     const { sistema, usuario } = perfilMontarPrompt({ lead, etapaNome: PERFIL_ETAPA_NOME[lead.column_id], anuncio, mensagens: msgs, hoje });
     const perfil = await perfilChamarIA(sistema, usuario);
     await perfilGravar(lead, perfil, ultima > (lead.last_msg_at || '') ? ultima : lead.last_msg_at);
+    await perfilGravarProximaAcao(lead, perfil);
     return 'ia';
+}
+
+// Próxima ação automática (mesma leitura, sem chamada extra). O WHERE garante no
+// banco que a ação escrita por uma pessoa nunca é trocada: só grava em lead sem
+// ação ou com ação anterior da própria Nati (proxima_acao_por = 'ia').
+async function perfilGravarProximaAcao(lead, perfil) {
+    try {
+        const { acao, em } = proxAcaoAutomatica(perfil, lead);
+        if (acao) {
+            await queryD1(
+                `UPDATE leads SET proxima_acao = ?, proxima_acao_em = ?, proxima_acao_por = ?
+                 WHERE id = ? AND (proxima_acao IS NULL OR proxima_acao = '' OR proxima_acao_por = ?)`,
+                [acao, em, PROX_AUTOR_NATI, lead.id, PROX_AUTOR_NATI]
+            );
+        } else {
+            await queryD1(
+                'UPDATE leads SET proxima_acao = NULL, proxima_acao_em = NULL, proxima_acao_por = NULL WHERE id = ? AND proxima_acao_por = ?',
+                [lead.id, PROX_AUTOR_NATI]
+            );
+        }
+    } catch (e) {
+        console.error('Próxima ação automática:', e.message);
+    }
 }
 
 async function perfilGetConfig() {
@@ -17582,7 +17660,18 @@ async function gestorBriefing({ momento } = {}) {
     const corteNoite = momento === 'manha' ? gestorUtcDe(ontem, 18) : gestorUtcDe(hoje, 0);
     const leadsNoite = leads.filter(l => String(l.created_at) >= corteNoite);
     const porOrigem = {};
-    for (const l of leadsNoite) { const o = l.origem || 'Sem origem'; porOrigem[o] = (porOrigem[o] || 0) + 1; }
+    // Origem por anúncio: o título do clique ("Converse conosco") é o mesmo em
+    // todos os criativos; com o id do anúncio (ad_referral.source_id) mostra o
+    // nome do anúncio. Sem id ou anúncio ainda não sincronizado, fica a origem.
+    const origemDoLead = l => {
+        try {
+            const refj = l.ad_referral ? JSON.parse(l.ad_referral) : null;
+            const ad = refj && refj.source_id ? anuncioPorId.get(String(refj.source_id)) : null;
+            if (ad && ad.name) return `Meta Ads: ${String(ad.name).trim()}`;
+        } catch (e) { /* referral quebrado: usa a origem */ }
+        return l.origem || 'Sem origem';
+    };
+    for (const l of leadsNoite) { const o = origemDoLead(l); porOrigem[o] = (porOrigem[o] || 0) + 1; }
     marca('leads_noite', `${leadsNoite.length} lead(s)`);
 
     // ---- 4) Números da Meta: dia de referência x média dos 7 dias anteriores ----
