@@ -3,7 +3,11 @@
 // falou cada mensagem, o card do Kanban e o anúncio de origem) e guarda:
 // procedimento de interesse, dúvidas, perguntas que ele fez, situação da
 // conversa e um resumo. Módulo puro (sem banco): o servidor e os scripts usam.
+// Na mesma leitura (sem chamada extra) sugere a próxima ação da equipe, que vira
+// o selo do card quando nenhuma pessoa anotou outra (ver proxima-acao.js).
 // ============================================================================
+
+import { QUANDO as PROX_QUANDO, limparAcao as proxLimparAcao } from './proxima-acao.js';
 
 export const INTERESSES = [
     'Harmone Bee (harmonização corporal)',
@@ -125,7 +129,9 @@ Regras:
   fora_perfil = engano, mora longe e não pode vir, menor de idade, procura emprego, fornecedor, outro assunto;
   nunca_respondeu = só a clínica mandou mensagem, o paciente nunca escreveu nada de conteúdo.
   Respostas automáticas do follow-up sem resposta do paciente não mudam a situação: olhe a última fala real do paciente.
-- "resumo": 1 frase objetiva em português com o que ele quer e onde parou, útil para a equipe retomar. Sem dados pessoais além do primeiro nome.`;
+- "resumo": 1 frase objetiva em português com o que ele quer e onde parou, útil para a equipe retomar. Sem dados pessoais além do primeiro nome.
+- "proxima_acao": a próxima ação da EQUIPE com este lead para levar ao agendamento: curta, concreta, no imperativo, até 70 caracteres, citando o procedimento quando souber (ex.: "Enviar valor do Laser Axilas e opções de pagamento", "Confirmar presença na véspera", "Retomar com mensagem leve sobre o Harmone Bee"). Deixe vazio se não há nada a fazer: sem_interesse, pediu_parar, fora_perfil, ou já é paciente sem pendência.
+- "proxima_quando": quando fazer, uma destas chaves: ${Object.keys(PROX_QUANDO).join(', ')}. "agora" só se o paciente está esperando resposta ou pediu algo. Vai pensar ou sumiu depois do valor: em_3_dias. Agendado: confirmar na véspera (amanha_manha se for amanhã, senão o mais perto da véspera).`;
     const usuario = `Hoje: ${hoje}\n\nCARD DO LEAD\n${card}\n\nCONVERSA (mais antiga primeiro)\n${montarConversa(mensagens)}`;
     return { sistema, usuario };
 }
@@ -139,8 +145,10 @@ export const ESQUEMA_RESPOSTA = {
         perguntas: { type: 'ARRAY', items: { type: 'OBJECT', properties: { texto: { type: 'STRING' }, duvida: { type: 'STRING', enum: Object.keys(DUVIDAS) } }, required: ['texto', 'duvida'] } },
         situacao: { type: 'STRING', enum: Object.keys(SITUACOES) },
         resumo: { type: 'STRING' },
+        proxima_acao: { type: 'STRING' },
+        proxima_quando: { type: 'STRING', enum: Object.keys(PROX_QUANDO) },
     },
-    required: ['interesse', 'duvidas', 'perguntas', 'situacao', 'resumo'],
+    required: ['interesse', 'duvidas', 'perguntas', 'situacao', 'resumo', 'proxima_acao', 'proxima_quando'],
 };
 
 // Nome do interesse vindo da IA -> nome da lista (sem diferenciar acento/caixa).
@@ -166,8 +174,13 @@ export function validarPerfil(bruto) {
         perguntas: (Array.isArray(o.perguntas) ? o.perguntas : []).map(q => typeof q === 'string' ? { texto: q, duvida: 'outra' } : { texto: String((q && q.texto) || '').trim().slice(0, 120), duvida: DUVIDAS[q && q.duvida] ? q.duvida : 'outra' }).filter(q => q.texto).slice(0, 3),
         situacao,
         resumo: String(o.resumo || '').trim().slice(0, 300),
+        proxima_acao: SITUACOES_SEM_ACAO.includes(situacao) ? '' : proxLimparAcao(o.proxima_acao),
+        proxima_quando: PROX_QUANDO[o.proxima_quando] ? o.proxima_quando : 'amanha_manha',
     };
 }
+
+// Conversa encerrada: a Nati não deixa ação automática (e apaga a que tinha deixado).
+export const SITUACOES_SEM_ACAO = ['sem_interesse', 'pediu_parar', 'fora_perfil'];
 
 // Conversa sem nenhuma fala do paciente: não precisa gastar IA.
 export function perfilSemResposta(mensagens) {

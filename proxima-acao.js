@@ -73,6 +73,20 @@ export function quandoParaData(chave, agora = new Date()) {
     return alvo.toISOString();
 }
 
+// Quem anotou a ação quando foi a leitura automática da conversa.
+export const AUTOR_NATI = 'ia';
+
+// Ação automática a partir do perfil lido pela Nati (perfil-lead.js).
+// Devolve { acao, em } para gravar, ou { acao: '' } para apagar a ação
+// automática anterior. Quem chama só grava se o lead não tem ação de uma pessoa.
+export function acaoAutomatica(perfil, lead, agora = new Date()) {
+    const tags = String((lead && lead.tags) || '');
+    const encerrado = lead && (lead.column_id === 'col-ganho' || /(^|,)\s*descartado\s*(,|$)/.test(tags));
+    const acao = encerrado ? '' : limparAcao(perfil && perfil.proxima_acao);
+    if (!acao) return { acao: '', em: null };
+    return { acao, em: quandoParaData((perfil && perfil.proxima_quando) || 'amanha_manha', agora) || quandoParaData('amanha_manha', agora) };
+}
+
 export function montarPromptSugestao({ lead, etapaNome, perfil, conversa, hoje }) {
     const card = [
         `Nome: ${lead.nome || '-'}`,

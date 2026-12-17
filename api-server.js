@@ -23,7 +23,7 @@ import { AGENTES, ETAPAS, ETAPAS_QUE_O_AGENTE_MOVE, TELAS, FERRAMENTAS as AGENTE
 import { respostaPrecoParaIa, valorAntesDeAgendarRule, separarHandoff, formatarReais, podeInformarValor, CONSULTA_AVALIACAO } from './ia-valor.js';
 import { ehPedidoDeSoro, ehPedidoDeInjetavel, respostaSoroterapiaParaIa, foraDeLinha } from './ia-soroterapia.js';
 import { lerJsonDaIa, recuoAposErro } from './ia-json.js';
-import { limparAcao as proxLimparAcao, limparQuando as proxLimparQuando, montarPromptSugestao as proxMontarPrompt, validarSugestao as proxValidarSugestao } from './proxima-acao.js';
+import { limparAcao as proxLimparAcao, limparQuando as proxLimparQuando, montarPromptSugestao as proxMontarPrompt, validarSugestao as proxValidarSugestao, acaoAutomatica as proxAcaoAutomatica, AUTOR_NATI as PROX_AUTOR_NATI } from './proxima-acao.js';
 import { iaRelClassificar, iaRelTs, IA_REL_ORDEM } from './ia-relatorio.js';
 import { pediuParaParar } from './followup-optout.js';
 import { pediuExclusaoDeDados, RESPOSTA_PEDIDO_EXCLUSAO } from './pedido-exclusao.js';
@@ -17284,7 +17284,31 @@ async function perfilClassificarLead(lead, anterior, forcar = false) {
     const { sistema, usuario } = perfilMontarPrompt({ lead, etapaNome: PERFIL_ETAPA_NOME[lead.column_id], anuncio, mensagens: msgs, hoje });
     const perfil = await perfilChamarIA(sistema, usuario);
     await perfilGravar(lead, perfil, ultima > (lead.last_msg_at || '') ? ultima : lead.last_msg_at);
+    await perfilGravarProximaAcao(lead, perfil);
     return 'ia';
+}
+
+// Próxima ação automática (mesma leitura, sem chamada extra). O WHERE garante no
+// banco que a ação escrita por uma pessoa nunca é trocada: só grava em lead sem
+// ação ou com ação anterior da própria Nati (proxima_acao_por = 'ia').
+async function perfilGravarProximaAcao(lead, perfil) {
+    try {
+        const { acao, em } = proxAcaoAutomatica(perfil, lead);
+        if (acao) {
+            await queryD1(
+                `UPDATE leads SET proxima_acao = ?, proxima_acao_em = ?, proxima_acao_por = ?
+                 WHERE id = ? AND (proxima_acao IS NULL OR proxima_acao = '' OR proxima_acao_por = ?)`,
+                [acao, em, PROX_AUTOR_NATI, lead.id, PROX_AUTOR_NATI]
+            );
+        } else {
+            await queryD1(
+                'UPDATE leads SET proxima_acao = NULL, proxima_acao_em = NULL, proxima_acao_por = NULL WHERE id = ? AND proxima_acao_por = ?',
+                [lead.id, PROX_AUTOR_NATI]
+            );
+        }
+    } catch (e) {
+        console.error('Próxima ação automática:', e.message);
+    }
 }
 
 async function perfilGetConfig() {

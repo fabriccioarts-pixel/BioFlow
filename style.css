@@ -12503,8 +12503,8 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
     .sup-revisar { grid-template-columns: 110px 1fr; gap: 0 1rem; }
     .sup-revisar .sup-foto { width: 110px; height: 110px; }
 }
-
-
+
+
 /* === Barra de pesquisa da lista de conversas, igual à do WhatsApp ===
    Pílula de 40px sem borda, lupa à esquerda, borda verde ao focar e um X pra
    limpar quando tem texto. O fundo acompanha o tema (claro/escuro). */
@@ -13202,3 +13202,6 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
     font: inherit; font-size: 0.78rem; font-weight: 600; border: 1px solid var(--border-color); background: transparent; color: var(--text-main);
 }
 .lpp-prox-btn:hover { border-color: var(--accent-primary); }
+/* Ação deixada pela Nati ao ler a conversa: lilás e ícone de varinha (hoje/atrasada mantêm amarelo/vermelho). */
+.card-prox-acao.is-nati.is-futura { border-color: color-mix(in srgb, #a78bfa 45%, transparent); background: color-mix(in srgb, #a78bfa 8%, transparent); }
+.card-prox-acao.is-nati.is-futura > i { color: #a78bfa; }

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { limparAcao, limparQuando, quandoParaData, validarSugestao, montarPromptSugestao } from '../proxima-acao.js';
+import { limparAcao, limparQuando, quandoParaData, validarSugestao, montarPromptSugestao, acaoAutomatica } from '../proxima-acao.js';
+import { validarPerfil, ESQUEMA_RESPOSTA } from '../perfil-lead.js';
 
 // Quarta-feira, 16/12/2026 às 10:00 em Brasília (13:00 UTC).
 const QUARTA_10H = new Date('2026-12-16T13:00:00Z');
@@ -51,4 +52,27 @@ test('prompt leva o resumo do perfil e a conversa', () => {
     assert.match(usuario, /Quer laser axilas/);
     assert.match(usuario, /Paciente: vou pensar/);
     assert.match(usuario, /Valor apresentado/);
+});
+
+test('acaoAutomatica vira data no fuso de Brasilia', () => {
+    const r = acaoAutomatica({ proxima_acao: ' Enviar valor do  laser ', proxima_quando: 'amanha_manha' }, { column_id: 'col-orcado' }, QUARTA_10H);
+    assert.deepEqual(r, { acao: 'Enviar valor do laser', em: '2026-12-17T13:00:00.000Z' });
+});
+
+test('acaoAutomatica nao deixa acao em lead ganho ou descartado', () => {
+    const p = { proxima_acao: 'Retomar', proxima_quando: 'em_3_dias' };
+    assert.equal(acaoAutomatica(p, { column_id: 'col-ganho' }, QUARTA_10H).acao, '');
+    assert.equal(acaoAutomatica(p, { column_id: 'col-perdido', tags: 'vip,descartado' }, QUARTA_10H).acao, '');
+    assert.equal(acaoAutomatica({ proxima_acao: '' }, { column_id: 'col-entrada' }, QUARTA_10H).acao, '');
+});
+
+test('validarPerfil traz a proxima acao e zera em conversa encerrada', () => {
+    const base = { interesse: 'Depilação a laser', duvidas: [], perguntas: [], resumo: 'x' };
+    const a = validarPerfil({ ...base, situacao: 'achou_caro', proxima_acao: 'Contornar objeção de preço', proxima_quando: 'em_3_dias' });
+    assert.equal(a.proxima_acao, 'Contornar objeção de preço');
+    assert.equal(a.proxima_quando, 'em_3_dias');
+    const b = validarPerfil({ ...base, situacao: 'pediu_parar', proxima_acao: 'Retomar', proxima_quando: 'xpto' });
+    assert.equal(b.proxima_acao, '');
+    assert.equal(b.proxima_quando, 'amanha_manha');
+    assert.ok(ESQUEMA_RESPOSTA.required.includes('proxima_acao'));
 });

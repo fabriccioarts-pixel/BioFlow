@@ -4,7 +4,7 @@
 // dinamicamente para os atalhos de data darem o mesmo resultado dos dois lados.
 (function () {
     let mod = null;
-    const carregar = () => mod ? Promise.resolve(mod) : import('./proxima-acao.js?v=1').then(m => (mod = m));
+    const carregar = () => mod ? Promise.resolve(mod) : import('./proxima-acao.js?v=2').then(m => (mod = m));
 
     let leadAtual = null;
     let emAtual = null; // ISO UTC escolhido
@@ -52,9 +52,10 @@
         const sit = situacao(lead.proxima_acao_em);
         const quando = sit === 'atrasada' ? `atrasada ${atrasoTexto(lead.proxima_acao_em)}`
             : sit === 'sem-data' ? '' : quandoCurto(lead.proxima_acao_em);
-        const titulo = `Próxima ação: ${lead.proxima_acao}${lead.proxima_acao_em ? ' · ' + quandoCurto(lead.proxima_acao_em) : ''}${lead.proxima_acao_por ? ' · anotada por ' + lead.proxima_acao_por : ''}`;
-        return `<button type="button" class="card-prox-acao is-${sit}" title="${esc(titulo)}" onclick="event.stopPropagation(); abrirProximaAcao('${lead.id}')">
-            <i class="fa-solid fa-arrow-right-long"></i>
+        const daNati = lead.proxima_acao_por === 'ia';
+        const titulo = `Próxima ação: ${lead.proxima_acao}${lead.proxima_acao_em ? ' · ' + quandoCurto(lead.proxima_acao_em) : ''}${daNati ? ' · sugerida pela Nati ao ler a conversa' : lead.proxima_acao_por ? ' · anotada por ' + lead.proxima_acao_por : ''}`;
+        return `<button type="button" class="card-prox-acao is-${sit}${daNati ? ' is-nati' : ''}" title="${esc(titulo)}" onclick="event.stopPropagation(); abrirProximaAcao('${lead.id}')">
+            <i class="fa-solid ${daNati ? 'fa-wand-magic-sparkles' : 'fa-arrow-right-long'}"></i>
             <span class="card-prox-acao__txt">${esc(lead.proxima_acao)}</span>
             ${quando ? `<span class="card-prox-acao__quando">${esc(quando)}</span>` : ''}
         </button>`;
@@ -72,7 +73,7 @@
         const sit = situacao(lead.proxima_acao_em);
         el.innerHTML = `<div class="lpp-prox-acao is-${sit}">
                 <div class="lpp-prox-acao__txt">${esc(lead.proxima_acao)}</div>
-                <div class="lpp-prox-acao__meta">${lead.proxima_acao_em ? (sit === 'atrasada' ? 'Atrasada · ' : '') + esc(quandoCurto(lead.proxima_acao_em)) : 'Sem data'}${lead.proxima_acao_por ? ' · ' + esc(typeof resolveDisplayName === 'function' ? resolveDisplayName(lead.proxima_acao_por) : lead.proxima_acao_por) : ''}</div>
+                <div class="lpp-prox-acao__meta">${lead.proxima_acao_em ? (sit === 'atrasada' ? 'Atrasada · ' : '') + esc(quandoCurto(lead.proxima_acao_em)) : 'Sem data'}${lead.proxima_acao_por === 'ia' ? ' · <i class="fa-solid fa-wand-magic-sparkles"></i> sugerida pela Nati' : lead.proxima_acao_por ? ' · ' + esc(typeof resolveDisplayName === 'function' ? resolveDisplayName(lead.proxima_acao_por) : lead.proxima_acao_por) : ''}</div>
             </div>
             <div style="display:flex; gap:0.4rem; margin-top:0.55rem;">
                 <button type="button" class="lpp-prox-btn" onclick="concluirProximaAcao('${lead.id}')"><i class="fa-solid fa-check"></i> Concluir</button>
