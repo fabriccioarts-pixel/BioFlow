@@ -33,6 +33,7 @@ import { formatoWhatsapp } from './formato-whatsapp.js';
 import { IDIOMA_RULE } from './ia-idioma.js';
 import { periodoDoDiaRule, deveFicarQuieta } from './ia-encerramento.js';
 import { paramsDoUso, resumirUso, SQL_CRIAR_IA_USO, SQL_SOMAR_IA_USO } from './ia-uso.js';
+import { SQL_CRIAR_FIGURINHAS, SQL_GUARDAR_FIGURINHA, pareceFigurinha, listaDoPainel } from './figurinhas.js';
 import { montarPedidoEnquete, textoEnqueteHistorico, montarPedidoEvento, textoEventoHistorico } from './wa-interativo.js';
 import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
 import { separarEsperando, motivoIgnorarEsperando } from './conversas-esperando.js';
@@ -429,6 +430,7 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
             } else if (msg_type === "sticker") {
                 const mediaId = message_obj.sticker.id;
                 msg_body = `[FILE:Figurinha.webp]/api/whatsapp/media/${mediaId}.webp`;
+                await guardarFigurinhaDaMeta(mediaId);
             } else if (msg_type === "reaction") {
                 const emoji = message_obj.reaction.emoji || "";
                 msg_body = `[Reagiu com: ${emoji}]`;
@@ -767,6 +769,41 @@ function extDoMime(mime) {
     return sub && sub.length <= 5 ? sub : '';
 }
 
+// Figurinhas guardadas no banco (ver figurinhas.js): a Meta apaga a mídia
+// depois de uns 30 dias; a cópia daqui não expira.
+let _figurinhasPronto = null;
+async function figurinhasTabela() {
+    if (!_figurinhasPronto) _figurinhasPronto = queryD1(SQL_CRIAR_FIGURINHAS).catch(e => { _figurinhasPronto = null; throw e; });
+    return _figurinhasPronto;
+}
+async function guardarFigurinha(mediaId, buffer, mime = 'image/webp') {
+    try {
+        if (!mediaId || !buffer || !pareceFigurinha(mime, buffer.length)) return;
+        await figurinhasTabela();
+        const hash = crypto.createHash('sha1').update(buffer).digest('hex');
+        await queryD1(SQL_GUARDAR_FIGURINHA, [String(mediaId), hash, mime.split(';')[0].trim(), buffer.toString('base64')]);
+    } catch (e) { console.error('Figurinha: não guardou:', e.message); }
+}
+async function lerFigurinhaGuardada(mediaId) {
+    try {
+        await figurinhasTabela();
+        const r = (await queryD1('SELECT mime, data_base64 FROM wa_figurinhas WHERE media_id = ?', [String(mediaId)]))[0];
+        return r ? { mime: r.mime, buffer: Buffer.from(r.data_base64, 'base64') } : null;
+    } catch (e) { console.error('Figurinha: não leu:', e.message); return null; }
+}
+// Baixa da Meta e guarda (usado quando a figurinha chega pelo webhook).
+async function guardarFigurinhaDaMeta(mediaId) {
+    try {
+        const token = process.env.META_WA_ACCESS_TOKEN;
+        if (!token || !mediaId) return;
+        const info = await (await fetch(`https://graph.facebook.com/v20.0/${mediaId}`, { headers: { 'Authorization': `Bearer ${token}` } })).json();
+        if (!info.url || !pareceFigurinha(info.mime_type, Number(info.file_size) || 1)) return;
+        const r = await fetch(info.url, { headers: { 'Authorization': `Bearer ${token}` } });
+        if (!r.ok) return;
+        await guardarFigurinha(mediaId, Buffer.from(await r.arrayBuffer()), info.mime_type);
+    } catch (e) { console.error('Figurinha: não baixou da Meta:', e.message); }
+}
+
 app.get('/api/whatsapp/media/:mediaFile', async (req, res) => {
     const token = process.env.META_WA_ACCESS_TOKEN;
     if (!token) {
@@ -778,6 +815,17 @@ app.get('/api/whatsapp/media/:mediaFile', async (req, res) => {
         return res.status(400).send("ID de mídia inválido.");
     }
     const mediaId = match[1];
+    const ehWebp = /\.webp$/i.test(req.params.mediaFile);
+
+    // Figurinha já guardada: serve do banco, sem depender da Meta.
+    if (ehWebp) {
+        const g = await lerFigurinhaGuardada(mediaId);
+        if (g) {
+            res.setHeader('Content-Type', g.mime);
+            res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+            return res.send(g.buffer);
+        }
+    }
 
     try {
         const infoRes = await fetch(`https://graph.facebook.com/v20.0/${mediaId}`, {
@@ -800,6 +848,13 @@ app.get('/api/whatsapp/media/:mediaFile', async (req, res) => {
 
         if (!mediaRes.ok) {
             return res.status(mediaRes.status).send("Erro ao baixar a mídia da Meta.");
+        }
+
+        if (ehWebp && pareceFigurinha(mediaInfo.mime_type, Number(mediaInfo.file_size) || 1)) {
+            const buf = Buffer.from(await mediaRes.arrayBuffer());
+            await guardarFigurinha(mediaId, buf, mediaInfo.mime_type);
+            res.setHeader('Content-Type', mediaInfo.mime_type);
+            return res.send(buf);
         }
 
         res.setHeader('Content-Type', mediaInfo.mime_type || 'application/octet-stream');
@@ -1260,14 +1315,10 @@ app.post('/api/whatsapp/numeros/conectar', async (req, res) => {
 app.get('/api/whatsapp/stickers', async (req, res) => {
     try {
         const rows = await queryD1("SELECT message FROM wa_messages WHERE message LIKE '[FILE:Figurinha.webp]%' ORDER BY timestamp DESC LIMIT 300");
-        const vistos = new Set(), lista = [];
-        for (const r of rows || []) {
-            const m = /\/api\/whatsapp\/media\/[A-Za-z0-9_-]+\.webp/.exec(String(r.message || ''));
-            if (!m || vistos.has(m[0])) continue;
-            vistos.add(m[0]); lista.push(m[0]);
-            if (lista.length >= 60) break;
-        }
-        res.json({ figurinhas: lista });
+        let guardadas = [];
+        try { await figurinhasTabela(); guardadas = await queryD1('SELECT media_id, hash FROM wa_figurinhas ORDER BY usada_em DESC LIMIT 200'); }
+        catch (e) { console.error('Figurinhas guardadas:', e.message); }
+        res.json({ figurinhas: listaDoPainel(guardadas, (rows || []).map(r => r.message), 60) });
     } catch (e) { console.error(e); res.status(500).json({ error: 'Erro ao listar figurinhas.' }); }
 });
 
@@ -1368,6 +1419,14 @@ app.post('/api/whatsapp/send', async (req, res) => {
                 else if (['mp3', 'ogg', 'wav', 'm4a', 'opus', 'aac'].includes(ext)) mediaType = "audio";
                 else if (['mp4', 'mov', 'avi', 'webm', '3gpp'].includes(ext)) mediaType = "video";
                 else mediaType = "document";
+                if (/^figurinha\.webp$/i.test(fileName || '')) {
+                    const g = await lerFigurinhaGuardada(mediaId);
+                    if (g) {
+                        mediaId = await uploadMediaToMeta(g.buffer, g.mime, 'figurinha.webp', phone_id);
+                        mediaExt = 'webp';
+                        await guardarFigurinha(mediaId, g.buffer, g.mime);
+                    }
+                }
                 console.log(`Encaminhando mídia existente (${mediaType}) com ID: ${mediaId}`);
             } else {
                 // Caso padrão: upload de Base64
@@ -1412,6 +1471,7 @@ app.post('/api/whatsapp/send', async (req, res) => {
                     console.log(`Fazendo upload de mídia (${mediaType}, ${uploadMime}) para a Meta...`);
                     mediaId = await uploadMediaToMeta(buffer, uploadMime, fileName || `file.${uploadMime.split('/')[1]}`, phone_id);
                     console.log(`Upload concluído! Media ID: ${mediaId}`);
+                    if (/^figurinha\.webp$/i.test(fileName || '')) await guardarFigurinha(mediaId, buffer, uploadMime);
                 } else {
                     throw new Error("Formato de arquivo base64 ou mídia inválido.");
                 }
