@@ -13073,3 +13073,69 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 }
 #view-travas .trv-btn:hover { background: color-mix(in srgb, var(--text-main) 12%, transparent); }
 #view-travas .trv-btn.is-forte { background: var(--text-main); color: var(--bg-card); border-color: transparent; }
+
+/* ===== Kanban: urgência, última mensagem e origem em ícone ===== */
+.card-ultima-msg {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    opacity: 0.9;
+}
+.card-ultima-msg i { font-size: 0.68rem; opacity: 0.7; margin-right: 2px; }
+
+.card-origem-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    cursor: help;
+}
+.card-origem-icon .fa-meta { color: #60a5fa; }
+.card-origem-icon .fa-whatsapp { color: #25D366; }
+.card-origem-icon .fa-instagram { color: #e879f9; }
+
+.card-espera {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.card-espera i { font-size: 0.66rem; }
+.card-espera.is-folga   { color: #34d399; background: rgba(52, 211, 153, 0.12); }
+.card-espera.is-atencao { color: var(--accent-warning, #f59e0b); background: rgba(245, 158, 11, 0.14); }
+.card-espera.is-urgente,
+.card-espera.is-parado  { color: #f87171; background: rgba(248, 113, 113, 0.14); }
+
+/* Contorno do card pela urgência (a faixa do topo continua sendo a cor da etapa). */
+#kanban-board .card.card--espera-atencao { border-color: rgba(245, 158, 11, 0.45) !important; }
+#kanban-board .card.card--espera-urgente,
+#kanban-board .card.card--espera-parado  { border-color: rgba(248, 113, 113, 0.5) !important; }
+#kanban-board .card.card--espera-urgente .card-espera { animation: kanbanEsperaPulso 1.8s ease-in-out infinite; }
+@keyframes kanbanEsperaPulso {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(248, 113, 113, 0.45); }
+    50%      { box-shadow: 0 0 0 5px rgba(248, 113, 113, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+    #kanban-board .card.card--espera-urgente .card-espera { animation: none; }
+}
+
+.column-stats-waiting {
+    align-items: center;
+    gap: 4px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: #f87171;
+}

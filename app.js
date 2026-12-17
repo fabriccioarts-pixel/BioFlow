@@ -1550,6 +1550,56 @@ function switchKanbanPipeline(id) {
 // o renderBoard roda a cada SSE e refazer o DOM das colunas toda vez faria o
 // scroll horizontal do board pular.
 let _kanbanColumnsSig = '';
+// === Urgência no Kanban ===
+// Paciente esperando = a última mensagem da conversa é dele e nem a equipe nem
+// a IA responderam. Níveis: folga (até 15min), atenção (até 1h), urgente (até
+// 48h, pulsa) e parado (mais que isso: vermelho, sem pulsar, que já esfriou).
+function kanbanEsperaDoLead(chat) {
+    if (!chat) return null;
+    const dir = chat.last_direction || chat.direction;
+    if (dir !== 'in') return null;
+    if (typeof isChatHandledByAI === 'function' && isChatHandledByAI(chat)) return null;
+    const ts = typeof parseD1TimestampMs === 'function'
+        ? parseD1TimestampMs(chat.last_timestamp || chat.timestamp || chat.last_interaction)
+        : null;
+    if (!ts) return null;
+    const min = Math.max(0, Math.floor((Date.now() - ts) / 60000));
+    const label = min < 60 ? `${min}min`
+        : (min < 1440 ? `${Math.floor(min / 60)}h${String(min % 60).padStart(2, '0')}` : `${Math.floor(min / 1440)}d`);
+    const nivel = min <= 15 ? 'folga' : (min <= 60 ? 'atencao' : (min <= 2880 ? 'urgente' : 'parado'));
+    return { min, label, nivel };
+}
+
+// Última mensagem da conversa numa linha, em cinza: lembra o contexto sem
+// precisar abrir o lead. Seta = mensagem enviada pela clínica.
+function kanbanUltimaMensagemHTML(chat) {
+    if (!chat || !chat.message) return '';
+    const texto = typeof getMessagePreviewText === 'function' ? getMessagePreviewText(chat.message) : String(chat.message);
+    const limpo = String(texto || '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+    if (!limpo) return '';
+    const dir = chat.last_direction || chat.direction;
+    const seta = dir === 'out' ? '<i class="fa-solid fa-reply" title="Enviada pela clínica"></i> ' : '';
+    return `<div class="card-ultima-msg" title="${escapeHtml(limpo)}">${seta}${escapeHtml(limpo)}</div>`;
+}
+
+// Quantos leads de cada etapa estão esperando resposta (conta todos, inclusive
+// os escondidos atrás do "Mostrar mais"). Mapa pelos 8 últimos dígitos do
+// telefone pra não varrer a lista de conversas uma vez por lead.
+function kanbanContarEsperando(leadsDoFunil) {
+    const porFone = new Map();
+    (typeof allChatsList !== 'undefined' ? allChatsList : []).forEach(c => {
+        const k = String(c.phone || '').replace(/\D/g, '').slice(-8);
+        if (k) porFone.set(k, c);
+    });
+    const contagem = {};
+    leadsDoFunil.forEach(l => {
+        const k = String(l.telefone || '').replace(/\D/g, '').slice(-8);
+        if (!k || !kanbanEsperaDoLead(porFone.get(k))) return;
+        contagem[l.column] = (contagem[l.column] || 0) + 1;
+    });
+    return contagem;
+}
+
 function renderKanbanColumns() {
     const board = document.getElementById('kanban-board');
     if (!board) return;
@@ -1568,6 +1618,7 @@ function renderKanbanColumns() {
                 <div class="column-stats" id="stats-${suffix}">
                     <span class="column-stats-patients" id="count-${suffix}">0 pacientes</span>
                     <span class="column-stats-value" id="value-${suffix}">R$ 0,00</span>
+                    <span class="column-stats-waiting" id="waiting-${suffix}" style="display: none;"></span>
                 </div>
             </div>
             <div class="card-list" id="${s.id}"></div>
@@ -2242,6 +2293,7 @@ if (lead.agendamento) {
 metadataIconsHTML += `<i class="fa-regular fa-calendar-check" style="color: #2dd4bf; margin-right: 4px;" title="Agendamento Marcado: ${lead.agendamento.data} às ${lead.agendamento.hora}"></i> `;
 }
         let unreadBadge = '';
+        let leadChat = null;
         if (typeof allChatsList !== 'undefined' && lead.telefone) {
             const chat = allChatsList.find(c => {
                 if (typeof isSamePhone === 'function') {
@@ -2249,6 +2301,7 @@ metadataIconsHTML += `<i class="fa-regular fa-calendar-check" style="color: #2dd
                 }
                 return c.phone === lead.telefone;
             });
+            leadChat = chat || null;
             const count = chat ? Number(chat.unread_count || 0) : 0;
             if (count > 0) {
                 unreadBadge = `<div style="position: relative; display: inline-flex; align-items: center; justify-content: center; margin-right: 6px; cursor: pointer;" onclick="openChatForLead('${lead.telefone}', '${lead.id}')" title="${count} mensagem(ns) não lida(s)">
@@ -2259,6 +2312,12 @@ metadataIconsHTML += `<i class="fa-regular fa-calendar-check" style="color: #2dd
         }
         
         metadataIconsHTML = unreadBadge + metadataIconsHTML;
+
+        // Urgência e última mensagem: o card diz quem espera resposta e há quanto
+        // tempo, em vez de só a idade do lead (que era "Hoje" em quase todos).
+        const espera = kanbanEsperaDoLead(leadChat);
+        if (espera) card.classList.add('card--espera-' + espera.nivel);
+        const ultimaMsgHTML = kanbanUltimaMensagemHTML(leadChat);
 
         let tagsBadges = '';
 if (lead.tags && typeof parseLeadTags === 'function') {
@@ -2274,11 +2333,23 @@ const isMetaAd = lead.origem && (lead.origem.includes('Meta Ads') || lead.origem
 // Com o anúncio identificado no catálogo, o badge mostra a campanha (o caminho
 // completo campanha › conjunto › anúncio fica no tooltip e na ficha do lead).
 const adAttr = leadAdAttribution(lead);
-const origemBadgeHTML = adAttr && adAttr.campaign
-? `<div class="tag" title="${escapeHtml(adAttributionPath(adAttr))}" style="background: rgba(96, 165, 250, 0.08); color: var(--text-muted); border: none; font-weight: 500; box-shadow: none; outline: none; margin-top: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"><i class="fa-solid fa-bullhorn" style="color: #60a5fa;"></i> ${escapeHtml(adAttr.campaign.name)}</div>`
-: isMetaAd
-? `<div class="tag" style="background: rgba(255, 255, 255, 0.04); color: var(--text-muted); border: none; font-weight: 500; box-shadow: none; outline: none; margin-top: 0;"><i class="fa-brands fa-facebook" style="color: #60a5fa;"></i> ${escapeHtml(lead.origem)}</div>`
-: `<div class="tag" style="background: rgba(255, 255, 255, 0.04); color: var(--text-muted); margin-top: 0;"><i class="fa-solid fa-bullhorn" style="color: var(--text-muted);"></i> ${escapeHtml(lead.origem)}</div>`;
+// A origem virou um ícone só (o texto completo fica no tooltip): o chip
+// "Meta Ads: Converse conosco" se repetia em quase todo card e ocupava uma linha.
+const origemTitulo = adAttr && adAttr.campaign
+? `Origem: ${adAttributionPath(adAttr)}`
+: `Origem: ${lead.origem || 'não informada'}`;
+const origemIcone = (adAttr && adAttr.campaign) || isMetaAd
+? '<i class="fa-brands fa-meta"></i>'
+: /whats/i.test(lead.origem || '')
+? '<i class="fa-brands fa-whatsapp"></i>'
+: /insta|bio/i.test(lead.origem || '')
+? '<i class="fa-brands fa-instagram"></i>'
+: /google/i.test(lead.origem || '')
+? '<i class="fa-brands fa-google"></i>'
+: /indica/i.test(lead.origem || '')
+? '<i class="fa-solid fa-user-group"></i>'
+: '<i class="fa-solid fa-bullhorn"></i>';
+const origemBadgeHTML = `<span class="card-origem-icon" title="${escapeHtml(origemTitulo)}">${origemIcone}</span>`;
 
 let valorBadgeHTML = '';
 if (lead.valor_recebido) {
@@ -2309,6 +2380,7 @@ ${avatarHTML}
 </div>
 
 ${metadataIconsHTML.trim() ? `<div style="display: flex; align-items: center; gap: 0.4rem; color: var(--text-muted); font-size: 0.8rem;">${metadataIconsHTML}</div>` : ''}
+${ultimaMsgHTML}
 
 <div style="display: flex; gap: 0.35rem; flex-wrap: wrap; align-items: center;">
 ${origemBadgeHTML}
@@ -2318,7 +2390,9 @@ ${parouBadgeHTML}
 ${agendaBadgeHTML}
 ${valorBadgeHTML}
 ${tagsBadges}
-<span style="margin-left: auto; font-size: 0.75rem; color: var(--text-muted); display: flex; align-items: center; gap: 4px; font-weight: 500; font-variant-numeric: tabular-nums;" title="Tempo desde a entrada"><i class="fa-regular fa-clock" style="font-size: 0.7rem;"></i> ${daysSince}</span>
+${espera
+? `<span class="card-espera is-${espera.nivel}" title="Paciente esperando resposta há ${espera.label}"><i class="fa-regular fa-hourglass-half"></i> Esperando ${espera.label}</span>`
+: `<span style="margin-left: auto; font-size: 0.75rem; color: var(--text-muted); display: flex; align-items: center; gap: 4px; font-weight: 500; font-variant-numeric: tabular-nums;" title="Tempo desde a entrada"><i class="fa-regular fa-clock" style="font-size: 0.7rem;"></i> ${daysSince}</span>`}
 </div>
 `;
 col.appendChild(card);
@@ -2349,10 +2423,18 @@ document.querySelectorAll('#kanban-board .card-list').forEach(col => {
 // deixam na tela (funil, período, responsável, origem, busca), contando também
 // os cards ainda não carregados no "ver mais" da coluna.
 const pipelineLeads = filteredLeads;
+const esperandoPorEtapa = kanbanContarEsperando(pipelineLeads);
 getCurrentPipeline().stages.forEach(stage => {
 const suffix = stage.id.replace(/^col-/, '');
 const columnLeads = pipelineLeads.filter(l => l.column === stage.id);
 const count = columnLeads.length;
+
+const waitEl = document.getElementById('waiting-' + suffix);
+if (waitEl) {
+const n = esperandoPorEtapa[stage.id] || 0;
+waitEl.innerHTML = `<i class="fa-regular fa-hourglass-half"></i> ${n} esperando resposta`;
+waitEl.style.display = n > 0 ? 'inline-flex' : 'none';
+}
 
 const countEl = document.getElementById('count-' + suffix);
 if (countEl) {
