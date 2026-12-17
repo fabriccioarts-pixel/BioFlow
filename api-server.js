@@ -33,7 +33,7 @@ import { formatoWhatsapp } from './formato-whatsapp.js';
 import { IDIOMA_RULE } from './ia-idioma.js';
 import { periodoDoDiaRule, deveFicarQuieta } from './ia-encerramento.js';
 import { paramsDoUso, resumirUso, SQL_CRIAR_IA_USO, SQL_SOMAR_IA_USO } from './ia-uso.js';
-import { SQL_CRIAR_FIGURINHAS, SQL_GUARDAR_FIGURINHA, pareceFigurinha, listaDoPainel } from './figurinhas.js';
+import { SQL_CRIAR_FIGURINHAS, SQL_GUARDAR_FIGURINHA, pareceFigurinha, listaDoPainel, ehFigurinhaMsg, FIGURINHA_ROTULO_IA } from './figurinhas.js';
 import { montarPedidoEnquete, textoEnqueteHistorico, montarPedidoEvento, textoEventoHistorico } from './wa-interativo.js';
 import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
 import { separarEsperando, motivoIgnorarEsperando } from './conversas-esperando.js';
@@ -2287,6 +2287,13 @@ async function getWhatsappAiHistory(phone, limit = 12, meta = null, recentes = l
         if (raw.startsWith('[FILE:')) {
             const cap = (raw.match(/\[CAPTION:(.*?)\]/s) || [])[1] || '';
             const img = imgCache[i];
+            // Figurinha: reação/emoção, não foto do paciente (ver figurinhas.js).
+            if (ehFigurinhaMsg(raw)) {
+                return { role, parts: [
+                    ...(img ? [{ inlineData: { mimeType: img.mimeType, data: img.data } }] : []),
+                    { text: role === 'user' ? FIGURINHA_ROTULO_IA : '(figurinha enviada pela clínica)' }
+                ] };
+            }
             if (img) {
                 return { role, parts: [
                     { inlineData: { mimeType: img.mimeType, data: img.data } },

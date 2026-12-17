@@ -45,3 +45,10 @@ export function listaDoPainel(guardadas, caminhosDasMensagens, max = 60) {
     }
     return lista.slice(0, max);
 }
+
+// Como a Nati enxerga a figurinha no histórico: é reação/emoção, nunca foto
+// do paciente pra avaliar (antes ia como "imagem que o paciente enviou").
+export function ehFigurinhaMsg(raw) {
+    return /^\[FILE:Figurinha\.webp\]/i.test(String(raw || ''));
+}
+export const FIGURINHA_ROTULO_IA = '(figurinha que o paciente mandou: é reação/emoção, como um emoji. Não é foto dele nem da pele; não comente o desenho nem avalie nada por ela, só leve em conta o tom)';

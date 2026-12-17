@@ -31,3 +31,13 @@ test('painel: guardadas primeiro, sem repetir a mesma imagem nem o mesmo ID', ()
     ]);
     assert.equal(listaDoPainel([], ['/api/whatsapp/media/555555.webp', '/api/whatsapp/media/666666.webp'], 1).length, 1);
 });
+
+test('figurinha no histórico da Nati é reação, não foto', async () => {
+    const { ehFigurinhaMsg, FIGURINHA_ROTULO_IA } = await import('../figurinhas.js');
+    assert.ok(ehFigurinhaMsg('[FILE:Figurinha.webp]/api/whatsapp/media/123456.webp'));
+    assert.ok(!ehFigurinhaMsg('[FILE:foto.jpg]/api/whatsapp/media/123456.jpg'));
+    assert.match(FIGURINHA_ROTULO_IA, /figurinha/);
+    assert.match(FIGURINHA_ROTULO_IA, /Não é foto/);
+    const src = (await import('node:fs')).readFileSync(new URL('../api-server.js', import.meta.url), 'utf8');
+    assert.match(src, /ehFigurinhaMsg\(raw\)/);
+});
