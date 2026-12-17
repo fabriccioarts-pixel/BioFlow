@@ -2304,14 +2304,10 @@ metadataIconsHTML += `<i class="fa-regular fa-calendar-check" style="color: #2dd
             leadChat = chat || null;
             const count = chat ? Number(chat.unread_count || 0) : 0;
             if (count > 0) {
-                unreadBadge = `<div style="position: relative; display: inline-flex; align-items: center; justify-content: center; margin-right: 6px; cursor: pointer;" onclick="openChatForLead('${lead.telefone}', '${lead.id}')" title="${count} mensagem(ns) não lida(s)">
-                    <i class="fa-brands fa-whatsapp" style="color: #25D366; font-size: 1.05rem;"></i>
-                    <span style="position: absolute; top: -5px; right: -6px; background: #ef4444; color: white; font-size: 0.6rem; font-weight: 700; width: 14px; height: 14px; border-radius: 50%; display: flex; align-items: center; justify-content: center; border: 1.5px solid var(--bg-card);">${count > 999 ? '999+' : count}</span>
-                </div>`;
+                unreadBadge = `<span class="kc-unread" onclick="openChatForLead('${lead.telefone}', '${lead.id}')" title="${count} mensagem(ns) não lida(s) — abrir conversa"><i class="fa-brands fa-whatsapp"></i> ${count > 999 ? '999+' : count}</span>`;
             }
         }
         
-        metadataIconsHTML = unreadBadge + metadataIconsHTML;
 
         // Urgência e última mensagem: o card diz quem espera resposta e há quanto
         // tempo, em vez de só a idade do lead (que era "Hoje" em quase todos).
@@ -2365,35 +2361,35 @@ if (lead.owner_id) {
 const ownerAvatarHTML = typeof renderAvatarHTML === 'function'
 ? renderAvatarHTML(resolveDisplayName(lead.owner_id), avatarMap[lead.owner_id] || null, null, 18)
 : '';
-ownerTag = `<div class="tag" style="background: rgba(255, 255, 255, 0.04); color: var(--text-muted); margin-top: 0; padding-left: 4px;">${ownerAvatarHTML} ${escapeHtml(resolveDisplayName(lead.owner_id))}</div>`;
+ownerTag = `<span class="kc-dono" title="Responsável: ${escapeHtml(resolveDisplayName(lead.owner_id))}">${ownerAvatarHTML}</span>`;
 }
 
+// Card (17/12/2026): nome e não lidas no topo, última mensagem em balão,
+// próxima ação, selos e um rodapé com origem, responsável, ícones e tempo.
+const chipsHTML = [oportBadgeHTML, parouBadgeHTML, agendaBadgeHTML, valorBadgeHTML, tagsBadges].filter(x => x && x.trim()).join('');
+const tempoHTML = espera
+? `<span class="card-espera is-${espera.nivel}" title="Paciente esperando resposta há ${espera.label}"><i class="fa-regular fa-hourglass-half"></i> Esperando ${espera.label}</span>`
+: `<span class="kc-tempo" title="Tempo desde a entrada"><i class="fa-regular fa-clock"></i> ${daysSince}</span>`;
 card.innerHTML = `
-<button class="card-options-btn" onclick="toggleCardDropdown(event, '${lead.id}')" style="position: absolute; right: 10px; top: 10px; background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.15rem; transition: 0.2s; padding: 0.2rem;" title="Opções"><i class="fa-solid fa-ellipsis-vertical"></i></button>
+<button class="card-options-btn" onclick="toggleCardDropdown(event, '${lead.id}')" title="Opções"><i class="fa-solid fa-ellipsis-vertical"></i></button>
 
-<div style="display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.2rem; padding-right: 35px;">
+<div class="kc-head">
 ${avatarHTML}
-<div style="overflow: hidden; flex: 1; min-width: 0;">
-<div class="card-title" title="${escapeHtml(lead.nome)}">${escapeHtml(lead.nome)}</div>
-<div style="font-size: 0.8rem; font-weight: 500; color: var(--text-muted); margin-top: 0.05rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${temProcedimento ? '<i class="fa-solid fa-spa" style="font-size: 0.72rem; margin-right: 4px; color: var(--accent-primary);"></i> ' : ''}${procedimentoName}</div>
+<div class="kc-id">
+<div class="kc-nome-linha"><div class="card-title" title="${escapeHtml(lead.nome)}">${escapeHtml(lead.nome)}</div>${unreadBadge}</div>
+<div class="kc-proc${temProcedimento ? '' : ' is-vazio'}">${temProcedimento ? '<i class="fa-solid fa-spa"></i> ' : ''}${procedimentoName}</div>
 </div>
 </div>
 
-${metadataIconsHTML.trim() ? `<div style="display: flex; align-items: center; gap: 0.4rem; color: var(--text-muted); font-size: 0.8rem;">${metadataIconsHTML}</div>` : ''}
 ${ultimaMsgHTML}
 ${typeof proxAcaoSeloHTML === 'function' ? proxAcaoSeloHTML(lead) : ''}
+${chipsHTML ? `<div class="kc-chips">${chipsHTML}</div>` : ''}
 
-<div style="display: flex; gap: 0.35rem; flex-wrap: wrap; align-items: center;">
+<div class="kc-rodape">
 ${origemBadgeHTML}
 ${ownerTag}
-${oportBadgeHTML}
-${parouBadgeHTML}
-${agendaBadgeHTML}
-${valorBadgeHTML}
-${tagsBadges}
-${espera
-? `<span class="card-espera is-${espera.nivel}" title="Paciente esperando resposta há ${espera.label}"><i class="fa-regular fa-hourglass-half"></i> Esperando ${espera.label}</span>`
-: `<span style="margin-left: auto; font-size: 0.75rem; color: var(--text-muted); display: flex; align-items: center; gap: 4px; font-weight: 500; font-variant-numeric: tabular-nums;" title="Tempo desde a entrada"><i class="fa-regular fa-clock" style="font-size: 0.7rem;"></i> ${daysSince}</span>`}
+${metadataIconsHTML.trim() ? `<span class="kc-meta">${metadataIconsHTML}</span>` : ''}
+${tempoHTML}
 </div>
 `;
 col.appendChild(card);

@@ -2097,9 +2097,10 @@ th {
     padding: 1rem 0.5rem;
 }
 
-/* Cards - Metallic Titanium Style */
+/* Cards — base antiga. O fundo e a cor do texto vêm da regra "Kanban: cada lead
+   é uma ficha" mais abaixo (hsl(var(--card))). O degradê escuro que ficava aqui
+   era reescrito pelo theme.js e deixava o card escuro no modo claro. */
 .card {
-    background: linear-gradient(145deg, hsl(230, 9%, 22%), hsl(230, 13%, 10%)) !important;
     border: 1px solid rgba(255, 255, 255, 0.18) !important;
     border-radius: 8px !important;
     padding: 0.85rem !important;
@@ -2107,7 +2108,6 @@ th {
     transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s;
     position: relative;
     box-shadow: none !important;
-    color: #ffffff !important;
 }
 
 .card:active {
@@ -13205,3 +13205,83 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 /* Ação deixada pela Nati ao ler a conversa: lilás e ícone de varinha (hoje/atrasada mantêm amarelo/vermelho). */
 .card-prox-acao.is-nati.is-futura { border-color: color-mix(in srgb, #a78bfa 45%, transparent); background: color-mix(in srgb, #a78bfa 8%, transparent); }
 .card-prox-acao.is-nati.is-futura > i { color: #a78bfa; }
+
+/* ===== Card do Kanban (17/12/2026): mesma ficha nos dois temas ===== */
+#kanban-board .card {
+    padding: 0.85rem 0.9rem 0.7rem !important;
+    gap: 0.55rem;
+    border-radius: 12px !important;
+    border: 1px solid hsl(var(--border)) !important;
+    border-top: 3px solid var(--stage-color, #64748b) !important;
+}
+body[data-theme="light"] #kanban-board .card {
+    box-shadow: 0 1px 2px rgba(43, 22, 16, 0.05), 0 6px 16px -10px rgba(43, 22, 16, 0.22) !important;
+}
+body[data-theme="light"] #kanban-board .card:hover {
+    box-shadow: 0 2px 4px rgba(43, 22, 16, 0.06), 0 12px 24px -12px rgba(43, 22, 16, 0.3) !important;
+}
+#kanban-board .card .card-options-btn {
+    position: absolute; right: 8px; top: 10px;
+    width: 26px; height: 26px; border-radius: 7px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: none; border: none; cursor: pointer; padding: 0;
+    color: var(--text-muted); font-size: 0.95rem; opacity: 0.55;
+    transition: opacity 0.15s, background-color 0.15s;
+}
+#kanban-board .card:hover .card-options-btn { opacity: 1; }
+#kanban-board .card .card-options-btn:hover { background: color-mix(in srgb, var(--text-main) 8%, transparent); color: var(--text-main); }
+
+.kc-head { display: flex; align-items: center; gap: 0.65rem; padding-right: 26px; min-width: 0; }
+.kc-id { flex: 1; min-width: 0; }
+.kc-nome-linha { display: flex; align-items: center; gap: 0.4rem; min-width: 0; }
+#kanban-board .card .card-title {
+    font-size: 0.93rem; font-weight: 600; color: var(--text-main) !important; line-height: 1.25;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; margin: 0;
+}
+.kc-proc { font-size: 0.77rem; color: var(--text-muted); margin-top: 0.1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kc-proc i { font-size: 0.68rem; color: var(--accent-primary); margin-right: 2px; }
+.kc-proc.is-vazio { opacity: 0.7; font-style: italic; }
+
+.kc-unread {
+    flex: none; display: inline-flex; align-items: center; gap: 3px; cursor: pointer;
+    padding: 1px 7px; border-radius: 999px; font-size: 0.68rem; font-weight: 700; font-variant-numeric: tabular-nums;
+    color: #fff; background: #22c55e;
+}
+.kc-unread i { font-size: 0.72rem; }
+
+/* Última mensagem: balão de duas linhas. */
+#kanban-board .card .card-ultima-msg {
+    white-space: normal;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    padding: 0.4rem 0.6rem; border-radius: 4px 10px 10px 10px;
+    background: color-mix(in srgb, var(--text-main) 5%, transparent);
+    font-size: 0.77rem; line-height: 1.4; color: var(--text-muted); opacity: 1;
+}
+
+.kc-chips { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+#kanban-board .card .tag { margin-top: 0 !important; background: color-mix(in srgb, var(--text-main) 6%, transparent) !important; border-color: transparent !important; }
+
+.kc-rodape {
+    display: flex; align-items: center; gap: 0.4rem; min-width: 0;
+    padding-top: 0.55rem; margin-top: 0.05rem;
+    border-top: 1px solid color-mix(in srgb, var(--text-main) 7%, transparent);
+    font-size: 0.74rem; color: var(--text-muted);
+}
+#kanban-board .card .card-origem-icon { background: color-mix(in srgb, var(--text-main) 6%, transparent); }
+.kc-dono { display: inline-flex; align-items: center; cursor: default; }
+.kc-meta { display: inline-flex; align-items: center; gap: 0.15rem; font-size: 0.78rem; }
+.kc-tempo { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kc-tempo i { font-size: 0.68rem; }
+
+/* Tema claro: cores com contraste em fundo branco. */
+body[data-theme="light"] .card-espera.is-folga { color: #047857; background: rgba(16, 185, 129, 0.12); }
+body[data-theme="light"] .card-espera.is-atencao { color: #b45309; background: rgba(245, 158, 11, 0.14); }
+body[data-theme="light"] .card-espera.is-urgente,
+body[data-theme="light"] .card-espera.is-parado { color: #b91c1c; background: rgba(239, 68, 68, 0.1); }
+body[data-theme="light"] .column-stats-waiting { color: #b91c1c; }
+body[data-theme="light"] .card-prox-acao.is-hoje > i,
+body[data-theme="light"] .card-prox-acao.is-hoje .card-prox-acao__quando { color: #b45309; }
+body[data-theme="light"] .card-prox-acao.is-atrasada > i,
+body[data-theme="light"] .card-prox-acao.is-atrasada .card-prox-acao__quando { color: #b91c1c; }
+body[data-theme="light"] .card-prox-acao.is-nati.is-futura > i { color: #7c3aed; }
+body[data-theme="light"] .kc-unread { background: #16a34a; }
