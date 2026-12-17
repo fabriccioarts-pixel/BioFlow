@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=99">
+    <link rel="stylesheet" href="style.css?v=100">
     <script src="theme.js?v=7"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -6049,7 +6049,8 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.min.js"></script>
     <script src="wa_chat_logic.js?v=69"></script>
     <script src="disparo-lista.js?v=1"></script>
-    <script src="app.js?v=74"></script>
+    <script src="app.js?v=75"></script>
+    <script src="proxima-acao-ui.js?v=1"></script>
     <script src="hoje.js?v=6"></script>
     <script src="travas.js?v=3"></script>
     <script src="procedimentos.js?v=2"></script>
@@ -6171,6 +6172,9 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
             <button class="card-ctx-item" onclick="triggerCardAction('ficha')">
                 <i class="fa-solid fa-pen-to-square" style="color: var(--accent-warning);"></i> Ficha e Notas
             </button>
+            <button class="card-ctx-item" onclick="triggerCardAction('proxima')">
+                <i class="fa-solid fa-arrow-right-long" style="color: var(--accent-primary);"></i> Próxima ação
+            </button>
             <button class="card-ctx-item" id="card-menu-item-orc" onclick="triggerCardAction('orcamento')">
                 <i class="fa-solid fa-file-invoice-dollar" style="color: var(--accent-primary);"></i> Orçamento
             </button>
@@ -6222,6 +6226,39 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                 <div style="display: flex; gap: 0.5rem; margin-left: auto;">
                     <button type="button" class="btn-secondary" onclick="closeModals()">Cancelar</button>
                     <button type="button" class="btn-primary" id="ple-save-btn" onclick="pleSave()">Salvar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal: Próxima ação do lead (proxima-acao-ui.js) -->
+    <div class="modal-overlay" id="modalProximaAcao" onclick="if (event.target === this) fecharProximaAcao()">
+        <div class="modal pxa-modal" style="max-width: 520px;">
+            <h2><i class="fa-solid fa-arrow-right-long" style="color: var(--accent-primary);"></i> Próxima ação</h2>
+            <p class="modal-subtitle" id="pxa-lead"></p>
+
+            <button type="button" class="pxa-nati" id="pxa-nati" onclick="sugerirProximaAcaoNati()">
+                <i class="fa-solid fa-wand-magic-sparkles"></i> Sugerir com a Nati
+            </button>
+            <div class="pxa-nati-motivo" id="pxa-nati-motivo" style="display: none;"></div>
+
+            <div class="form-group">
+                <label for="pxa-texto">O que fazer</label>
+                <input type="text" id="pxa-texto" maxlength="140" placeholder="Ex.: Enviar valor do Laser Axilas e opções de pagamento" autocomplete="off">
+                <div class="pxa-chips" id="pxa-acoes"></div>
+            </div>
+
+            <div class="form-group">
+                <label for="pxa-data">Quando</label>
+                <div class="pxa-chips" id="pxa-quando"></div>
+                <input type="datetime-local" id="pxa-data" class="pxa-data">
+            </div>
+
+            <div class="pxa-footer">
+                <button type="button" class="btn-secondary" id="pxa-concluir" onclick="concluirProximaAcao()"><i class="fa-solid fa-check"></i> Concluir ação</button>
+                <div style="display: flex; gap: 0.5rem; margin-left: auto;">
+                    <button type="button" class="btn-secondary" onclick="fecharProximaAcao()">Cancelar</button>
+                    <button type="button" class="btn-primary" onclick="salvarProximaAcao()">Salvar</button>
                 </div>
             </div>
         </div>
@@ -6414,6 +6451,12 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
 
     <div class="lpp-body">
         <div class="lpp-grid">
+            <!-- Próxima ação (proxima-acao-ui.js) -->
+            <div class="lpp-card lpp-section">
+                <div class="lpp-section-title"><i class="fa-solid fa-arrow-right-long"></i> Próxima ação</div>
+                <div id="lpp-prox-acao" class="lpp-section-content"></div>
+            </div>
+
             <!-- Pela conversa (perfil lido pela IA) -->
             <div class="lpp-card lpp-section">
                 <div class="lpp-section-title"><i class="fa-solid fa-wand-magic-sparkles"></i> Pela conversa</div>

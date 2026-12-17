@@ -2381,6 +2381,7 @@ ${avatarHTML}
 
 ${metadataIconsHTML.trim() ? `<div style="display: flex; align-items: center; gap: 0.4rem; color: var(--text-muted); font-size: 0.8rem;">${metadataIconsHTML}</div>` : ''}
 ${ultimaMsgHTML}
+${typeof proxAcaoSeloHTML === 'function' ? proxAcaoSeloHTML(lead) : ''}
 
 <div style="display: flex; gap: 0.35rem; flex-wrap: wrap; align-items: center;">
 ${origemBadgeHTML}
@@ -2483,7 +2484,7 @@ const KANBAN_DRAG_THRESHOLD = 6; // px — abaixo disso ainda conta como clique 
 
 function startKanbanCardDrag(event, id, card) {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
-    if (event.target.closest('.card-options-btn')) return;
+    if (event.target.closest('.card-options-btn') || event.target.closest('.card-prox-acao')) return;
     const rect = card.getBoundingClientRect();
     kanbanPointerDrag = {
         id,
@@ -10761,6 +10762,8 @@ window.triggerCardAction = async function(action) {
         openNotesModal(leadId);
     } else if (action === 'orcamento') {
         openOrcamentoModal(leadId);
+    } else if (action === 'proxima') {
+        if (typeof abrirProximaAcao === 'function') abrirProximaAcao(leadId);
     } else if (action === 'avancar') {
         advanceLeadStage(leadId);
     } else if (action === 'inativar') {
@@ -11327,6 +11330,8 @@ async function openLeadProfile(leadId) {
     badge.style.background = `color-mix(in srgb, ${colInfo.color} 10%, transparent)`;
     badge.style.border = `1px solid color-mix(in srgb, ${colInfo.color} 25%, transparent)`;
     badge.style.color = colInfo.color;
+
+    if (typeof proxAcaoRenderFicha === 'function') proxAcaoRenderFicha(lead);
 
     lppCarregarPerfilConversa(leadId);
     lppCarregarOportunidades(leadId);

@@ -23,6 +23,7 @@ import { AGENTES, ETAPAS, ETAPAS_QUE_O_AGENTE_MOVE, TELAS, FERRAMENTAS as AGENTE
 import { respostaPrecoParaIa, valorAntesDeAgendarRule, separarHandoff, formatarReais, podeInformarValor, CONSULTA_AVALIACAO } from './ia-valor.js';
 import { ehPedidoDeSoro, ehPedidoDeInjetavel, respostaSoroterapiaParaIa, foraDeLinha } from './ia-soroterapia.js';
 import { lerJsonDaIa, recuoAposErro } from './ia-json.js';
+import { limparAcao as proxLimparAcao, limparQuando as proxLimparQuando, montarPromptSugestao as proxMontarPrompt, validarSugestao as proxValidarSugestao } from './proxima-acao.js';
 import { iaRelClassificar, iaRelTs, IA_REL_ORDEM } from './ia-relatorio.js';
 import { pediuParaParar } from './followup-optout.js';
 import { pediuExclusaoDeDados, RESPOSTA_PEDIDO_EXCLUSAO } from './pedido-exclusao.js';
@@ -3921,6 +3922,32 @@ function copilotThrottle(req, res) {
     copilotLastCall.set(user, now);
     return true;
 }
+
+// Sugestão de próxima ação pela Nati: lê o card, o perfil da conversa e as
+// últimas 30 mensagens. Só roda quando alguém clica (não salva nada: o
+// atendente confirma no modal e aí o PUT /api/leads/:id grava).
+app.post('/api/leads/:id/sugerir-proxima-acao', async (req, res) => {
+    try {
+        if (!copilotThrottle(req, res)) return;
+        const rows = await queryD1('SELECT * FROM leads WHERE id = ?', [req.params.id]);
+        const lead = rows && rows[0];
+        if (!lead) return res.status(404).json({ error: 'Lead não encontrado.' });
+        let conversa = '';
+        const variantes = lead.telefone ? [...buildPhoneVariants(String(lead.telefone))] : [];
+        if (variantes.length) {
+            const msgs = await queryD1(`SELECT direction, message FROM wa_messages WHERE phone IN (${variantes.map(() => '?').join(',')}) ORDER BY timestamp DESC LIMIT 30`, variantes) || [];
+            conversa = msgs.reverse().map(r => `${r.direction === 'in' ? 'Paciente' : 'Clínica'}: ${copilotRedact(String(r.message || '').slice(0, 600))}`).join('\n');
+        }
+        const perfil = await queryD1('SELECT resumo, situacao FROM lead_perfil_ia WHERE lead_id = ?', [lead.id]).then(r => r && r[0]).catch(() => null);
+        const hoje = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+        const { sistema, usuario } = proxMontarPrompt({ lead, etapaNome: PERFIL_ETAPA_NOME[lead.column_id], perfil, conversa, hoje });
+        const sugestao = proxValidarSugestao(lerJsonDaIa(await callGeminiCopilot(sistema, usuario, { cru: true, maxTokens: 2048 })));
+        res.json(sugestao);
+    } catch (e) {
+        console.error('sugerir-proxima-acao:', e.message);
+        res.status(502).json({ error: 'A Nati não conseguiu sugerir agora. Tente de novo em instantes.' });
+    }
+});
 
 app.post('/api/copilot/summarize', async (req, res) => {
     try {
@@ -7979,6 +8006,11 @@ queryD1('ALTER TABLE leads ADD COLUMN empresa_id TEXT').catch(() => {});
 // de novo assim que alguém atende (manda mensagem manual ou faz handoff-ai).
 queryD1('ALTER TABLE leads ADD COLUMN qualificado_em DATETIME').catch(() => {});
 
+// Próxima ação do lead (proxima-acao.js): o que fazer, quando (ISO em UTC) e quem anotou.
+queryD1('ALTER TABLE leads ADD COLUMN proxima_acao TEXT').catch(() => {});
+queryD1('ALTER TABLE leads ADD COLUMN proxima_acao_em TEXT').catch(() => {});
+queryD1('ALTER TABLE leads ADD COLUMN proxima_acao_por TEXT').catch(() => {});
+
 // Guarda qual atendente fechou (criou) o orçamento, pra aparecer no relatório de Histórico.
 queryD1('ALTER TABLE agendamentos_financeiro ADD COLUMN orcado_por TEXT').catch(() => {});
 
@@ -10994,6 +11026,13 @@ app.put('/api/leads/:id', async (req, res) => {
         if (empresa_id !== undefined) {
             updates.push('empresa_id = ?');
             params.push(empresa_id || null);
+        }
+
+        // Próxima ação: texto vazio limpa tudo (ação concluída ou removida).
+        if (req.body.proxima_acao !== undefined) {
+            const acao = proxLimparAcao(req.body.proxima_acao);
+            updates.push('proxima_acao = ?', 'proxima_acao_em = ?', 'proxima_acao_por = ?');
+            params.push(acao || null, acao ? proxLimparQuando(req.body.proxima_acao_em) : null, acao ? ((req.user && req.user.username) || null) : null);
         }
 
         if (updates.length > 0) {
