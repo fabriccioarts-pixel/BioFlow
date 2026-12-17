@@ -33,6 +33,8 @@ import { formatoWhatsapp } from './formato-whatsapp.js';
 import { IDIOMA_RULE } from './ia-idioma.js';
 import { periodoDoDiaRule, deveFicarQuieta } from './ia-encerramento.js';
 import { paramsDoUso, resumirUso, SQL_CRIAR_IA_USO, SQL_SOMAR_IA_USO } from './ia-uso.js';
+import { IA_FUNCOES, funcaoPorId, estaLigada, comAtivo } from './ia-funcoes.js';
+import { IA_AJUSTES, MODELOS_FUNDO, lerAjustes, gravacoes, chavesDosAjustes } from './ia-ajustes.js';
 import { SQL_CRIAR_FIGURINHAS, SQL_GUARDAR_FIGURINHA, pareceFigurinha, listaDoPainel, ehFigurinhaMsg, FIGURINHA_ROTULO_IA } from './figurinhas.js';
 import { montarPedidoEnquete, textoEnqueteHistorico, montarPedidoEvento, textoEventoHistorico } from './wa-interativo.js';
 import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
@@ -2202,9 +2204,25 @@ async function natiMarcaSozinha() {
     } catch (e) { return false; }
 }
 
-const NATI_HISTORICO_MSGS = 20;              // mensagens da conversa que a Nati recebe
-const AI_MAX_IMAGES = 2;                       // quantas imagens recentes o agente enxerga
-const AI_MAX_AUDIOS = 1;                       // só a nota de voz mais recente — custa mais token
+// Quantas mensagens/fotos/áudios a Nati recebe: ajustável na janela Agente de
+// IA (ver ia-ajustes.js; padrão 20 / 2 / 1).
+// Ajustes manuais da IA (ver ia-ajustes.js), com cache curto pra não ler o
+// banco a cada chamada.
+let _iaAjustesCache = null, _iaAjustesEm = 0;
+async function iaAjustes() {
+    if (_iaAjustesCache && Date.now() - _iaAjustesEm < 60000) return _iaAjustesCache;
+    try {
+        const chaves = chavesDosAjustes();
+        const rows = await queryD1(`SELECT key, value FROM crm_settings WHERE key IN (${chaves.map(() => '?').join(',')})`, chaves);
+        _iaAjustesCache = lerAjustes(new Map((rows || []).map(r => [r.key, r.value])));
+        _iaAjustesEm = Date.now();
+    } catch (e) {
+        console.error('ia_ajustes:', e.message);
+        if (!_iaAjustesCache) return lerAjustes(new Map());
+    }
+    return _iaAjustesCache;
+}
+async function modeloFundo() { return (await iaAjustes()).modelo_fundo; }
 const AI_IMG_MAX_BYTES = 5 * 1024 * 1024;
 
 // Baixa uma mídia da Meta e devolve { mimeType, data(base64) } — ou null.
@@ -2255,9 +2273,10 @@ async function getWhatsappAiHistory(phone, limit = 12, meta = null, recentes = l
     // Imagens recebidas mais recentes que o agente vai "ver" (base64 inline na chamada).
     const imgRe = /\/api\/whatsapp\/media\/(\d+)\.(jpe?g|png|webp)/i;
     const imgCache = {};
-    if (await getWhatsappAiVision()) {
+    const ajustesIa = await iaAjustes();
+    if (ajustesIa.nati_imagens > 0 && await getWhatsappAiVision()) {
         const idxs = [];
-        for (let i = ordered.length - 1; i >= iniRecentes && idxs.length < AI_MAX_IMAGES; i--) {
+        for (let i = ordered.length - 1; i >= iniRecentes && idxs.length < ajustesIa.nati_imagens; i--) {
             const r = ordered[i];
             if (r.direction === 'in' && typeof r.message === 'string' && imgRe.test(r.message)) idxs.push(i);
         }
@@ -2270,9 +2289,9 @@ async function getWhatsappAiHistory(phone, limit = 12, meta = null, recentes = l
     // Nota de voz mais recente que o agente vai "escutar" (mesmo esquema da imagem).
     const audioRe = /\/api\/whatsapp\/media\/(\d+)\.(ogg|oga|opus|mp3|m4a|amr)/i;
     const audioCache = {};
-    if (await getWhatsappAiAudio()) {
+    if (ajustesIa.nati_audios > 0 && await getWhatsappAiAudio()) {
         const idxs = [];
-        for (let i = ordered.length - 1; i >= iniRecentes && idxs.length < AI_MAX_AUDIOS; i--) {
+        for (let i = ordered.length - 1; i >= iniRecentes && idxs.length < ajustesIa.nati_audios; i--) {
             const r = ordered[i];
             if (r.direction === 'in' && typeof r.message === 'string' && audioRe.test(r.message)) idxs.push(i);
         }
@@ -3323,9 +3342,9 @@ async function callGeminiForWhatsappReply(phone) {
     const historyMeta = {};
     // 40 mensagens: com 12, a Nati pediu de novo o nome que a paciente tinha mandado 16
     // mensagens antes (14/12/2026). Mesma janela que a marcação confere.
-    // ECONOMIA (17/12/2026): 20 mensagens em vez de 40. O que é mais antigo já
-    // está resumido no perfil do lead e nos fatos da conversa.
-    const history = await getWhatsappAiHistory(phone, NATI_HISTORICO_MSGS, historyMeta, 12);
+    // ECONOMIA (17/12/2026): 20 mensagens em vez de 40 (ajustável, ver
+    // ia-ajustes.js). O mais antigo já está no perfil do lead e nos fatos.
+    const history = await getWhatsappAiHistory(phone, (await iaAjustes()).nati_historico, historyMeta, 12);
     // Paciente que volta depois de dias/meses: marca a pausa, senão a IA responde
     // à objeção antiga ("deixa pra depois") como se fosse da mensagem anterior.
     const retomada = retomadaDaConversa(historyMeta.todas);
@@ -3960,7 +3979,7 @@ const COPILOT_MODEL = 'gemini-3.6-flash';
 // follow-up) usam o Flash-Lite: US$ 0,30/M tokens de entrada contra 0,75 do
 // 3.6 Flash (que vai a 1,50 em 01/01/2027). Quem fala com o paciente (Nati,
 // follow-up, retomada, rascunho) continua no modelo de cima.
-const MODELO_FUNDO = 'gemini-3.5-flash-lite';
+// Qual é: ajustável na janela Agente de IA (modeloFundo(), ver ia-ajustes.js).
 const copilotLastCall = new Map(); // username -> timestamp (anti-spam simples)
 
 function copilotRedact(text) {
@@ -4054,7 +4073,7 @@ app.post('/api/leads/:id/sugerir-proxima-acao', async (req, res) => {
         const perfil = await queryD1('SELECT resumo, situacao FROM lead_perfil_ia WHERE lead_id = ?', [lead.id]).then(r => r && r[0]).catch(() => null);
         const hoje = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
         const { sistema, usuario } = proxMontarPrompt({ lead, etapaNome: PERFIL_ETAPA_NOME[lead.column_id], perfil, conversa, hoje });
-        const sugestao = proxValidarSugestao(lerJsonDaIa(await callGeminiCopilot(sistema, usuario, { cru: true, maxTokens: 2048, origem: 'proxima-acao', modelo: MODELO_FUNDO })));
+        const sugestao = proxValidarSugestao(lerJsonDaIa(await callGeminiCopilot(sistema, usuario, { cru: true, maxTokens: 2048, origem: 'proxima-acao', modelo: await modeloFundo() })));
         res.json(sugestao);
     } catch (e) {
         console.error('sugerir-proxima-acao:', e.message);
@@ -7688,6 +7707,51 @@ app.put('/api/settings/orcamento-empresa', async (req, res) => {
 // a regra crítica de silêncio (WHATSAPP_AI_SILENCE_RULE) NÃO é editável por
 // aqui, é sempre anexada pelo backend, pra ninguém quebrar o mecanismo de
 // handoff sem querer ao editar o texto.
+// Interruptores das funções automáticas de IA (ver ia-funcoes.js). Cada um
+// grava no "ativo" da config que a própria função já lê.
+app.get('/api/ia-funcoes', async (req, res) => {
+    try {
+        const chaves = IA_FUNCOES.map(f => f.chave);
+        const rows = await queryD1(`SELECT key, value FROM crm_settings WHERE key IN (${chaves.map(() => '?').join(',')})`, chaves);
+        const por = new Map((rows || []).map(r => [r.key, r.value]));
+        res.json({ funcoes: IA_FUNCOES.map(f => ({ id: f.id, nome: f.nome, descricao: f.descricao, ligada: estaLigada(f, por.get(f.chave)) })) });
+    } catch (e) { console.error('ia-funcoes:', e); res.status(500).json({ error: 'Erro ao ler as funções.' }); }
+});
+app.put('/api/ia-funcoes/:id', async (req, res) => {
+    if (!req.user || req.user.role !== 'admin') return res.status(403).json({ error: 'Só administradores podem ligar ou desligar funções.' });
+    const f = funcaoPorId(req.params.id);
+    if (!f) return res.status(404).json({ error: 'Função desconhecida.' });
+    try {
+        const r = await queryD1('SELECT value FROM crm_settings WHERE key = ?', [f.chave]);
+        const valor = comAtivo(r && r[0] ? r[0].value : null, !!(req.body && req.body.ligada));
+        await queryD1('INSERT INTO crm_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [f.chave, valor]);
+        res.json({ id: f.id, ligada: estaLigada(f, valor) });
+    } catch (e) { console.error('ia-funcoes:', e); res.status(500).json({ error: 'Erro ao salvar.' }); }
+});
+
+// Ajustes manuais da IA (ver ia-ajustes.js).
+app.get('/api/ia-ajustes', async (req, res) => {
+    try {
+        _iaAjustesCache = null;
+        const valores = await iaAjustes();
+        res.json({ ajustes: IA_AJUSTES.map(a => ({ ...a, valor: valores[a.id] })), modelos: MODELOS_FUNDO });
+    } catch (e) { console.error('ia-ajustes:', e); res.status(500).json({ error: 'Erro ao ler os ajustes.' }); }
+});
+app.put('/api/ia-ajustes', async (req, res) => {
+    if (!req.user || req.user.role !== 'admin') return res.status(403).json({ error: 'Só administradores podem mudar os ajustes.' });
+    try {
+        const chaves = chavesDosAjustes();
+        const rows = await queryD1(`SELECT key, value FROM crm_settings WHERE key IN (${chaves.map(() => '?').join(',')})`, chaves);
+        const atual = new Map((rows || []).map(r => [r.key, r.value]));
+        for (const g of gravacoes(atual, (req.body && req.body.ajustes) || {})) {
+            await queryD1('INSERT INTO crm_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [g.chave, g.valor]);
+        }
+        _iaAjustesCache = null;
+        const valores = await iaAjustes();
+        res.json({ ajustes: IA_AJUSTES.map(a => ({ ...a, valor: valores[a.id] })) });
+    } catch (e) { console.error('ia-ajustes:', e); res.status(500).json({ error: 'Erro ao salvar os ajustes.' }); }
+});
+
 // Consumo do Gemini por origem nos últimos N dias (ver ia-uso.js).
 app.get('/api/ia-uso', async (req, res) => {
     if (!req.user || req.user.role !== 'admin') return res.status(403).json({ error: 'Só administradores.' });
@@ -14514,7 +14578,7 @@ Responda numa única linha, exatamente "ENCERRADA: <motivo em até 8 palavras>" 
 
 CONVERSA:
 ${conversa}`;
-        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODELO_FUNDO}:generateContent`, {
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${await modeloFundo()}:generateContent`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
             body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }] })
@@ -16458,7 +16522,7 @@ Seja RIGOROSO: se a conversa já foi bem encaminhada, se o lead só agradeceu/de
 
     let veredito = [];
     try {
-        veredito = lerJsonDaIa(await callGeminiCopilot(sys, userText, { cru: true, maxTokens: 8192, origem: 'detector-oportunidades', modelo: MODELO_FUNDO }), 'array');
+        veredito = lerJsonDaIa(await callGeminiCopilot(sys, userText, { cru: true, maxTokens: 8192, origem: 'detector-oportunidades', modelo: await modeloFundo() }), 'array');
     } catch (e) {
         console.error('opps: leitura da IA falhou:', e.message);
         dbg.erro = e.message;
@@ -16629,7 +16693,7 @@ Regras: cada item das listas em no máximo 1 linha direta; no máximo 5 itens po
 
     let digest = null;
     try {
-        digest = lerJsonDaIa(await callGeminiCopilot(sys, userText, { cru: true, maxTokens: 8192, origem: 'insights', modelo: MODELO_FUNDO }));
+        digest = lerJsonDaIa(await callGeminiCopilot(sys, userText, { cru: true, maxTokens: 8192, origem: 'insights', modelo: await modeloFundo() }));
     } catch (e) {
         console.error('ai-insights: geração do digest falhou:', e.message);
         return dbg; // já registrado acima: tenta de novo em 1h
@@ -17352,7 +17416,7 @@ async function perfilTabela() {
         perguntas TEXT, situacao TEXT, resumo TEXT, msgs_ate TEXT, updated_at TEXT)`);
     perfilTabelaOk = true;
 }
-const PERFIL_LOTE = 12;
+// Leads por rodada: ajustável (perfil_lote, ver ia-ajustes.js; padrão 12).
 const PERFIL_ETAPA_NOME = { 'col-entrada': 'Entrada', 'col-contatado': 'Em conversa', 'col-descoberta': 'Descoberta', 'col-orcado': 'Valor apresentado', 'col-negociando': 'Negociando', 'col-agendado': 'Agendado', 'col-ganho': 'Ganho', 'col-perdido': 'Follow Up' };
 
 async function perfilChamarIA(sistema, usuario) {
@@ -17361,7 +17425,7 @@ async function perfilChamarIA(sistema, usuario) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 40000);
     try {
-        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODELO_FUNDO}:generateContent`, {
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${await modeloFundo()}:generateContent`, {
             method: 'POST', signal: ctrl.signal,
             headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
             body: JSON.stringify({
@@ -17469,10 +17533,10 @@ const PERFIL_SELECT = `SELECT l.id, l.nome, l.telefone, l.origem, l.column_id, l
 // ECONOMIA (17/12/2026): lead novo é lido logo; depois, a mesma conversa só é
 // relida se a última leitura tem 4 h ou mais (antes relia a cada pausa de 10
 // min do papo, várias vezes por dia por lead). O botão "Reler" continua na hora.
-const PERFIL_RELER_HORAS = 4;
-const PERFIL_PENDENTE = `l.telefone IS NOT NULL AND l.telefone != '' AND l.last_msg_at IS NOT NULL
+// Horas: ajustável (perfil_reler_horas, ver ia-ajustes.js; padrão 4).
+const perfilPendente = (horas) => `l.telefone IS NOT NULL AND l.telefone != '' AND l.last_msg_at IS NOT NULL
     AND (p.lead_id IS NULL OR p.msgs_ate IS NULL
-        OR (p.msgs_ate < l.last_msg_at AND (p.updated_at IS NULL OR p.updated_at <= datetime('now', '-${PERFIL_RELER_HORAS} hours'))))`;
+        OR (p.msgs_ate < l.last_msg_at AND (p.updated_at IS NULL OR p.updated_at <= datetime('now', '-${Math.max(1, Math.round(Number(horas) || 4))} hours'))))`;
 
 async function perfilLeadTick() {
     const cfg = await perfilGetConfig();
@@ -17480,7 +17544,8 @@ async function perfilLeadTick() {
     await perfilTabela();
     // Espera a conversa assentar 10 min, pra não ler no meio de um papo.
     const corte = flowDbTime(-10 * 60000);
-    const fila = await queryD1(`${PERFIL_SELECT} WHERE ${PERFIL_PENDENTE} AND l.last_msg_at <= ? ORDER BY l.last_msg_at DESC LIMIT ${PERFIL_LOTE}`, [corte]) || [];
+    const aj = await iaAjustes();
+    const fila = await queryD1(`${PERFIL_SELECT} WHERE ${perfilPendente(aj.perfil_reler_horas)} AND l.last_msg_at <= ? ORDER BY l.last_msg_at DESC LIMIT ${Math.max(1, Math.round(Number(aj.perfil_lote) || 12))}`, [corte]) || [];
     if (!fila.length) return { lidos: 0 };
     let ia = 0, semIa = 0, erros = 0, parou = false;
     await Promise.all(fila.map(async (lead) => {
@@ -17505,7 +17570,7 @@ async function perfilStatus() {
     const [t] = await queryD1(`SELECT
         (SELECT count(*) FROM leads l WHERE l.telefone IS NOT NULL AND l.telefone != '' AND l.last_msg_at IS NOT NULL) AS com_conversa,
         (SELECT count(*) FROM lead_perfil_ia WHERE situacao IS NOT NULL) AS lidos,
-        (SELECT count(*) FROM leads l LEFT JOIN lead_perfil_ia p ON p.lead_id = l.id WHERE ${PERFIL_PENDENTE}) AS na_fila`) || [{}];
+        (SELECT count(*) FROM leads l LEFT JOIN lead_perfil_ia p ON p.lead_id = l.id WHERE ${perfilPendente((await iaAjustes()).perfil_reler_horas)}) AS na_fila`) || [{}];
     return t || {};
 }
 
@@ -18348,7 +18413,7 @@ async function hojeRecebidoMes(dia) {
 async function hojeGeminiJSON(systemPrompt, userText) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) throw new Error('GEMINI_API_KEY não configurada no servidor.');
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODELO_FUNDO}:generateContent`, {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${await modeloFundo()}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
         body: JSON.stringify({
@@ -18406,7 +18471,8 @@ async function hojeGerarResumo(origem) {
     };
 
     let ia = null, erroIa = null;
-    try {
+    if (!(await hojeIaLigada())) erroIa = 'desligado';
+    else try {
         const diaSemana = new Date(`${dia}T12:00:00Z`).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
         ia = await hojeGeminiJSON(HOJE_PROMPT, `Hoje é ${diaSemana}.\nDados do dia (JSON):\n${JSON.stringify(dados)}\n\nPrioridades que o briefing do gestor já apontou:\n${briefing ? briefing.prioridades.slice(0, 6).join('\n') : '(sem briefing)'}`);
     } catch (e) { erroIa = e.message; console.error('[hoje] Gemini:', e.message); }
@@ -18415,6 +18481,14 @@ async function hojeGerarResumo(origem) {
     const registro = { dia, gerado_em: new Date().toISOString(), origem, dados, contatos_esperando, ia, erro_ia: erroIa, erro_briefing: erroBriefing };
     await queryD1("INSERT INTO crm_settings (key, value) VALUES ('hoje_resumo', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [JSON.stringify(registro)]);
     return registro;
+}
+
+// Interruptor "Resumo do dia" (ver ia-funcoes.js).
+async function hojeIaLigada() {
+    try {
+        const r = await queryD1("SELECT value FROM crm_settings WHERE key = 'hoje_ia_config'");
+        return estaLigada(funcaoPorId('resumo_hoje'), r && r[0] ? r[0].value : null);
+    } catch (e) { return true; }
 }
 
 async function hojeLerResumo() {

@@ -347,6 +347,10 @@
             box.innerHTML = '<p class="hoje-vazio">Preparando o resumo do dia…</p>';
             return;
         }
+        if (!ia && r.erro_ia === 'desligado') {
+            box.innerHTML = '<p class="hoje-vazio">O resumo com IA está desligado (Agente de IA → Funções automáticas). Os números do dia continuam abaixo.</p>';
+            return;
+        }
         if (!ia) {
             box.innerHTML = `<p class="hoje-vazio">Não consegui gerar o resumo com o Gemini agora${r.erro_ia ? ` (${esc(r.erro_ia)})` : ''}. Tente “Atualizar resumo” em alguns minutos.</p>`;
             return;
