@@ -17646,7 +17646,18 @@ async function gestorBriefing({ momento } = {}) {
     const corteNoite = momento === 'manha' ? gestorUtcDe(ontem, 18) : gestorUtcDe(hoje, 0);
     const leadsNoite = leads.filter(l => String(l.created_at) >= corteNoite);
     const porOrigem = {};
-    for (const l of leadsNoite) { const o = l.origem || 'Sem origem'; porOrigem[o] = (porOrigem[o] || 0) + 1; }
+    // Origem por anúncio: o título do clique ("Converse conosco") é o mesmo em
+    // todos os criativos; com o id do anúncio (ad_referral.source_id) mostra o
+    // nome do anúncio. Sem id ou anúncio ainda não sincronizado, fica a origem.
+    const origemDoLead = l => {
+        try {
+            const refj = l.ad_referral ? JSON.parse(l.ad_referral) : null;
+            const ad = refj && refj.source_id ? anuncioPorId.get(String(refj.source_id)) : null;
+            if (ad && ad.name) return `Meta Ads: ${String(ad.name).trim()}`;
+        } catch (e) { /* referral quebrado: usa a origem */ }
+        return l.origem || 'Sem origem';
+    };
+    for (const l of leadsNoite) { const o = origemDoLead(l); porOrigem[o] = (porOrigem[o] || 0) + 1; }
     marca('leads_noite', `${leadsNoite.length} lead(s)`);
 
     // ---- 4) Números da Meta: dia de referência x média dos 7 dias anteriores ----
