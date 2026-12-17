@@ -30,6 +30,7 @@ import { pediuExclusaoDeDados, RESPOSTA_PEDIDO_EXCLUSAO } from './pedido-exclusa
 import { decidirEsperaIa, horarioDaResposta, RITMO_IA_PADRAO } from './ia-ritmo.js';
 import { deveReativarPorTemplate } from './reativacao-template.js';
 import { formatoWhatsapp } from './formato-whatsapp.js';
+import { IDIOMA_RULE } from './ia-idioma.js';
 import { montarPedidoEnquete, textoEnqueteHistorico, montarPedidoEvento, textoEventoHistorico } from './wa-interativo.js';
 import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
 import { separarEsperando, motivoIgnorarEsperando } from './conversas-esperando.js';
@@ -3282,7 +3283,7 @@ async function callGeminiForWhatsappReply(phone) {
         // Abertura curta e preço em degraus (ver ia-abertura.js).
         + PRECO_EM_DEGRAUS_RULE + LASER_DESCOBERTA_RULE + aberturaRule(!retomada && ehPrimeiraResposta(historyMeta.todas))
         // Fatos: no fim, pra pesar mais que os exemplos do contexto (ver ia-fatos.js).
-        + WHATSAPP_AI_FATOS_RULE
+        + WHATSAPP_AI_FATOS_RULE + IDIOMA_RULE
         + (agendaAtiva ? WHATSAPP_AI_HORARIOS_RULE : '')
         + (agendarAtivo ? WHATSAPP_AI_AGENDAR_RULE + WHATSAPP_AI_TAXA_RESERVA_RULE + (marcaSozinha ? '' : WHATSAPP_AI_COMBINAR_RULE) + jaAgendado.texto : '');
 
@@ -14768,7 +14769,7 @@ async function followupTextoDaNati(lead, phone, passoIdx, total) {
         perfil = (pr && pr[0]) || null;
     } catch (e) { /* sem perfil, a Nati usa só a conversa */ }
     const systemPrompt = (await getWhatsappAiContext()) + getNowContextForPrompt(await getHorarioAtendimento())
-        + (await getAdContextForPhone(phone)) + WHATSAPP_AI_FATOS_RULE
+        + (await getAdContextForPhone(phone)) + WHATSAPP_AI_FATOS_RULE + IDIOMA_RULE
         + followupIaRule({ passoIdx, total, nome: safeLeadFirstName(lead.nome) || '', perfil });
     // 1º lembrete = prova social: a Nati pode buscar uma foto de resultado do
     // procedimento na biblioteca (a mesma ferramenta do chat). Uma busca só.
