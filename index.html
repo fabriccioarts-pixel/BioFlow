@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=103">
+    <link rel="stylesheet" href="style.css?v=104">
     <script src="theme.js?v=8"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -6060,7 +6060,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="wa_chat_logic.js?v=69"></script>
     <script src="disparo-lista.js?v=1"></script>
     <script src="temperatura.js?v=1"></script>
-    <script src="app.js?v=77"></script>
+    <script src="app.js?v=78"></script>
     <script src="proxima-acao-ui.js?v=2"></script>
     <script src="hoje.js?v=6"></script>
     <script src="travas.js?v=3"></script>
@@ -6436,60 +6436,72 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
 
 <!-- Lead Profile Panel -->
 <div id="lead-profile-overlay" onclick="closeLeadProfile()" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.5); z-index:10000; backdrop-filter:blur(2px);"></div>
-<div id="lead-profile-panel" class="lead-profile-panel">
+<div id="lead-profile-panel" class="lead-profile-panel lpp-compacta">
+    <!-- Ficha compacta (17/12/2026): cabeçalho numa linha, faixa de resumo e
+         duas colunas que crescem cada uma por si (sem buraco embaixo). -->
     <div class="lpp-header">
         <button class="lpp-close-btn" onclick="closeLeadProfile()" aria-label="Fechar">Fechar</button>
         <div class="lpp-identity-row">
             <div class="lpp-avatar-wrap">
                 <div id="lpp-avatar" class="lpp-avatar"></div>
                 <div class="lpp-identity">
-                    <h2 id="lpp-name" class="lpp-name"></h2>
+                    <div class="lpp-nome-linha">
+                        <h2 id="lpp-name" class="lpp-name"></h2>
+                        <div id="lpp-column-badge" class="lpp-column-badge"></div>
+                    </div>
                     <div id="lpp-contact" class="lpp-contact"></div>
+                    <div id="lpp-tags" class="lpp-tags"></div>
                 </div>
             </div>
+            <div class="lpp-quick-actions">
+                <button id="lpp-btn-edit" class="lpp-action-btn lpp-action-btn--ghost" onclick="lppEditLead()">
+                    <i class="fa-solid fa-pen"></i> Editar
+                </button>
+                <button id="lpp-btn-chat" class="lpp-action-btn lpp-action-btn--chat" onclick="lppOpenChat()">
+                    <i class="fa-brands fa-whatsapp"></i> Abrir chat
+                </button>
+            </div>
         </div>
-        <div class="lpp-quick-actions">
-            <button id="lpp-btn-edit" class="lpp-action-btn lpp-action-btn--ghost" onclick="lppEditLead()">
-                <i class="fa-solid fa-pen"></i> Editar
-            </button>
-            <button id="lpp-btn-chat" class="lpp-action-btn lpp-action-btn--chat" onclick="lppOpenChat()">
-                <i class="fa-brands fa-whatsapp"></i> Abrir Chat
-            </button>
-        </div>
-        <div id="lpp-tags" class="lpp-tags"></div>
-        <div id="lpp-column-badge" class="lpp-column-badge"></div>
+        <!-- Faixa de resumo: origem, responsável, contato, quem respondeu, aniversário (app.js) -->
+        <div id="lpp-info" class="lpp-resumo"></div>
     </div>
 
     <div class="lpp-body">
-        <div class="lpp-grid">
-            <!-- Próxima ação (proxima-acao-ui.js) -->
-            <div class="lpp-card lpp-section">
-                <div class="lpp-section-title"><i class="fa-solid fa-arrow-right-long"></i> Próxima ação</div>
-                <div id="lpp-prox-acao" class="lpp-section-content"></div>
+        <div class="lpp-colunas">
+            <div class="lpp-col">
+                <!-- Próxima ação (proxima-acao-ui.js) -->
+                <div class="lpp-bloco">
+                    <div class="lpp-section-title"><i class="fa-solid fa-arrow-right-long"></i> Próxima ação</div>
+                    <div id="lpp-prox-acao" class="lpp-section-content"></div>
+                </div>
+
+                <!-- Notas — prévia resumida e "Ver mais" quando o texto é longo -->
+                <div class="lpp-bloco lpp-notas-card" id="lpp-notas-section">
+                    <div class="lpp-section-title"><i class="fa-solid fa-note-sticky"></i> Notas</div>
+                    <div id="lpp-notas" class="lpp-section-content lpp-notas-text"></div>
+                    <button type="button" id="lpp-notas-toggle" class="lpp-notas-toggle" onclick="lppToggleNotas()" hidden>Ver mais</button>
+                </div>
+
+                <!-- Valores apresentados (some quando ninguém passou valor) -->
+                <div class="lpp-bloco" id="lpp-oport-section" hidden>
+                    <div class="lpp-section-title"><i class="fa-solid fa-lightbulb"></i> Valores apresentados</div>
+                    <div id="lpp-oportunidade" class="lpp-section-content"></div>
+                </div>
             </div>
 
-            <!-- Pela conversa (perfil lido pela IA) -->
-            <div class="lpp-card lpp-section">
-                <div class="lpp-section-title"><i class="fa-solid fa-wand-magic-sparkles"></i> Pela conversa</div>
-                <div id="lpp-perfil-ia" class="lpp-section-content"></div>
-            </div>
+            <div class="lpp-col">
+                <!-- Pela conversa (perfil lido pela IA) -->
+                <div class="lpp-bloco">
+                    <div class="lpp-section-title"><i class="fa-solid fa-wand-magic-sparkles"></i> Pela conversa
+                        <span id="lpp-perfil-reler" class="lpp-titulo-acao"></span></div>
+                    <div id="lpp-perfil-ia" class="lpp-section-content"></div>
+                </div>
 
-            <!-- Valores apresentados na conversa (oportunidade de ganho) -->
-            <div class="lpp-card lpp-section">
-                <div class="lpp-section-title"><i class="fa-solid fa-lightbulb"></i> Valores apresentados</div>
-                <div id="lpp-oportunidade" class="lpp-section-content"></div>
-            </div>
-
-            <!-- Origem -->
-            <div class="lpp-card lpp-section">
-                <div class="lpp-section-title"><i class="fa-solid fa-location-dot"></i> Origem</div>
-                <div id="lpp-origem" class="lpp-section-content"></div>
-            </div>
-
-            <!-- Informações -->
-            <div class="lpp-card lpp-section">
-                <div class="lpp-section-title"><i class="fa-solid fa-circle-info"></i> Informações</div>
-                <div id="lpp-info" class="lpp-section-content"></div>
+                <!-- Origem detalhada (anúncio, campanha, ID do clique); some quando não há -->
+                <div class="lpp-bloco" id="lpp-origem-section" hidden>
+                    <div class="lpp-section-title"><i class="fa-solid fa-location-dot"></i> Anúncio</div>
+                    <div id="lpp-origem" class="lpp-section-content"></div>
+                </div>
             </div>
         </div>
 
@@ -6543,13 +6555,6 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                     <div id="lpp-atividade" class="lpp-section-content"></div>
                 </div>
             </div>
-        </div>
-
-        <!-- Notas -->
-        <div class="lpp-card lpp-section lpp-notas-card" id="lpp-notas-section">
-            <div class="lpp-section-title"><i class="fa-solid fa-note-sticky"></i> Notas</div>
-            <div id="lpp-notas" class="lpp-section-content lpp-notas-text"></div>
-            <button type="button" id="lpp-notas-toggle" class="lpp-notas-toggle" onclick="lppToggleNotas()" hidden>Ver mais</button>
         </div>
     </div>
 </div>
