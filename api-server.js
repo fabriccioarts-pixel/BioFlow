@@ -31,6 +31,7 @@ import { decidirEsperaIa, horarioDaResposta, RITMO_IA_PADRAO } from './ia-ritmo.
 import { deveReativarPorTemplate } from './reativacao-template.js';
 import { formatoWhatsapp } from './formato-whatsapp.js';
 import { IDIOMA_RULE } from './ia-idioma.js';
+import { periodoDoDiaRule, deveFicarQuieta } from './ia-encerramento.js';
 import { montarPedidoEnquete, textoEnqueteHistorico, montarPedidoEvento, textoEventoHistorico } from './wa-interativo.js';
 import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
 import { separarEsperando, motivoIgnorarEsperando } from './conversas-esperando.js';
@@ -3210,7 +3211,7 @@ function getNowContextForPrompt(horario) {
         .map(d => `- ${DIAS_SEMANA_NOME[d]}: ${horario[d].aberto ? `${horario[d].abre} às ${horario[d].fecha}` : 'fechado'}`)
         .join('\n');
 
-    return `\n\n[AGORA] Hoje é ${parts.weekday}, ${parts.day}/${parts.month}/${parts.year}, ${parts.hour}:${parts.minute} (horário de Brasília).${avisoHorario} Quando mencionar um dia da semana que é HOJE, deixe isso explícito ("hoje" ou "ainda hoje") — nunca cite o nome do dia sozinho nesse caso, senão o paciente pode entender como uma data futura.`
+    return `\n\n[AGORA] Hoje é ${parts.weekday}, ${parts.day}/${parts.month}/${parts.year}, ${parts.hour}:${parts.minute} (horário de Brasília).${periodoDoDiaRule(parts.hour)}${avisoHorario} Quando mencionar um dia da semana que é HOJE, deixe isso explícito ("hoje" ou "ainda hoje") — nunca cite o nome do dia sozinho nesse caso, senão o paciente pode entender como uma data futura.`
         + `\n\n[HORÁRIO DE ATENDIMENTO] Horário oficial e atualizado — se o contexto acima citar outro horário, vale este:\n${linhasHorario}`;
 }
 
@@ -4545,6 +4546,17 @@ async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs
         // uma mensagem mais nova do lead já chegou (fila do event loop, retry da
         // Meta etc.), desiste na hora — a invocação da mensagem mais nova cuida.
         if (await aiReplySupersededBy(phone, incomingWamid, triggerTs)) return;
+
+        // Conversa já encerrada por nós (última leva sem pergunta) e a paciente só
+        // agradeceu ou confirmou: não responde, senão vira despedida em loop
+        // (ver ia-encerramento.js). Também poupa a chamada ao Gemini.
+        try {
+            const ult = await queryD1('SELECT direction, message, timestamp FROM wa_messages WHERE phone = ? ORDER BY timestamp DESC, rowid DESC LIMIT 10', [phone]);
+            if (deveFicarQuieta((ult || []).slice().reverse())) {
+                console.log(`IA: ${phone} só agradeceu depois da nossa despedida, sem resposta`);
+                return;
+            }
+        } catch (e) { console.error('IA: checagem de fim de conversa falhou, seguindo:', e.message); }
 
         const { text: replyText, mediaId, pixPedido, protocoloTaxa } = await callGeminiForWhatsappReply(phone);
         if (!replyText) return;
