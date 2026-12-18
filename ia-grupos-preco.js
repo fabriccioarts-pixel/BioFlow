@@ -143,8 +143,14 @@ export function respostaDepilacaoParaIa(tabela, pedido, { formatar, podeInformar
         regioes,
         ...(combos.length ? { combos: combos.map(limpo) } : {}),
         ...(indicado ? { combo_indicado: limpo(indicado) } : {}),
-        instrucao: 'DUAS OU MAIS REGIÕES (pedidas agora ou antes na conversa): ofereça UM combo como recomendação. Use "combo_indicado" quando vier; senão escolha em "combos" o de menor valor que inclua todas as regiões que ele pediu. Diga o nome, o que inclui, as sessões e os dois valores (à vista e parcelado), em no máximo duas frases. Como segunda opção, numa linha, diga que dá pra começar só por uma das regiões, sem valores. NÃO liste valores por região nesse caso; só se ele pedir. Se nenhum combo inclui todas as regiões pedidas, use as linhas por região, só o protocolo de 10 sessões de cada. '
-            + 'UMA REGIÃO: use só a linha da região que o paciente pediu (se ele não disse a região, pergunte qual é, sem citar valores). UM número na frente: o valor da sessão avulsa, como a porta de entrada pra primeira sessão. Logo depois, na mesma mensagem e em uma frase, o protocolo de 10 sessões como o jeito de economizar (valor por sessão, valor total, o parcelamento se vier, o bônus de 1 sessão extra e o presente do anúncio, que vem com o pacote). O pacote de 5 sessões só se ela perguntar. Nada de lista de opções nem de "qual dessas faz mais sentido?". Se ela não disse qual virilha, use a virilha completa + perianal e não cite a virilha simples. '
+        // Oferta aprovada pela Dra. em 18/12/2026: a cortesia vem na frente e os pacotes
+        // são apresentados pessoalmente, na sessão.
+        cortesia: '1ª sessão de axila ou buço por nossa conta, pra quem nunca fez laser na Natuclinic (1 por CPF, uma área só, em Taguatinga)',
+        instrucao: 'NA FRENTE, A CORTESIA: quem nunca fez laser aqui ganha a 1ª sessão de AXILA ou BUÇO por nossa conta (uma área só, 1 por CPF; linha alba e outras regiões não entram). '
+            + 'PEDIU AXILA OU BUÇO: diga que a 1ª sessão dela é por nossa conta e convide pra marcar; não passe valor nem pacote, a não ser que ela pergunte. '
+            + 'PEDIU OUTRA REGIÃO (só uma): use só a linha dessa região. Em uma frase, o valor da sessão avulsa e, na mesma mensagem, o convite pra começar pela sessão grátis de axila ou buço, onde a equipe avalia a pele e apresenta os pacotes pessoalmente. Se ela não disse qual virilha, use a virilha completa + perianal e não cite a virilha simples. '
+            + 'DUAS OU MAIS REGIÕES: o mesmo convite da cortesia; valor só do combo que inclui as regiões pedidas ("combo_indicado" quando vier; senão o de menor valor em "combos" que inclua todas), em uma frase, e só se ela perguntar o valor. '
+            + 'Pacote de 5 ou 10 sessões e combos: só se ela perguntar, com o bônus de 1 sessão extra do pacote. Ela disse que já fez laser AQUI: sem cortesia, passe a avulsa da região e o protocolo de 10 sessões como economia. Nada de lista de opções nem de "qual dessas faz mais sentido?". '
             + 'Valores EXATOS; não faça outras contas. Região fora da lista: diga que confirma com a equipe.'
     };
 }

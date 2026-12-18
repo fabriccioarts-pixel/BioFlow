@@ -3,7 +3,7 @@
 // quem marcou: a API do Amigo não devolve a observação ("AGENDADO PELA NATI…").
 import { ehBloqueio } from './agenda-bloqueio.js';
 import { LABIO } from './agenda-livre.js';
-import { semMarcaNati, agendamentoDoFone } from './agenda-marcar.js';
+import { semMarcaNati, agendamentoDoFone, OBSERVACAO_CORTESIA as CORTESIA_OBS } from './agenda-marcar.js';
 
 const STATUS = {
     scheduled: 'Agendado', confirmed: 'Confirmado', arrived: 'Chegou', in_attendance: 'Em atendimento',
@@ -33,7 +33,8 @@ export function montarHistorico({ atendimentos, daNati, doCrm, combinados }) {
             por_nome: n ? 'Nati (IA)' : c ? (c.agendado_por || 'Equipe') : '',
             marcado_em: n?.created_at || null,
             // Entrou no Amigo com outro nome (lábio = Avaliação Facial): diz o que é de verdade.
-            observacao: n?.procedimento === LABIO.nome && a.agenda_event?.name === LABIO.eventoNome ? n.procedimento : '',
+            observacao: /CORTESIA/.test(n?.procedimento || '') ? CORTESIA_OBS
+                : n?.procedimento === LABIO.nome && a.agenda_event?.name === LABIO.eventoNome ? n.procedimento : '',
             // Avaliação e lábio marcados pela Nati saem com a taxa por conferir (o Amigo não mostra isso).
             conferir_pix: !!n && (n.procedimento === LABIO.nome || /avalia/i.test(n.procedimento || '')) && !['canceled', 'rescheduled', 'done', 'missed'].includes(st)
         });
@@ -53,7 +54,7 @@ export function montarHistorico({ atendimentos, daNati, doCrm, combinados }) {
         itens.push({
             id: `combinado-${c.id}`, data: c.data, hora: c.hora, paciente: c.nome || '', telefone: String(c.phone || ''), procedimento: c.procedimento || '',
             profissional: c.profissional || '', status: 'a_lancar', status_nome: 'Lançar no Amigo', por: 'nati', por_nome: 'Nati (IA)', marcado_em: c.created_at || null,
-            observacao: c.nascimento ? `nascimento ${c.nascimento.split('-').reverse().join('/')}` : ''
+            observacao: [/CORTESIA/.test(c.procedimento || '') ? CORTESIA_OBS : '', c.nascimento ? `nascimento ${c.nascimento.split('-').reverse().join('/')}` : ''].filter(Boolean).join(' · ')
         });
     }
     return itens.sort((x, y) => `${y.data}${y.hora}`.localeCompare(`${x.data}${x.hora}`));

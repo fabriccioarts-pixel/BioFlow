@@ -25,7 +25,18 @@ export function telefoneAmigo(tel) {
 // "(Nati)" no fim do nome dos pacientes novos: único jeito de ver DENTRO do Amigo quem ela
 // marcou (a API não aceita observação). Tirado antes de o nome virar mensagem ou formulário.
 export const MARCA_NATI = '(Nati)';
-export const semMarcaNati = (nome) => String(nome || '').replace(/\s*\(Nati\)/gi, '').trim();
+export const semMarcaNati = (nome) => String(nome || '').replace(/\s*\(Nati\)/gi, '').replace(/\s*CORTESIA LASER/g, '').trim();
+
+// Cortesia da depilação a laser (aprovada pela Dra. em 18/12/2026): 1ª sessão de
+// axila ou buço grátis pra quem nunca fez laser aqui, 1 por CPF. O Amigo ignora a
+// observação, então a marca vai no nome do cadastro novo, no aviso e na aba Agendamentos.
+export const MARCA_CORTESIA = 'CORTESIA LASER';
+export const CORTESIA_TAG = 'CORTESIA 1ª sessão';
+export const OBSERVACAO_CORTESIA = 'CORTESIA: 1ª sessão de axila ou buço GRÁTIS (não cobrar). Só pra quem nunca fez laser na clínica, 1 por CPF: conferir o CPF no cadastro. Apresentar os pacotes na sessão.';
+export function ehCortesiaLaser(procedimento) {
+    const p = norm(procedimento);
+    return /\b(depila|laser)/.test(p) && /\b(axila|axilas|buco)\b/.test(p) && !/virilha|perna|linha alba|gluteo|perianal|barba|costas|braco|abdomen|rosto|face/.test(p);
+}
 export const mesmoPrimeiroNome = (a, b) => !!norm(a) && norm(a).split(' ')[0] === norm(b).split(' ')[0];
 
 // textos: o que o PACIENTE escreveu. Devolve { ok, nome, nascimento } ou { ok: false, motivo }.
@@ -134,18 +145,19 @@ export function quemAtende({ procedimento, profissional, textos }) {
 }
 
 // Mesmo formato do /api/agendar (tela da equipe).
-export function montarAtendimento({ data, hora, vaga, nome, nascimento, phone, pacienteId, sinalPendente = false, placeId = 32337 }) {
+export function montarAtendimento({ data, hora, vaga, nome, nascimento, phone, pacienteId, sinalPendente = false, cortesia = false, placeId = 32337 }) {
     const fone = telefoneAmigo(phone);
+    const obs = sinalPendente ? `${OBSERVACAO_SINAL} - ${OBSERVACAO_NATI}` : OBSERVACAO_NATI;
     return {
         start_date: `${data} ${hora}`,
         place_id: placeId,
         event_id: vaga.eventId,
         user_id: vaga.userId,
-        observation: sinalPendente ? `${OBSERVACAO_SINAL} - ${OBSERVACAO_NATI}` : OBSERVACAO_NATI,
+        observation: cortesia ? `${OBSERVACAO_CORTESIA} - ${obs}` : obs,
         // Já tem cadastro: só o id, sem mexer nos dados dele. Novo: nome inteiro em "name"
         // (o Amigo não tem campo de sobrenome e ignora "last_name").
         ...(pacienteId ? { patient_id: pacienteId } : {
-            patient: { name: `${nome} ${MARCA_NATI}`, cellphone: fone, contact_cellphone: fone, phone: fone, born: nascimento, email: '' }
+            patient: { name: `${nome} ${MARCA_NATI}${cortesia ? ' ' + MARCA_CORTESIA : ''}`, cellphone: fone, contact_cellphone: fone, phone: fone, born: nascimento, email: '' }
         })
     };
 }
@@ -162,7 +174,8 @@ export const AGENDAR_TOOL_DECLARATION = {
             hora: { type: 'STRING', description: 'HH:MM do horário que o paciente escolheu.' },
             nome_completo: { type: 'STRING', description: 'Nome e sobrenome exatamente como o paciente escreveu.' },
             nascimento: { type: 'STRING', description: 'Data de nascimento que o paciente escreveu, em AAAA-MM-DD.' },
-            tem_prescricao: { type: 'BOOLEAN', description: 'Só pra soroterapia e injetáveis: true se o paciente DISSE nesta conversa que já tem a prescrição médica. Nunca deduza.' }
+            tem_prescricao: { type: 'BOOLEAN', description: 'Só pra soroterapia e injetáveis: true se o paciente DISSE nesta conversa que já tem a prescrição médica. Nunca deduza.' },
+            cortesia_laser: { type: 'BOOLEAN', description: 'Depilação a laser: true quando o horário é a 1ª sessão GRÁTIS de axila ou de buço (cortesia pra quem nunca fez laser na Natuclinic). Mande o procedimento com a área ("depilação a laser axila" ou "depilação a laser buço").' }
         },
         required: ['procedimento', 'data', 'hora', 'nome_completo', 'nascimento']
     }

@@ -46,7 +46,7 @@ import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idade
 import { norm as normSuplemento, limparFicha, lerFoto } from './suplementos-busca.js';
 import { bloqueioNoHorario, horaTexto } from './agenda-bloqueio.js';
 import { montarHistorico, periodoValido } from './agenda-historico.js';
-import { WHATSAPP_AI_COMBINAR_RULE, protocoloTaxaLabio, semMarcaNati, telefoneAmigo, mesmoPrimeiroNome, quemAtende, ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE, PROTOCOLO_TOOL_DECLARATION, PROTOCOLO_TAXA_ATALHO, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado } from './agenda-marcar.js';
+import { WHATSAPP_AI_COMBINAR_RULE, protocoloTaxaLabio, semMarcaNati, telefoneAmigo, mesmoPrimeiroNome, quemAtende, ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE, PROTOCOLO_TOOL_DECLARATION, PROTOCOLO_TAXA_ATALHO, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado, ehCortesiaLaser, CORTESIA_TAG, OBSERVACAO_CORTESIA } from './agenda-marcar.js';
 import { comAusencias, ehInjetavelDaEnfermagem, vagaParaEquipe, combinadosComoAgenda, vagasDoAmigo, comDuracaoDoLabio, ehLabio, LABIO, acharProcedimento, horariosLivres, motivoSemVaga, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaBioestimuladorParaIa, respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
@@ -2734,6 +2734,9 @@ async function marcarHorarioParaIa(phone, args) {
     const avaliacao = ehConsultaAvaliacao(args.procedimento);
     // Preenchimento labial também entra com a taxa de reserva (decisão da clínica, 14/12/2026).
     const comTaxa = avaliacao || ehLabio(args.procedimento);
+    // 1ª sessão de axila ou buço por nossa conta (oferta de 18/12/2026).
+    const cortesia = args.cortesia_laser === true && ehCortesiaLaser(args.procedimento);
+    const avisoCortesia = cortesia ? ` 🎁 ${OBSERVACAO_CORTESIA}` : '';
     const preco = avaliacao ? null : await consultarPrecoParaIa(args.procedimento);
     const sozinha = await natiMarcaSozinha();
     // Sem marcar sozinha, a equipe revê tudo: só barra o que precisa da avaliação antes.
@@ -2787,10 +2790,10 @@ async function marcarHorarioParaIa(phone, args) {
         if (combinar) {
             const lead = await schedLeadForPhone(phone).catch(() => null);
             await queryD1('INSERT INTO ia_horarios_combinados (lead_id, phone, data, hora, duracao, procedimento, profissional, nome, nascimento) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                [lead?.id || null, phone, data, hora, combinar.duracao, combinar.procedimento, combinar.profissional, dados.nome, dados.nascimento]);
-            const resumo = `${dados.nome} (nasc. ${dados.nascimento.split('-').reverse().join('/')}): ${combinar.procedimento}${proc.eventoNome ? ` (no Amigo: ${proc.eventoNome})` : ''}, ${diaBr(data)} às ${hora}, ${combinar.profissional}`;
+                [lead?.id || null, phone, data, hora, combinar.duracao, cortesia ? `${combinar.procedimento} (${CORTESIA_TAG})` : combinar.procedimento, combinar.profissional, dados.nome, dados.nascimento]);
+            const resumo = `${dados.nome} (nasc. ${dados.nascimento.split('-').reverse().join('/')}): ${combinar.procedimento}${cortesia ? ` (${CORTESIA_TAG})` : ''}${proc.eventoNome ? ` (no Amigo: ${proc.eventoNome})` : ''}, ${diaBr(data)} às ${hora}, ${combinar.profissional}`;
             const conferir = injetavel ? ` Pediu "${String(args.procedimento).slice(0, 60)}" e disse que tem prescrição: confira a prescrição e o ativo antes.` : '';
-            await schedNotify(`📝 LANÇAR NO AMIGO: ${resumo}.${conferir} Depois confirme com o paciente${comTaxa ? ' e cobre a taxa de reserva de R$ 150' : ''}.`, phone).catch(() => {});
+            await schedNotify(`📝 LANÇAR NO AMIGO: ${resumo}.${conferir} Depois confirme com o paciente${comTaxa ? ' e cobre a taxa de reserva de R$ 150' : ''}.${avisoCortesia}`, phone).catch(() => {});
             if (lead?.id) await queryD1("UPDATE leads SET born = COALESCE(NULLIF(born, ''), ?), notas = COALESCE(NULLIF(notas, '') || char(10), '') || ? WHERE id = ?",
                 [dados.nascimento, `📝 Nati combinou (falta lançar no Amigo): ${resumo}.`, lead.id]).catch(() => {});
             return nao('a_equipe_confirma', { combinado: true, procedimento: combinar.procedimento, dia: diaBr(data), hora });
@@ -2804,7 +2807,7 @@ async function marcarHorarioParaIa(phone, args) {
 
         const token = await getAmigoToken();
         const pacienteId = await amigoPacienteId(phone, dados.nome, token) || pacienteExistente([...ag.futuros, ...ag.historico], phone, dados.nome);
-        const corpo = montarAtendimento({ data, hora, vaga, nome: dados.nome, nascimento: dados.nascimento, phone, sinalPendente: comTaxa, pacienteId });
+        const corpo = montarAtendimento({ data, hora, vaga, nome: dados.nome, nascimento: dados.nascimento, phone, sinalPendente: comTaxa, cortesia, pacienteId });
         const r = await fetch('https://amigobot-api.amigoapp.com.br/attendances', {
             method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
             body: JSON.stringify(corpo), signal: AbortSignal.timeout(15000)
@@ -2834,22 +2837,23 @@ async function marcarHorarioParaIa(phone, args) {
         try {
             const lead = await schedLeadForPhone(phone);
             const quando = `${diaBr(data)} às ${hora}`;
+            const procRegistro = cortesia ? `${vaga.procedimento} (${CORTESIA_TAG})` : vaga.procedimento;
             await queryD1('INSERT OR IGNORE INTO ia_agendamentos (attendance_id, lead_id, phone, data, hora, procedimento, profissional, nome) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                [String(criado.id), lead?.id || null, phone, data, hora, vaga.procedimento, vaga.profissional, dados.nome]);
-            await schedNotify(`📅 Nati agendou ${nomeNotif}: ${vaga.procedimento}${proc.eventoNome ? ` (no Amigo: ${proc.eventoNome})` : ''}, ${quando} (${vaga.profissional})${comTaxa ? ' 💰 SINAL PENDENTE, conferir o Pix' : ''}${encavalou ? ' ⚠️ encosta em outro atendimento, confira no Amigo' : ''}`, phone);
+                [String(criado.id), lead?.id || null, phone, data, hora, procRegistro, vaga.profissional, dados.nome]);
+            await schedNotify(`📅 Nati agendou ${nomeNotif}: ${vaga.procedimento}${proc.eventoNome ? ` (no Amigo: ${proc.eventoNome})` : ''}, ${quando} (${vaga.profissional})${comTaxa ? ' 💰 SINAL PENDENTE, conferir o Pix' : ''}${encavalou ? ' ⚠️ encosta em outro atendimento, confira no Amigo' : ''}${avisoCortesia}`, phone);
             if (lead?.id) {
                 await queryD1(`INSERT INTO agendamentos_financeiro (lead_id, data_agendamento, nome_paciente, procedimento, unidade, origem, valor_primario, valor_secundario, status_pagamento, agendado_por, attendance_id)
-                    VALUES (?, ?, ?, ?, ?, ?, '', '', 'Pendente', 'Nati (IA)', ?)`,
-                    [lead.id, `${data} ${hora}`, dados.nome, vaga.procedimento, 'Taguatinga', 'WhatsApp', String(criado.id)]);
+                    VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, 'Nati (IA)', ?)`,
+                    [lead.id, `${data} ${hora}`, dados.nome, procRegistro, 'Taguatinga', 'WhatsApp', cortesia ? 'R$ 0,00 (cortesia)' : '', cortesia ? 'Cortesia' : 'Pendente', String(criado.id)]);
                 await queryD1("UPDATE leads SET born = COALESCE(NULLIF(born, ''), ?), notas = COALESCE(NULLIF(notas, '') || char(10), '') || ? WHERE id = ?",
-                    [dados.nascimento, `📅 Nati agendou ${vaga.procedimento} em ${quando} (${dados.nome}).${comTaxa ? ' Sinal pendente: conferir o Pix.' : ''}`, lead.id]);
-                logLeadEvent(lead.id, 'agendado_ia', 'ia', `${quando} · ${vaga.procedimento}`);
+                    [dados.nascimento, `📅 Nati agendou ${procRegistro} em ${quando} (${dados.nome}).${comTaxa ? ' Sinal pendente: conferir o Pix.' : ''}${avisoCortesia}`, lead.id]);
+                logLeadEvent(lead.id, 'agendado_ia', 'ia', `${quando} · ${procRegistro}`);
                 // Mover pra "Agendado", evento Schedule e lembrete: a leitura da agenda do
                 // Amigo (apptReminderSync, a cada 15 min) já faz pra qualquer agendamento.
                 await fireCapiForLead(lead.id, 'Lead').catch(() => {});
             }
         } catch (e) { console.error('agendar_horario: marcado, mas falhou o registro no CRM:', e.message); }
-        return { agendado: true, procedimento: vaga.procedimento, dia: diaBr(data), hora, unidade: 'Taguatinga', ...(comTaxa ? { sinal_pendente: true, sinal: CONSULTA_AVALIACAO.valor } : {}) };
+        return { agendado: true, procedimento: vaga.procedimento, dia: diaBr(data), hora, unidade: 'Taguatinga', ...(cortesia ? { cortesia: 'a 1ª sessão é por nossa conta: confirme isso a ela' } : {}), ...(comTaxa ? { sinal_pendente: true, sinal: CONSULTA_AVALIACAO.valor } : {}) };
     } finally {
         await queryD1('DELETE FROM ia_agenda_travas WHERE chave = ?', [chave]).catch(() => {});
     }
