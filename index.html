@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=106">
+    <link rel="stylesheet" href="style.css?v=107">
     <script src="theme.js?v=8"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -695,6 +695,12 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
                             title="Limpar todas as notificações" onclick="clearAllNotifications()"><i
                                 class="fa-solid fa-trash-can"></i></button>
                     </div>
+                </div>
+                <div id="notif-filtros" class="notif-filtros" role="tablist" aria-label="Filtrar notificações">
+                    <button type="button" role="tab" class="notif-filtro is-active" data-cat="geral" onclick="notifFiltrar('geral')">Geral <span class="notif-filtro-n"></span></button>
+                    <button type="button" role="tab" class="notif-filtro" data-cat="esperando" onclick="notifFiltrar('esperando')">Esperando resposta <span class="notif-filtro-n"></span></button>
+                    <button type="button" role="tab" class="notif-filtro" data-cat="pronto" onclick="notifFiltrar('pronto')">Pronto pra fechar <span class="notif-filtro-n"></span></button>
+                    <button type="button" role="tab" class="notif-filtro" data-cat="acao" onclick="notifFiltrar('acao')">Próximas ações <span class="notif-filtro-n"></span></button>
                 </div>
                 <div id="notifications-list" class="notif-list"></div>
             </div>
@@ -6075,7 +6081,8 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="wa_chat_logic.js?v=69"></script>
     <script src="disparo-lista.js?v=1"></script>
     <script src="temperatura.js?v=1"></script>
-    <script src="app.js?v=80"></script>
+    <script src="notif-filtro.js?v=1"></script>
+    <script src="app.js?v=81"></script>
     <script src="proxima-acao-ui.js?v=2"></script>
     <script src="hoje.js?v=7"></script>
     <script src="ia-funcoes-ui.js?v=2"></script>
