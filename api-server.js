@@ -36,6 +36,7 @@ import { paramsDoUso, resumirUso, SQL_CRIAR_IA_USO, SQL_SOMAR_IA_USO } from './i
 import { IA_FUNCOES, funcaoPorId, estaLigada, comAtivo } from './ia-funcoes.js';
 import { IA_AJUSTES, MODELOS_FUNDO, lerAjustes, gravacoes, chavesDosAjustes } from './ia-ajustes.js';
 import { SQL_CRIAR_FIGURINHAS, SQL_GUARDAR_FIGURINHA, pareceFigurinha, listaDoPainel, ehFigurinhaMsg, FIGURINHA_ROTULO_IA } from './figurinhas.js';
+import { SQL_CRIAR_TRANSCRICOES, PROMPT_TRANSCRICAO, origemDoAudio, textoDaResposta, linhasDeContatos } from './transcricao.js';
 import { montarPedidoEnquete, textoEnqueteHistorico, montarPedidoEvento, textoEventoHistorico } from './wa-interativo.js';
 import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
 import { separarEsperando, motivoIgnorarEsperando } from './conversas-esperando.js';
@@ -441,10 +442,8 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                 const mapsUrl = `https://www.google.com/maps?q=${loc.latitude},${loc.longitude}`;
                 msg_body = `📍 [Localização: ${loc.name || loc.address || 'Ver no mapa'}]\nLink: ${mapsUrl}`;
             } else if (msg_type === "contacts") {
-                const contact = message_obj.contacts && message_obj.contacts[0];
-                const name = contact ? (contact.name.formatted_name || contact.name.first_name || "Contato") : "Contato";
-                const phone = contact && contact.phones && contact.phones[0] ? contact.phones[0].phone : "";
-                msg_body = `👤 [Contato: ${name} ${phone ? `- ${phone}` : ''}]`;
+                // Um ou vários contatos encaminhados: uma linha por contato (o chat desenha o cartão).
+                msg_body = linhasDeContatos(message_obj.contacts);
             } else if (msg_type === "button") {
                 // Clique num botão de resposta rápida de um template (ex: "Quero saber mais").
                 msg_body = message_obj.button?.text || "[Clicou em um botão]";
@@ -1310,6 +1309,55 @@ app.post('/api/whatsapp/numeros/conectar', async (req, res) => {
     } catch (e) {
         console.error('Conectar número:', e);
         res.status(500).json({ error: 'Falha ao conectar o número: ' + e.message, avisos });
+    }
+});
+
+// Transcrição de um áudio do chat, sob demanda (botão "Transcrever"). Fica
+// guardada em wa_transcricoes: clicar de novo não gasta Gemini outra vez.
+let _transcricoesPronto = null;
+app.get('/api/whatsapp/transcricoes', async (req, res) => {
+    try {
+        const ids = String(req.query.ids || '').split(',').map(x => x.trim()).filter(Boolean).slice(0, 200);
+        if (!ids.length) return res.json({ transcricoes: {} });
+        if (!_transcricoesPronto) _transcricoesPronto = queryD1(SQL_CRIAR_TRANSCRICOES).catch(e => { _transcricoesPronto = null; throw e; });
+        await _transcricoesPronto;
+        const rows = await queryD1(`SELECT msg_id, texto FROM wa_transcricoes WHERE msg_id IN (${ids.map(() => '?').join(',')})`, ids);
+        res.json({ transcricoes: Object.fromEntries((rows || []).map(r => [r.msg_id, r.texto])) });
+    } catch (e) { console.error('Transcrições:', e.message); res.json({ transcricoes: {} }); }
+});
+app.post('/api/whatsapp/transcrever', async (req, res) => {
+    try {
+        const id = String((req.body && req.body.id) || '').trim();
+        if (!id) return res.status(400).json({ error: 'Mensagem não informada.' });
+        if (!_transcricoesPronto) _transcricoesPronto = queryD1(SQL_CRIAR_TRANSCRICOES).catch(e => { _transcricoesPronto = null; throw e; });
+        await _transcricoesPronto;
+        const ja = (await queryD1('SELECT texto FROM wa_transcricoes WHERE msg_id = ?', [id]))[0];
+        if (ja) return res.json({ texto: ja.texto, guardada: true });
+        const msg = (await queryD1('SELECT message FROM wa_messages WHERE id = ?', [id]))[0];
+        const origem = msg && origemDoAudio(msg.message);
+        if (!origem) return res.status(404).json({ error: 'Áudio não encontrado nessa mensagem.' });
+        const audio = origem.tipo === 'meta' ? await fetchMetaMediaBase64(origem.mediaId, 'audio/ogg') : { mimeType: origem.mimeType, data: origem.data };
+        if (!audio) return res.status(410).json({ error: 'O WhatsApp não tem mais esse áudio (a Meta apaga depois de uns 30 dias).' });
+        const apiKey = process.env.GEMINI_API_KEY;
+        if (!apiKey) return res.status(500).json({ error: 'GEMINI_API_KEY não configurada no servidor.' });
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${await modeloFundo()}:generateContent`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
+            body: JSON.stringify({
+                contents: [{ role: 'user', parts: [{ inlineData: { mimeType: audio.mimeType, data: audio.data } }, { text: PROMPT_TRANSCRICAO }] }],
+                generationConfig: { temperature: 0, maxOutputTokens: 2048 }
+            })
+        });
+        const json = await r.json();
+        await registrarUsoGemini('transcricao', json);
+        if (!r.ok) throw new Error(json.error ? json.error.message : 'Erro na API do Gemini');
+        const texto = textoDaResposta(json);
+        if (!texto) throw new Error('O Gemini não devolveu texto.');
+        await queryD1('INSERT INTO wa_transcricoes (msg_id, texto) VALUES (?, ?) ON CONFLICT(msg_id) DO NOTHING', [id, texto]).catch(() => {});
+        res.json({ texto });
+    } catch (e) {
+        console.error('Transcrever áudio:', e.message);
+        res.status(500).json({ error: 'Não consegui transcrever: ' + e.message });
     }
 });
 
@@ -5669,6 +5717,40 @@ app.patch('/api/chat-settings', async (req, res) => {
 // Gera as variantes possíveis de um número (com/sem DDI 55, com/sem o 9º dígito
 // transicional) pra achar/apagar todas as mensagens de uma conversa, já que o
 // mesmo contato pode ter sido salvo em formatos diferentes ao longo do tempo.
+// Eventos da conversa (quem assumiu, quem devolveu pra IA). Tabela separada de
+// wa_messages de propósito: nada que lê as mensagens (IA, lista, não lidas) os vê.
+const SQL_CRIAR_EVENTOS_CHAT = `CREATE TABLE IF NOT EXISTS wa_eventos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, phone TEXT NOT NULL, tipo TEXT NOT NULL,
+    usuario TEXT, criado_em DATETIME DEFAULT CURRENT_TIMESTAMP
+)`;
+let _eventosChatPronto = null;
+function garantirEventosChat() {
+    if (!_eventosChatPronto) _eventosChatPronto = (async () => {
+        await queryD1(SQL_CRIAR_EVENTOS_CHAT);
+        await queryD1('CREATE INDEX IF NOT EXISTS idx_wa_eventos_phone ON wa_eventos (phone, criado_em)');
+    })().catch(e => { _eventosChatPronto = null; throw e; });
+    return _eventosChatPronto;
+}
+async function registrarEventoChat(telefone, tipo, usuario) {
+    const d = String(telefone || '').replace(/\D/g, '');
+    if (!d) return;
+    await garantirEventosChat();
+    await queryD1('INSERT INTO wa_eventos (phone, tipo, usuario) VALUES (?, ?, ?)', [d.startsWith('55') ? d : '55' + d, tipo, usuario || null]);
+}
+// Eventos da página de mensagens: do horário da mais antiga carregada (se há
+// mais antigas) até "before" (ou até agora, na página mais recente).
+async function eventosDaPagina(phonesArr, desde, ate) {
+    try {
+        await garantirEventosChat();
+        let sql = `SELECT id, tipo, usuario, criado_em FROM wa_eventos WHERE phone IN (${phonesArr.map(() => '?').join(', ')})`;
+        const p = [...phonesArr];
+        if (desde) { sql += ' AND criado_em >= ?'; p.push(String(desde).replace('T', ' ').slice(0, 19)); }
+        if (ate) { sql += ' AND criado_em < ?'; p.push(String(ate).replace('T', ' ').slice(0, 19)); }
+        sql += ' ORDER BY criado_em ASC LIMIT 100';
+        return (await queryD1(sql, p)) || [];
+    } catch (e) { return []; }
+}
+
 function buildPhoneVariants(phone) {
     const digits = phone.replace(/\D/g, '');
     const normalized = digits.startsWith('55') ? digits : '55' + digits;
@@ -5735,7 +5817,9 @@ app.get('/api/whatsapp/chat/:phone', async (req, res) => {
                     ia_estado = e && e[0] ? e[0].estado : null;
                 } catch (e) { /* tabela ainda não criada */ }
             }
-            return res.json({ success: true, data, has_more: (rows || []).length === limit, ia_estado });
+            const hasMore = (rows || []).length === limit;
+            const eventos = await eventosDaPagina(phonesArr, hasMore && data.length ? data[0].timestamp : null, before);
+            return res.json({ success: true, data, has_more: hasMore, ia_estado, eventos });
         }
 
         sql += ' ORDER BY m.timestamp ASC';
@@ -11242,6 +11326,14 @@ app.put('/api/leads/:id', async (req, res) => {
         if (updates.length > 0) {
             params.push(id);
             await queryD1(`UPDATE leads SET ${updates.join(', ')} WHERE id = ?`, params);
+
+            // Atendente assumiu (pausou a IA) ou devolveu pra IA: fica marcado na
+            // conversa, entre as mensagens, com o nome de quem fez.
+            if (ai_enabled !== undefined && req.user && req.user.username && lead.telefone
+                && (ai_enabled ? 1 : 0) !== (Number(lead.ai_enabled) ? 1 : 0)) {
+                registrarEventoChat(lead.telefone, ai_enabled ? 'ia' : 'assumiu', req.user.username)
+                    .catch(e => console.error('Evento do chat:', e.message));
+            }
 
             // Cascata para histórico de agendamentos se existirem registros com o mesmo lead_id
             try {

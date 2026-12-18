@@ -6810,6 +6810,11 @@ function renderHotLeadsBadge() {
     const textEl = document.getElementById('hot-leads-badge-text');
     if (!el || !textEl || typeof leads === 'undefined' || !Array.isArray(leads)) return;
 
+    // Faixa desligada (18/12/2026, a pedido): os leads quentes agora aparecem na
+    // aba "Pronto pra fechar" das notificações, sem a faixa fixa no topo.
+    el.style.display = 'none';
+    return;
+
     const quentes = leads.filter(isLeadQuente);
     if (quentes.length === 0) {
         el.style.display = 'none';
@@ -7587,7 +7592,7 @@ function buildReplyNotifItem(n, timeStr) {
             <p class="notif-text notif-reply-preview">${escapeHtml(x.preview || '')}</p>
             ${dono}
         </div>`;
-    const go = () => { item.remove(); notifOpenChat(n.action_phone); };
+    const go = () => { item.remove(); notifAplicarFiltro(); notifOpenChat(n.action_phone); };
     item.addEventListener('click', go);
     item.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
     return item;
@@ -7600,6 +7605,7 @@ function dismissReplyNotif(phone) {
     document.querySelectorAll('#notifications-list .notif-item--reply').forEach(el => {
         if (el.dataset.phone && isSamePhone(el.dataset.phone, phone)) el.remove();
     });
+    notifAplicarFiltro();
 }
 
 async function fetchNotifications() {
@@ -7632,6 +7638,7 @@ async function fetchNotifications() {
                     if (ms) timeStr = new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
                     const item = buildReplyNotifItem(n, timeStr);
                     item.dataset.notifId = String(n.id);
+                    item.dataset.cat = notifCategoria(n);
                     listContainer.prepend(item);
                 } else if (listContainer) {
                     // created_at vem em UTC do D1 (CURRENT_TIMESTAMP) — precisa converter
@@ -7676,6 +7683,7 @@ async function fetchNotifications() {
                     }
                     item.innerHTML = `${iconHTML}<div class="notif-body"><span class="notif-time">${timeStr}</span><p class="notif-text">${escapeHtml(cleanMsg)}</p>${isHandoff ? '<span class="notif-cta">Abrir conversa →</span>' : ''}</div>`;
                     item.dataset.notifId = String(n.id);
+                    item.dataset.cat = notifCategoria(n);
                     if (isHandoff && /^Follow-up da Nati para /.test(cleanMsg)) item.classList.add('notif-item--rascunho');
                     const abertaEm = isHandoff && notifAbertasLer()[String(n.id)];
                     if (abertaEm) notifPintarAberta(item, abertaEm);
@@ -7710,7 +7718,55 @@ async function fetchNotifications() {
             });
         }
         isFirstLoad = false;
+        notifAplicarFiltro();
     } catch(e) {}
+}
+
+// === FILTRO DAS NOTIFICAÇÕES (abas do sino) ===
+// A categoria vem de notif-filtro.js; aqui só esconde/mostra e conta.
+// A aba escolhida fica guardada neste navegador.
+const NOTIF_FILTRO_KEY = 'crm_notif_filtro_v1';
+function notifCategoria(n) {
+    return (typeof window.categoriaNotif === 'function') ? window.categoriaNotif(n) : 'geral';
+}
+function notifFiltroAtual() {
+    try { return localStorage.getItem(NOTIF_FILTRO_KEY) || 'geral'; } catch (e) { return 'geral'; }
+}
+function notifFiltrar(cat) {
+    try { localStorage.setItem(NOTIF_FILTRO_KEY, cat); } catch (e) {}
+    notifAplicarFiltro();
+}
+function notifAplicarFiltro() {
+    const lista = document.getElementById('notifications-list');
+    if (!lista) return;
+    const atual = notifFiltroAtual();
+    const itens = lista.querySelectorAll('.notif-item');
+    const contagem = { geral: itens.length, esperando: 0, pronto: 0, acao: 0 };
+    let visiveis = 0;
+    itens.forEach(el => {
+        const cat = el.dataset.cat || 'geral';
+        if (cat in contagem && cat !== 'geral') contagem[cat]++;
+        const mostra = atual === 'geral' || cat === atual;
+        el.classList.toggle('notif-item--oculta', !mostra);
+        if (mostra) visiveis++;
+    });
+    document.querySelectorAll('#notif-filtros .notif-filtro').forEach(b => {
+        const ativo = b.dataset.cat === atual;
+        b.classList.toggle('is-active', ativo);
+        b.setAttribute('aria-selected', ativo ? 'true' : 'false');
+        const c = b.querySelector('.notif-filtro-n');
+        const n = contagem[b.dataset.cat] || 0;
+        if (c) { c.textContent = n > 99 ? '99+' : String(n); c.style.display = n ? '' : 'none'; }
+    });
+    let vazio = document.getElementById('notif-filtro-vazio');
+    if (!vazio) {
+        vazio = document.createElement('div');
+        vazio.id = 'notif-filtro-vazio';
+        vazio.className = 'notif-empty';
+        vazio.textContent = 'Nada nesta aba por enquanto.';
+        lista.after(vazio);
+    }
+    vazio.style.display = (itens.length && !visiveis) ? '' : 'none';
 }
 
 // Clique numa notificação de handoff → abre a conversa daquele lead.
@@ -7858,6 +7914,7 @@ async function clearAllNotifications() {
         }
         seenNotifications.clear();
         clearNotificationsBadge();
+        notifAplicarFiltro();
     } catch(e) {}
 }
 
@@ -11466,7 +11523,13 @@ async function openLeadProfile(leadId) {
     const notasSection = document.getElementById('lpp-notas-section');
     const notasEl = document.getElementById('lpp-notas');
     const notasToggle = document.getElementById('lpp-notas-toggle');
-    if (lead.notas && lead.notas.trim()) {
+    const notasCartoes = typeof notasLeadHTML === 'function' ? notasLeadHTML(lead, { editavel: false }) : '';
+    if (notasCartoes) {
+        // Mesmos cartões coloridos do painel do chat, só para leitura.
+        notasEl.innerHTML = notasCartoes;
+        notasEl.classList.remove('is-clamped');
+        notasSection.style.display = '';
+    } else if (lead.notas && lead.notas.trim()) {
         notasEl.textContent = lead.notas.trim();
         notasEl.classList.remove('is-clamped');
         notasSection.style.display = '';
