@@ -71,13 +71,19 @@
             return;
         }
         const sit = situacao(lead.proxima_acao_em);
-        el.innerHTML = `<div class="lpp-prox-acao is-${sit}">
-                <div class="lpp-prox-acao__txt">${esc(lead.proxima_acao)}</div>
-                <div class="lpp-prox-acao__meta">${lead.proxima_acao_em ? (sit === 'atrasada' ? 'Atrasada · ' : '') + esc(quandoCurto(lead.proxima_acao_em)) : 'Sem data'}${lead.proxima_acao_por === 'ia' ? ' · <i class="fa-solid fa-wand-magic-sparkles"></i> sugerida pela Nati' : lead.proxima_acao_por ? ' · ' + esc(typeof resolveDisplayName === 'function' ? resolveDisplayName(lead.proxima_acao_por) : lead.proxima_acao_por) : ''}</div>
-            </div>
-            <div style="display:flex; gap:0.4rem; margin-top:0.55rem;">
-                <button type="button" class="lpp-prox-btn" onclick="concluirProximaAcao('${lead.id}')"><i class="fa-solid fa-check"></i> Concluir</button>
-                <button type="button" class="lpp-prox-btn" onclick="abrirProximaAcao('${lead.id}')"><i class="fa-solid fa-pen"></i> Alterar</button>
+        const por = lead.proxima_acao_por === 'ia' ? '<i class="fa-solid fa-wand-magic-sparkles"></i> Nati'
+            : lead.proxima_acao_por ? esc(typeof resolveDisplayName === 'function' ? resolveDisplayName(lead.proxima_acao_por) : lead.proxima_acao_por) : '';
+        el.innerHTML = `<div class="lpp-tarefa is-${sit}">
+                <div class="lpp-tarefa__topo">
+                    <span class="lpp-tarefa__icone"><i class="fa-solid fa-list-check"></i></span>
+                    <span class="lpp-tarefa__tipo">Tarefa${por ? ` · <b>${por}</b>` : ''}</span>
+                    <span class="lpp-tarefa__prazo">${lead.proxima_acao_em ? (sit === 'atrasada' ? 'Atrasada · ' : 'Para ') + esc(quandoCurto(lead.proxima_acao_em)) : 'Sem data'}</span>
+                </div>
+                <div class="lpp-tarefa__corpo">
+                    <button type="button" class="lpp-tarefa__check" title="Marcar como feita" aria-label="Marcar como feita" onclick="concluirProximaAcao('${lead.id}')"><i class="fa-solid fa-check"></i></button>
+                    <div class="lpp-tarefa__txt">${esc(lead.proxima_acao)}</div>
+                    <button type="button" class="lpp-prox-btn" onclick="abrirProximaAcao('${lead.id}')"><i class="fa-solid fa-pen"></i> Alterar</button>
+                </div>
             </div>`;
     };
 

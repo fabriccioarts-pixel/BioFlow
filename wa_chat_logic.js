@@ -6097,26 +6097,7 @@ function buildChatMessagesHTML() {
                 <div id="msg-bubble-${msg.id}" class="${ehFigurinha ? 'msg-figurinha' : ''}${ehImagem ? ' msg-imagem' : ''}${reacoes ? ' tem-reacao' : ''}${classeBalao}" style="position: relative; background: ${ehFigurinha ? 'transparent' : bg}; color: ${color}; padding: ${ehFigurinha ? '0' : (ehImagem ? '3px' : '6px 7px 8px 9px')}; max-width: 75%; ${ehFigurinha ? 'border: none;' : ''} font-size: 0.9rem; transition: background 0.3s ease, box-shadow 0.3s ease, transform 0.3s ease;">
                     <!-- Botão Dropdown de Ações -->
                     ${isDeleted ? '' : `
-                    <button class="msg-dropdown-trigger" onclick="toggleMsgDropdown(event, '${msg.id}')" style="
-                        position: absolute;
-                        top: 5px;
-                        right: 5px;
-                        background: var(--bg-dark);
-                        border: 1px solid var(--border-color);
-                        color: var(--text-muted);
-                        border-radius: 50%;
-                        width: 22px;
-                        height: 22px;
-                        display: none;
-                        align-items: center;
-                        justify-content: center;
-                        cursor: pointer;
-                        z-index: 10;
-                        font-size: 0.7rem;
-                        box-shadow: none;
-                        transition: all 0.2s ease;
-                        padding: 0;
-                    " onmouseover="this.style.color='var(--accent-success)'; this.style.borderColor='var(--accent-success)'" onmouseout="this.style.color='var(--text-muted)'; this.style.borderColor='var(--border-color)'" title="Opções">
+                    <button type="button" class="msg-dropdown-trigger" onclick="toggleMsgDropdown(event, '${msg.id}')" title="Opções" aria-label="Opções da mensagem">
                         <i class="fa-solid fa-chevron-down"></i>
                     </button>
                     `}

@@ -26,12 +26,12 @@ test('regra do valor: pergunta sobre ela, unidade depois, sem "Por nada"', () =>
     assert.match(PRECO_EM_DEGRAUS_RULE, /não encerre com "Por nada!"/);
 });
 
-test('anúncio de laser com presente: 1 sessão de área pequena pra quem fecha pacote', () => {
+test('anúncio de laser com presente: é a 1ª sessão de axila ou buço por nossa conta (18/12/2026)', () => {
     const r = promessaDoAnuncioRule('Converse conosco', '✨ Clique no anúncio e receba um presente exclusivo para iniciar sua primeira experiência com a depilação a laser.');
-    assert.match(r, /ÁREA PEQUENA \(buço, axilas ou linha alba/);
-    assert.match(r, /pacote de 5 ou de 10 sessões/);
-    assert.match(r, /à parte do bônus do pacote/);
-    assert.match(r, /avulsa não tem presente/);
+    assert.match(r, /O PRESENTE DO ANÚNCIO É A CORTESIA/);
+    assert.match(r, /1ª sessão de AXILA ou de BUÇO por nossa conta/);
+    assert.match(r, /1 por CPF/);
+    assert.match(r, /pacotes são apresentados pessoalmente/);
 });
 
 test('anúncio com promessa que não é laser não ganha a definição do presente', () => {
