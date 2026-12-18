@@ -11167,7 +11167,9 @@ function lppInitials(name) {
 
 function lppFormatDate(str) {
     if (!str) return null;
-    const d = new Date(str.includes('T') ? str : str + 'T12:00:00');
+    // '2026-12-10 10:00:00' (do banco) e '2026-12-10' viram data; antes o primeiro dava inválido.
+    const s = String(str);
+    const d = new Date(s.includes('T') ? s : s.slice(0, 10) + 'T12:00:00');
     if (isNaN(d)) return null;
     return d.toLocaleDateString('pt-BR');
 }
