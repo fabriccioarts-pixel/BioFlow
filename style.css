@@ -13741,3 +13741,146 @@ body.wa-visualizador-aberto { overflow: hidden; }
 .wa-evento__avatar > *:first-child { width: 18px !important; height: 18px !important; font-size: 0.5rem !important; }
 .wa-evento__hora { opacity: 0.75; }
 .wa-evento--ia .wa-evento__pilula { background: color-mix(in srgb, var(--accent-success, #10b981) 10%, transparent); }
+
+/* ===== Notas do lead em cartões coloridos (18/12/2026) ===== */
+.nl-grade {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+    gap: 10px;
+    margin-top: 0.4rem;
+}
+.nl-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-height: 138px;
+    padding: 14px 14px 12px;
+    border-radius: 18px;
+    border: 0;
+    color: #1d1d1f;
+    text-align: left;
+    font-family: inherit;
+    box-shadow: 0 1px 0 rgba(0, 0, 0, 0.04);
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.nl-card:hover { transform: translateY(-2px); box-shadow: 0 8px 20px -10px rgba(0, 0, 0, 0.35); }
+.nl-cor-0 { background: #ffc972; }
+.nl-cor-1 { background: #ff9b73; }
+.nl-cor-2 { background: #e4ee91; }
+.nl-cor-3 { background: #b692fe; }
+.nl-cor-4 { background: #00d4fe; }
+.nl-cor-sistema { background: color-mix(in srgb, var(--text-main) 7%, var(--bg-card)); color: var(--text-main); border: 1px solid var(--border-color); }
+.nl-texto {
+    margin: 0;
+    flex: 1;
+    font-size: 0.84rem;
+    font-weight: 500;
+    line-height: 1.38;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 7;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    padding-right: 0.2rem;
+}
+.nl-card.is-fixada .nl-texto { padding-right: 1.9rem; }
+.nl-cor-sistema .nl-texto { font-weight: 400; font-size: 0.78rem; color: var(--text-muted); -webkit-line-clamp: 6; }
+.nl-card:hover .nl-texto { -webkit-line-clamp: unset; }
+.nl-rodape {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+    margin-top: 0.7rem;
+    min-height: 30px;
+}
+.nl-data { font-size: 0.7rem; font-weight: 500; opacity: 0.72; line-height: 1.25; }
+.nl-editar, .nl-estrela {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: 0;
+    background: #1d1d1f;
+    color: #fff;
+    font-size: 0.72rem;
+    cursor: pointer;
+    transition: transform 0.15s ease, opacity 0.15s ease;
+}
+.nl-editar:hover, .nl-estrela:hover { transform: scale(1.08); }
+.nl-editar--leve { background: transparent; color: var(--text-muted); opacity: 0; }
+.nl-card:hover .nl-editar--leve { opacity: 1; }
+.nl-estrela {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: 26px;
+    height: 26px;
+    font-size: 0.68rem;
+    opacity: 0;
+}
+.nl-card:hover .nl-estrela, .nl-card.is-fixada .nl-estrela { opacity: 1; }
+.nl-card.is-fixada .nl-estrela { color: #ffd23f; }
+.nl-novo {
+    align-items: center;
+    justify-content: center;
+    gap: 0.55rem;
+    background: transparent;
+    border: 1.5px dashed var(--border-color);
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+.nl-novo:hover { color: var(--text-main); border-color: color-mix(in srgb, var(--text-main) 40%, transparent); box-shadow: none; }
+.nl-novo__mais {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: var(--text-main);
+    color: var(--bg-card);
+    font-size: 1rem;
+}
+.nl-editor { grid-column: 1 / -1; min-height: 0; }
+.nl-editor:hover { transform: none; }
+.nl-editor__campo {
+    width: 100%;
+    min-height: 96px;
+    resize: vertical;
+    border: 0;
+    outline: none;
+    background: rgba(255, 255, 255, 0.4);
+    border-radius: 10px;
+    padding: 0.55rem 0.65rem;
+    color: #1d1d1f;
+    font: inherit;
+    font-size: 0.86rem;
+    line-height: 1.4;
+}
+.nl-editor__campo::placeholder { color: rgba(29, 29, 31, 0.55); }
+.nl-editor__botoes { display: inline-flex; gap: 0.35rem; }
+.nl-btn {
+    border: 0;
+    border-radius: 999px;
+    padding: 0.38rem 0.8rem;
+    background: rgba(255, 255, 255, 0.55);
+    color: #1d1d1f;
+    font-size: 0.76rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+.nl-btn:hover { background: rgba(255, 255, 255, 0.8); }
+.nl-btn--salvar { background: #1d1d1f; color: #fff; }
+.nl-btn--salvar:hover { background: #000; }
+.nl-btn--apagar { padding: 0.38rem 0.6rem; background: transparent; }
+.nl-btn--apagar:hover { background: rgba(0, 0, 0, 0.08); color: #b00020; }
+.nl-grade--leitura { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.nl-grade--leitura .nl-card:hover .nl-texto { -webkit-line-clamp: unset; }
+.lp-section-title .lp-note-hint { float: right; font-weight: 500; text-transform: none; letter-spacing: 0; font-size: 0.68rem; color: var(--text-muted); }

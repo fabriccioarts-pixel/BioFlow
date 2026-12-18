@@ -11523,7 +11523,13 @@ async function openLeadProfile(leadId) {
     const notasSection = document.getElementById('lpp-notas-section');
     const notasEl = document.getElementById('lpp-notas');
     const notasToggle = document.getElementById('lpp-notas-toggle');
-    if (lead.notas && lead.notas.trim()) {
+    const notasCartoes = typeof notasLeadHTML === 'function' ? notasLeadHTML(lead, { editavel: false }) : '';
+    if (notasCartoes) {
+        // Mesmos cartões coloridos do painel do chat, só para leitura.
+        notasEl.innerHTML = notasCartoes;
+        notasEl.classList.remove('is-clamped');
+        notasSection.style.display = '';
+    } else if (lead.notas && lead.notas.trim()) {
         notasEl.textContent = lead.notas.trim();
         notasEl.classList.remove('is-clamped');
         notasSection.style.display = '';

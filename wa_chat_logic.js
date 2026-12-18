@@ -3410,7 +3410,7 @@ function renderLeadInfoPanel(lead, phone, lastInteraction) {
     const container = document.getElementById('chat-lead-info-content');
     if (!container) return;
 
-    const existingTextarea = document.getElementById('chat-lead-notes-textarea');
+    const existingTextarea = document.getElementById('chat-lead-notes-textarea') || container.querySelector('.nl-editor textarea');
     const isEditingNotes = existingTextarea && (document.activeElement === existingTextarea || leadPanelNotesDirty);
     const transferPopup = document.getElementById('transfer-menu-popup');
     const isTransferMenuOpen = transferPopup && transferPopup.style.display === 'block';
@@ -3617,39 +3617,12 @@ function renderLeadInfoPanel(lead, phone, lastInteraction) {
 
     let notasHTML = '';
     if (lead) {
-        const { rest: notasRest } = splitAdBlockFromNotes(lead.notas);
-        const hasNotes = !!notasRest.trim();
-        const previewText = hasNotes
-            ? escapeHtml(notasRest.trim().split('\n')[0].slice(0, 80)) + (notasRest.trim().length > 80 ? '…' : '')
-            : 'Adicionar uma nota interna';
-        const prevExpandedEl = document.getElementById('lead-notes-expanded');
-        const wasExpanded = isSameChatRerender && prevExpandedEl && prevExpandedEl.style.display === 'block';
-
+        // Notas em cartões coloridos (notas-lead.js): cada nota com data, autor,
+        // estrela de fixar e lápis de editar; avisos do sistema em cinza.
         notasHTML = `
             <section class="lp-section" aria-labelledby="lp-sec-notas">
-                <h4 class="lp-section-title" id="lp-sec-notas">Notas internas</h4>
-                <button type="button" id="lead-notes-badge" class="lp-note-preview${hasNotes ? '' : ' is-empty'}" onclick="toggleLeadNotesExpanded()"
-                    style="${wasExpanded ? 'display: none;' : ''}" aria-expanded="false">
-                    <i class="${hasNotes ? 'fa-regular fa-note-sticky' : 'fa-solid fa-plus'}" aria-hidden="true"></i>
-                    <span class="lp-note-text">${previewText}</span>
-                    ${hasNotes ? '<span class="lp-note-edit">Editar</span>' : ''}
-                </button>
-                <div id="lead-notes-expanded" class="lp-note-editor" style="display: ${wasExpanded ? 'block' : 'none'};">
-                    <label class="lp-sr-only" for="chat-lead-notes-textarea">Notas internas do lead</label>
-                    <textarea id="chat-lead-notes-textarea" rows="4" lang="pt-BR" aria-describedby="lp-note-hint"
-                        placeholder="Ex.: prefere contato à tarde; recebe dia 5, retomar no início do mês."
-                        oninput="leadPanelNotesDirty = true; autoGrowLeadNotes(this)"
-                        onkeydown="leadNotesKeydown(event, '${lead.id}')" class="lead-panel-textarea">${escapeHtml(notasRest)}</textarea>
-                    <div class="lp-note-footer">
-                        <span class="lp-note-hint" id="lp-note-hint"><i class="fa-solid fa-lock" aria-hidden="true"></i> Só a equipe vê</span>
-                        <div class="lp-note-actions">
-                            <button type="button" class="lp-ghost-btn" onclick="toggleLeadNotesExpanded()" title="Cancelar (Esc)">Cancelar</button>
-                            <button type="button" id="chat-lead-notes-save-btn" class="lp-save-btn" onclick="saveLeadNotesFromChat('${lead.id}')" title="Salvar (Ctrl + Enter)">
-                                Salvar
-                            </button>
-                        </div>
-                    </div>
-                </div>
+                <h4 class="lp-section-title" id="lp-sec-notas">Notas internas <span class="lp-note-hint"><i class="fa-solid fa-lock" aria-hidden="true"></i> Só a equipe vê</span></h4>
+                ${typeof notasLeadHTML === 'function' ? notasLeadHTML(lead) : ''}
             </section>
         `;
     }
