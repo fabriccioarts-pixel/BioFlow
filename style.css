@@ -13884,3 +13884,22 @@ body.wa-visualizador-aberto { overflow: hidden; }
 .nl-grade--leitura { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 .nl-grade--leitura .nl-card:hover .nl-texto { -webkit-line-clamp: unset; }
 .lp-section-title .lp-note-hint { float: right; font-weight: 500; text-transform: none; letter-spacing: 0; font-size: 0.68rem; color: var(--text-muted); }
+
+/* Cartão de contato igual ao WhatsApp: hora acima da linha dos botões */
+.wa-contato { min-width: 280px; }
+.wa-contato__topo { gap: 0.85rem; padding: 0.55rem 0.4rem 0.1rem; }
+.wa-contato__avatar > *:first-child { width: 48px !important; height: 48px !important; }
+.wa-contato__nome { font-size: 0.95rem; }
+.wa-contato__rodape { display: flex; justify-content: flex-end; min-height: 18px; padding: 0 0.15rem 0.35rem; }
+.wa-contato__hora {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 11px;
+    line-height: 15px;
+    white-space: nowrap;
+    color: color-mix(in srgb, currentColor 55%, transparent);
+}
+.wa-contato__hora i { font-size: 11px !important; }
+.wa-contato__acoes { margin: 0 -0.45rem -0.5rem; }
+.wa-contato__acoes button { padding: 0.75rem 0.4rem 0.7rem; font-size: 0.85rem; }

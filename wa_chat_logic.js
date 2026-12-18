@@ -6058,7 +6058,7 @@ function buildChatMessagesHTML() {
         }
 
         const isDeleted = msg.message === '🚫 Esta mensagem foi apagada';
-        const htmlMsg = isDeleted
+        let htmlMsg = isDeleted
             ? `<span style="font-style: italic; opacity: 0.65; display: flex; align-items: center; gap: 0.4rem; color: var(--text-muted);"><i class="fa-solid fa-ban" style="font-size: 0.85rem;"></i> Esta mensagem foi apagada</span>`
             : renderChatMessageContent(msg.message, { isOut, msgId: msg.id });
         const ehImagem = !isDeleted && htmlMsg.includes('class="wa-img-msg"');
@@ -6084,7 +6084,10 @@ function buildChatMessagesHTML() {
         // na última linha, a hora fica nela; se não, o balão ganha uma linha.
         const metaConteudo = `${msg.sent_by === 'celular' ? `<i class="fa-solid fa-mobile-screen wa-meta-celular" title="Enviada pelo app do WhatsApp no celular"></i>` : ''}<span class="wa-meta-hora">${timeString}</span>${statusIcon}`;
         const imagemSemLegenda = ehImagem && !htmlMsg.includes('wa-img-msg__legenda');
-        const metaDentro = ehFigurinha ? '' : `
+        // Contato encaminhado: a hora fica dentro do cartão, acima da linha dos botões (como no WhatsApp).
+        const ehContato = !isDeleted && htmlMsg.includes('<!--wa-contato-hora-->');
+        if (ehContato) htmlMsg = htmlMsg.replace('<!--wa-contato-hora-->', `<span class="wa-contato__hora">${metaConteudo}</span>`);
+        const metaDentro = (ehFigurinha || ehContato) ? '' : `
                     ${imagemSemLegenda ? '' : `<span class="wa-meta wa-meta-fantasma" aria-hidden="true">${metaConteudo}</span>`}
                     <span class="wa-meta${imagemSemLegenda ? ' sobre-imagem' : ''}">${metaConteudo}</span>`;
         const classeBalao = ehFigurinha ? '' : ` wa-balao ${isOut ? 'is-out' : 'is-in'}${primeiraDoGrupo ? ' com-bico' : ''}`;

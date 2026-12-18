@@ -28,10 +28,11 @@
         return d;
     }
     function renderContatosCard(contatos) {
-        return contatos.map(c => {
+        return contatos.map((c, i) => {
+            const ultimo = i === contatos.length - 1;
             const tel = telDoContato(c.telefone);
             const nomeJs = esc(JSON.stringify(c.nome));
-            const avatar = typeof raiz.renderAvatarHTML === 'function' ? raiz.renderAvatarHTML(c.nome, null, null, 42) : '';
+            const avatar = typeof raiz.renderAvatarHTML === 'function' ? raiz.renderAvatarHTML(c.nome, null, null, 48) : '';
             return `<div class="wa-contato">
                 <div class="wa-contato__topo">
                     <div class="wa-contato__avatar">${avatar}</div>
@@ -40,6 +41,7 @@
                         ${c.telefone ? `<span class="wa-contato__tel">${esc(c.telefone)}</span>` : ''}
                     </div>
                 </div>
+                ${ultimo ? '<div class="wa-contato__rodape"><!--wa-contato-hora--></div>' : ''}
                 ${tel ? `<div class="wa-contato__acoes">
                     <button type="button" onclick="waContatoConversar('${tel}', ${nomeJs})"><i class="fa-regular fa-comment"></i> Conversar</button>
                     <button type="button" onclick="waContatoSalvar('${tel}', ${nomeJs})"><i class="fa-solid fa-user-plus"></i> Salvar contato</button>
