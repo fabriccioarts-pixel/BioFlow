@@ -472,6 +472,8 @@ function initWaveformPlayer(playerId) {
         audio.addEventListener('timeupdate', () => {
             if (!audio.duration) return;
             const progress = audio.currentTime / audio.duration;
+            const dot = playerEl.querySelector('.wa-audio__dot');
+            if (dot) dot.style.left = (progress * 100) + '%';
             const totalBars = WAVEFORM_PRESET_HEIGHTS.length;
             const activeIndex = Math.floor(progress * totalBars);
 
@@ -492,6 +494,8 @@ function initWaveformPlayer(playerId) {
         });
 
         audio.addEventListener('ended', () => {
+            const dotFim = playerEl.querySelector('.wa-audio__dot');
+            if (dotFim) dotFim.style.left = '0%';
             const btn = playerEl.querySelector('.waveform-play-btn');
             if (btn) {
                 btn.classList.remove('playing');
@@ -703,10 +707,7 @@ function triggerMsgAction(action) {
     if (!msg) return;
 
     if (action === 'dados') {
-        customAlert(
-            `<strong>ID da mensagem:</strong> ${escapeHtml(msg.id)}<br><strong>Data:</strong> ${escapeHtml(msg.timestamp)}<br><strong>Status:</strong> ${escapeHtml(msg.status || 'recebida')}`,
-            'Dados da Mensagem'
-        );
+        waMostrarDadosMsg(msg);
     } else if (action === 'responder') {
         setReplyTo(msgId);
     } else if (action === 'baixar') {
@@ -1154,7 +1155,7 @@ function renderTemplateBubble(raw) {
     `;
 }
 
-function renderChatMessageContent(msgText) {
+function renderChatMessageContent(msgText, ctx = {}) {
     if (!msgText) return '';
     if (/^📋 (_Template: |Template enviado: \*)/.test(msgText)) return renderTemplateBubble(msgText);
     if (msgText.startsWith('💠 _Cobrança Pix_')) return renderPixBubble(msgText);
@@ -1165,6 +1166,9 @@ function renderChatMessageContent(msgText) {
     if (msgText.startsWith('[Mensagem do tipo: unsupported]')) {
         return `<div class="wa-nao-suportada"><i class="fa-regular fa-eye-slash"></i><div><strong>Mensagem para ver no celular</strong><span>O paciente mandou algo que o WhatsApp não libera para sistemas como o CRM (figurinha com som, enquete, foto de visualização única etc.). Abra a conversa no app do WhatsApp para ver.</span></div></div>`;
     }
+    // Contato encaminhado (um ou vários): cartão com Conversar / Salvar contato.
+    const contatosMsg = typeof lerContatosMsg === 'function' ? lerContatosMsg(msgText) : null;
+    if (contatosMsg) return renderContatosCard(contatosMsg);
     
     let customFileName = '';
     let cleanMsgText = msgText;
@@ -1201,7 +1205,7 @@ function renderChatMessageContent(msgText) {
         const formattedCaption = captionText ? formatWhatsAppFormatting(captionText) : '';
         return `
             <div class="wa-img-msg">
-                <img src="${src}" alt="${nomeArq}" data-nome="${nomeArq}" loading="lazy" onclick="window.open(this.src)" title="Clique para expandir" onerror="waMidiaBinFallback(this)" />
+                <img src="${src}" alt="${nomeArq}" data-nome="${nomeArq}" loading="lazy" onclick="waAbrirVisualizador(this)" title="Clique para ampliar" onerror="waMidiaBinFallback(this)" />
                 ${formattedCaption ? `<div class="wa-img-msg__legenda">${formattedCaption}</div>` : ''}
             </div>
         `;
@@ -1213,7 +1217,7 @@ function renderChatMessageContent(msgText) {
         const formattedCaption = captionText ? formatWhatsAppFormatting(captionText) : '';
         return `
             <div class="wa-img-msg">
-                <img src="${src}" alt="Imagem" loading="lazy" onclick="window.open(this.src)" title="Clique para expandir" />
+                <img src="${src}" alt="Imagem" loading="lazy" onclick="waAbrirVisualizador(this)" title="Clique para ampliar" />
                 ${formattedCaption ? `<div class="wa-img-msg__legenda">${formattedCaption}</div>` : ''}
             </div>
         `;
@@ -1226,27 +1230,40 @@ function renderChatMessageContent(msgText) {
         
         setTimeout(() => initWaveformPlayer(playerId), 50);
 
+        // Cartão no estilo do WhatsApp: play, ondas com a bolinha do progresso,
+        // duração embaixo e a foto de quem falou com o microfone no canto.
+        const avatarAudio = (() => {
+            if (typeof renderAvatarHTML !== 'function') return '';
+            if (ctx.isOut) {
+                const u = (typeof loggedUser !== 'undefined' && loggedUser) || null;
+                const foto = u && typeof avatarMap !== 'undefined' ? avatarMap[u.username] : null;
+                return renderAvatarHTML((u && (u.display_name || u.username)) || 'Clínica', foto || null, null, 46);
+            }
+            const tel = ctx.phone || (window.currentActiveChat && window.currentActiveChat.phone);
+            const nome = ctx.nome || (window.currentActiveChat && window.currentActiveChat.name) || 'Paciente';
+            return renderAvatarHTML(nome, tel && typeof fotoPerfilUrl === 'function' ? fotoPerfilUrl(tel) : null, null, 46);
+        })();
         return `
-            <div style="display: flex; flex-direction: column; gap: 0.25rem;">
-                <div style="font-weight: 600; font-size: 0.8rem; opacity: 0.9; display: flex; align-items: center; gap: 0.4rem;">
-                    <i class="fa-solid fa-microphone" style="color: var(--accent-success);"></i> ${customFileName || 'Áudio Recebido'}
-                </div>
-                <div class="waveform-player" id="${playerId}" data-audio-src="${src.replace(/"/g, '&quot;')}">
-                    <button type="button" class="waveform-play-btn" onclick="toggleWaveformPlay('${playerId}')" title="Reproduzir áudio">
-                        <i class="fa-solid fa-play"></i>
-                    </button>
-                    <div class="waveform-body">
+            <div class="waveform-player wa-audio${ctx.isOut ? ' wa-audio--out' : ''}" id="${playerId}" data-audio-src="${src.replace(/"/g, '&quot;')}">
+                <button type="button" class="waveform-play-btn" onclick="toggleWaveformPlay('${playerId}')" title="Reproduzir áudio">
+                    <i class="fa-solid fa-play"></i>
+                </button>
+                <div class="waveform-body">
+                    <div class="wa-audio__trilha">
                         <div class="waveform-bars-container" onclick="seekWaveform(event, '${playerId}')" title="Clique para avançar/voltar">
                             ${generateWaveformBarsHTML(playerId)}
                         </div>
-                        <div class="waveform-footer">
-                            <span class="waveform-time">0:00</span>
-                            <button type="button" class="waveform-speed-btn" onclick="cycleWaveformSpeed('${playerId}')">1x</button>
-                        </div>
+                        <span class="wa-audio__dot"></span>
                     </div>
-                    <audio id="${playerId}-audio" src="${src}" preload="metadata" style="display: none;"></audio>
+                    <div class="waveform-footer">
+                        <span class="waveform-time">0:00</span>
+                        <button type="button" class="waveform-speed-btn" onclick="cycleWaveformSpeed('${playerId}')" title="Velocidade">1x</button>
+                    </div>
                 </div>
+                <div class="wa-audio__avatar">${avatarAudio}<i class="fa-solid fa-microphone wa-audio__mic"></i></div>
+                <audio id="${playerId}-audio" src="${src}" preload="metadata" style="display: none;"></audio>
             </div>
+            ${typeof transcricaoHTML === 'function' ? transcricaoHTML(ctx.msgId) : ''}
         `;
     }
     
@@ -6059,7 +6076,7 @@ function buildChatMessagesHTML() {
         const isDeleted = msg.message === '🚫 Esta mensagem foi apagada';
         const htmlMsg = isDeleted
             ? `<span style="font-style: italic; opacity: 0.65; display: flex; align-items: center; gap: 0.4rem; color: var(--text-muted);"><i class="fa-solid fa-ban" style="font-size: 0.85rem;"></i> Esta mensagem foi apagada</span>`
-            : renderChatMessageContent(msg.message);
+            : renderChatMessageContent(msg.message, { isOut, msgId: msg.id });
         const ehImagem = !isDeleted && htmlMsg.includes('class="wa-img-msg"');
 
         let quotedHTML = '';

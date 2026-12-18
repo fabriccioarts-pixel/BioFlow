@@ -36,6 +36,7 @@ import { paramsDoUso, resumirUso, SQL_CRIAR_IA_USO, SQL_SOMAR_IA_USO } from './i
 import { IA_FUNCOES, funcaoPorId, estaLigada, comAtivo } from './ia-funcoes.js';
 import { IA_AJUSTES, MODELOS_FUNDO, lerAjustes, gravacoes, chavesDosAjustes } from './ia-ajustes.js';
 import { SQL_CRIAR_FIGURINHAS, SQL_GUARDAR_FIGURINHA, pareceFigurinha, listaDoPainel, ehFigurinhaMsg, FIGURINHA_ROTULO_IA } from './figurinhas.js';
+import { SQL_CRIAR_TRANSCRICOES, PROMPT_TRANSCRICAO, origemDoAudio, textoDaResposta, linhasDeContatos } from './transcricao.js';
 import { montarPedidoEnquete, textoEnqueteHistorico, montarPedidoEvento, textoEventoHistorico } from './wa-interativo.js';
 import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
 import { separarEsperando, motivoIgnorarEsperando } from './conversas-esperando.js';
@@ -441,10 +442,8 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                 const mapsUrl = `https://www.google.com/maps?q=${loc.latitude},${loc.longitude}`;
                 msg_body = `📍 [Localização: ${loc.name || loc.address || 'Ver no mapa'}]\nLink: ${mapsUrl}`;
             } else if (msg_type === "contacts") {
-                const contact = message_obj.contacts && message_obj.contacts[0];
-                const name = contact ? (contact.name.formatted_name || contact.name.first_name || "Contato") : "Contato";
-                const phone = contact && contact.phones && contact.phones[0] ? contact.phones[0].phone : "";
-                msg_body = `👤 [Contato: ${name} ${phone ? `- ${phone}` : ''}]`;
+                // Um ou vários contatos encaminhados: uma linha por contato (o chat desenha o cartão).
+                msg_body = linhasDeContatos(message_obj.contacts);
             } else if (msg_type === "button") {
                 // Clique num botão de resposta rápida de um template (ex: "Quero saber mais").
                 msg_body = message_obj.button?.text || "[Clicou em um botão]";
@@ -1310,6 +1309,55 @@ app.post('/api/whatsapp/numeros/conectar', async (req, res) => {
     } catch (e) {
         console.error('Conectar número:', e);
         res.status(500).json({ error: 'Falha ao conectar o número: ' + e.message, avisos });
+    }
+});
+
+// Transcrição de um áudio do chat, sob demanda (botão "Transcrever"). Fica
+// guardada em wa_transcricoes: clicar de novo não gasta Gemini outra vez.
+let _transcricoesPronto = null;
+app.get('/api/whatsapp/transcricoes', async (req, res) => {
+    try {
+        const ids = String(req.query.ids || '').split(',').map(x => x.trim()).filter(Boolean).slice(0, 200);
+        if (!ids.length) return res.json({ transcricoes: {} });
+        if (!_transcricoesPronto) _transcricoesPronto = queryD1(SQL_CRIAR_TRANSCRICOES).catch(e => { _transcricoesPronto = null; throw e; });
+        await _transcricoesPronto;
+        const rows = await queryD1(`SELECT msg_id, texto FROM wa_transcricoes WHERE msg_id IN (${ids.map(() => '?').join(',')})`, ids);
+        res.json({ transcricoes: Object.fromEntries((rows || []).map(r => [r.msg_id, r.texto])) });
+    } catch (e) { console.error('Transcrições:', e.message); res.json({ transcricoes: {} }); }
+});
+app.post('/api/whatsapp/transcrever', async (req, res) => {
+    try {
+        const id = String((req.body && req.body.id) || '').trim();
+        if (!id) return res.status(400).json({ error: 'Mensagem não informada.' });
+        if (!_transcricoesPronto) _transcricoesPronto = queryD1(SQL_CRIAR_TRANSCRICOES).catch(e => { _transcricoesPronto = null; throw e; });
+        await _transcricoesPronto;
+        const ja = (await queryD1('SELECT texto FROM wa_transcricoes WHERE msg_id = ?', [id]))[0];
+        if (ja) return res.json({ texto: ja.texto, guardada: true });
+        const msg = (await queryD1('SELECT message FROM wa_messages WHERE id = ?', [id]))[0];
+        const origem = msg && origemDoAudio(msg.message);
+        if (!origem) return res.status(404).json({ error: 'Áudio não encontrado nessa mensagem.' });
+        const audio = origem.tipo === 'meta' ? await fetchMetaMediaBase64(origem.mediaId, 'audio/ogg') : { mimeType: origem.mimeType, data: origem.data };
+        if (!audio) return res.status(410).json({ error: 'O WhatsApp não tem mais esse áudio (a Meta apaga depois de uns 30 dias).' });
+        const apiKey = process.env.GEMINI_API_KEY;
+        if (!apiKey) return res.status(500).json({ error: 'GEMINI_API_KEY não configurada no servidor.' });
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${await modeloFundo()}:generateContent`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
+            body: JSON.stringify({
+                contents: [{ role: 'user', parts: [{ inlineData: { mimeType: audio.mimeType, data: audio.data } }, { text: PROMPT_TRANSCRICAO }] }],
+                generationConfig: { temperature: 0, maxOutputTokens: 2048 }
+            })
+        });
+        const json = await r.json();
+        await registrarUsoGemini('transcricao', json);
+        if (!r.ok) throw new Error(json.error ? json.error.message : 'Erro na API do Gemini');
+        const texto = textoDaResposta(json);
+        if (!texto) throw new Error('O Gemini não devolveu texto.');
+        await queryD1('INSERT INTO wa_transcricoes (msg_id, texto) VALUES (?, ?) ON CONFLICT(msg_id) DO NOTHING', [id, texto]).catch(() => {});
+        res.json({ texto });
+    } catch (e) {
+        console.error('Transcrever áudio:', e.message);
+        res.status(500).json({ error: 'Não consegui transcrever: ' + e.message });
     }
 });
 
