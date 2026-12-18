@@ -11242,6 +11242,8 @@ function lppRefreshOrcamentos(leadId) {
     if (!orcEl) return;
     const lead = leads.find(l => l.id === leadId);
     const orcamentos = lead ? lppParseOrcamento(lead.orcamento) : [];
+    const orcQtd = document.getElementById('lpp-orc-qtd');
+    if (orcQtd) orcQtd.textContent = orcamentos.length || '';
     if (!orcamentos.length) {
         orcEl.innerHTML = '<span class="lpp-empty">Nenhum orçamento registrado.</span>';
         return;
@@ -11564,10 +11566,13 @@ async function openLeadProfile(leadId) {
     // Histórico de agendamentos (async)
     const histEl = document.getElementById('lpp-historico');
     histEl.innerHTML = `<span class="amicro-loader"><span></span><span></span><span></span></span>`;
+    const histQtd = document.getElementById('lpp-hist-qtd');
+    if (histQtd) histQtd.textContent = '';
 
     try {
         const agendamentos = await fetch(`/api/leads/${leadId}/agendamentos`).then(r => r.json());
         if (agendamentos && agendamentos.length) {
+            if (histQtd) histQtd.textContent = agendamentos.length;
             histEl.innerHTML = agendamentos.map(a => {
                 const valor = a.valor_primario || a.valor_secundario;
                 const data = a.data_agendamento ? new Date(a.data_agendamento).toLocaleDateString('pt-BR') : '—';
@@ -11749,7 +11754,7 @@ function lppCopiarTelefoneAtual(ev) {
 }
 
 function lppSwitchTab(name) {
-    const nomes = ['notas', 'conversa', 'orc', 'hist', 'ativ'];
+    const nomes = ['notas', 'conversa', 'ativ'];
     const tabs = Object.fromEntries(nomes.map(n => [n, 'lpp-tab-' + n]));
     const panels = Object.fromEntries(nomes.map(n => [n, 'lpp-panel-' + n]));
     Object.keys(tabs).forEach(key => {

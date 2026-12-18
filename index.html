@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=115">
+    <link rel="stylesheet" href="style.css?v=116">
     <script src="theme.js?v=8"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -6088,7 +6088,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="disparo-lista.js?v=1"></script>
     <script src="temperatura.js?v=1"></script>
     <script src="notif-filtro.js?v=1"></script>
-    <script src="app.js?v=84"></script>
+    <script src="app.js?v=85"></script>
     <script src="proxima-acao-ui.js?v=3"></script>
     <script src="hoje.js?v=7"></script>
     <script src="ia-funcoes-ui.js?v=2"></script>
@@ -6490,14 +6490,10 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
         <div id="lpp-contact" class="lpp-dados"></div>
         <div id="lpp-info" class="lpp-dados"></div>
 
-        <!-- Origem detalhada (anúncio, campanha, ID do clique); some quando não há -->
-        <div class="lpp-bloco" id="lpp-origem-section" hidden>
-            <div class="lpp-lado-titulo">Anúncio</div>
-            <div id="lpp-origem" class="lpp-section-content"></div>
-        </div>
     </aside>
 
-    <main class="lpp-principal">
+    <div class="lpp-principal">
+    <main class="lpp-meio">
         <!-- Próxima ação (proxima-acao-ui.js), como tarefa no topo -->
         <section class="lpp-proxima">
             <div class="lpp-principal-titulo">Próxima ação</div>
@@ -6507,8 +6503,6 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
         <div class="lpp-tabs" role="tablist" aria-label="Detalhes do lead">
             <button type="button" class="lpp-tab is-active" role="tab" aria-selected="true" id="lpp-tab-notas" aria-controls="lpp-panel-notas" onclick="lppSwitchTab('notas')">Notas</button>
             <button type="button" class="lpp-tab" role="tab" aria-selected="false" id="lpp-tab-conversa" aria-controls="lpp-panel-conversa" onclick="lppSwitchTab('conversa')">Pela conversa</button>
-            <button type="button" class="lpp-tab" role="tab" aria-selected="false" id="lpp-tab-orc" aria-controls="lpp-panel-orc" onclick="lppSwitchTab('orc')">Orçamentos</button>
-            <button type="button" class="lpp-tab" role="tab" aria-selected="false" id="lpp-tab-hist" aria-controls="lpp-panel-hist" onclick="lppSwitchTab('hist')">Agendamentos</button>
             <button type="button" class="lpp-tab" role="tab" aria-selected="false" id="lpp-tab-ativ" aria-controls="lpp-panel-ativ" onclick="lppSwitchTab('ativ')">Atividade</button>
         </div>
 
@@ -6532,21 +6526,6 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
             </div>
         </div>
 
-        <div class="lpp-tabpanel" id="lpp-panel-orc" role="tabpanel" aria-labelledby="lpp-tab-orc" hidden>
-            <div id="lpp-orc-section">
-                <div class="lpp-painel-acoes">
-                    <button type="button" class="lpp-prox-btn" onclick="lppNovoOrcamento()"><i class="fa-solid fa-plus"></i> Novo orçamento</button>
-                </div>
-                <div id="lpp-orcamentos" class="lpp-section-content"></div>
-            </div>
-        </div>
-
-        <div class="lpp-tabpanel" id="lpp-panel-hist" role="tabpanel" aria-labelledby="lpp-tab-hist" hidden>
-            <div id="lpp-hist-section">
-                <div id="lpp-historico" class="lpp-section-content"></div>
-            </div>
-        </div>
-
         <!-- Linha do tempo: quem iniciou/finalizou atendimento, abriu orçamento,
              mudou de etapa, recontatou, etc. — separado das Notas (texto livre). -->
         <div class="lpp-tabpanel" id="lpp-panel-ativ" role="tabpanel" aria-labelledby="lpp-tab-ativ" hidden>
@@ -6561,6 +6540,28 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
             </div>
         </div>
     </main>
+
+    <!-- Coluna da direita: anúncio, orçamentos e agendamentos em blocos que abrem e fecham -->
+    <aside class="lpp-direita">
+        <div class="lpp-bloco lpp-lateral-anuncio" id="lpp-origem-section" hidden>
+            <div class="lpp-lateral-titulo">Anúncio</div>
+            <div id="lpp-origem" class="lpp-section-content"></div>
+        </div>
+        <details class="lpp-lateral" open>
+            <summary>Orçamentos <span class="lpp-lateral-qtd" id="lpp-orc-qtd"></span><i class="fa-solid fa-chevron-up"></i></summary>
+            <div id="lpp-orc-section">
+                <button type="button" class="lpp-lateral-novo" onclick="lppNovoOrcamento()"><i class="fa-solid fa-plus"></i> Novo orçamento</button>
+                <div id="lpp-orcamentos" class="lpp-section-content"></div>
+            </div>
+        </details>
+        <details class="lpp-lateral" open>
+            <summary>Agendamentos <span class="lpp-lateral-qtd" id="lpp-hist-qtd"></span><i class="fa-solid fa-chevron-up"></i></summary>
+            <div id="lpp-hist-section">
+                <div id="lpp-historico" class="lpp-section-content"></div>
+            </div>
+        </details>
+    </aside>
+    </div>
 </div>
 
 <div id="sb-mobile-backdrop" class="sb-mobile-backdrop" onclick="closeMobileSidebar()"></div>
