@@ -46,7 +46,7 @@ import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idade
 import { norm as normSuplemento, limparFicha, lerFoto } from './suplementos-busca.js';
 import { bloqueioNoHorario, horaTexto } from './agenda-bloqueio.js';
 import { montarHistorico, periodoValido } from './agenda-historico.js';
-import { WHATSAPP_AI_COMBINAR_RULE, protocoloTaxaLabio, semMarcaNati, telefoneAmigo, mesmoPrimeiroNome, quemAtende, ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE, PROTOCOLO_TOOL_DECLARATION, PROTOCOLO_TAXA_ATALHO, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado, ehCortesiaLaser, CORTESIA_TAG, OBSERVACAO_CORTESIA } from './agenda-marcar.js';
+import { WHATSAPP_AI_COMBINAR_RULE, protocoloTaxaLabio, semMarcaNati, telefoneAmigo, mesmoPrimeiroNome, quemAtende, ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE, PROTOCOLO_TOOL_DECLARATION, PROTOCOLO_TAXA_ATALHO, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado, ehCortesiaLaser, CORTESIA_TAG, OBSERVACAO_CORTESIA, sinalDoAgendamento, ehSabado, protocoloTaxaSabado, WHATSAPP_AI_SINAL_SABADO_RULE } from './agenda-marcar.js';
 import { comAusencias, ehInjetavelDaEnfermagem, vagaParaEquipe, combinadosComoAgenda, vagasDoAmigo, comDuracaoDoLabio, ehLabio, LABIO, acharProcedimento, horariosLivres, motivoSemVaga, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaBioestimuladorParaIa, respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
@@ -2733,9 +2733,12 @@ async function marcarHorarioParaIa(phone, args) {
     // o que tem valor liberado na tabela. Injetável depende de prescrição.
     const avaliacao = ehConsultaAvaliacao(args.procedimento);
     // Preenchimento labial também entra com a taxa de reserva (decisão da clínica, 14/12/2026).
-    const comTaxa = avaliacao || ehLabio(args.procedimento);
     // 1ª sessão de axila ou buço por nossa conta (oferta de 18/12/2026).
     const cortesia = args.cortesia_laser === true && ehCortesiaLaser(args.procedimento);
+    // Sábado (escala 5x2, 18/12/2026): todo horário entra com sinal, mínimo de R$ 50.
+    const sinalValor = sinalDoAgendamento({ data, avaliacao, labio: ehLabio(args.procedimento), cortesia, taxaPadrao: CONSULTA_AVALIACAO.valor });
+    const comTaxa = sinalValor != null;
+    const textoSinal = comTaxa ? `R$ ${sinalValor},00${ehSabado(data) && !avaliacao && !ehLabio(args.procedimento) ? ' (sinal de sábado)' : ''}` : '';
     const avisoCortesia = cortesia ? ` 🎁 ${OBSERVACAO_CORTESIA}` : '';
     const preco = avaliacao ? null : await consultarPrecoParaIa(args.procedimento);
     const sozinha = await natiMarcaSozinha();
@@ -2782,7 +2785,7 @@ async function marcarHorarioParaIa(phone, args) {
         if (ja) {
             const igual = ja.start_date.slice(0, 16) === `${data}T${hora}` && mesmoProcedimento(ja.agenda_event?.name, avaliacao ? args.procedimento : proc.eventoNome || proc.nome);
             if (!igual) await schedNotify(`⚠️ ${dados.nome} pediu ${proc.nome} em ${diaBr(data)} às ${hora}, mas já tem ${ja.agenda_event?.name || 'um horário'} em ${diaBr(ja.start_date.slice(0, 10))} às ${ja.start_date.slice(11, 16)}. A Nati não mexeu: confira no Amigo.`, phone).catch(() => {});
-            return igual ? { agendado: true, ja_estava_marcado: true, dia: diaBr(data), hora, ...(comTaxa ? { procedimento: proc.nome, sinal_pendente: true } : {}) } : nao('ja_tem_agendamento');
+            return igual ? { agendado: true, ja_estava_marcado: true, dia: diaBr(data), hora, ...(comTaxa ? { procedimento: proc.nome, sinal_pendente: true, sinal: sinalValor } : {}) } : nao('ja_tem_agendamento');
         }
         const livre = vagaExata({ ...ag, procedimento: args.procedimento, profissional, data, hora });
         const vaga = sozinha ? livre : null;
@@ -2793,10 +2796,10 @@ async function marcarHorarioParaIa(phone, args) {
                 [lead?.id || null, phone, data, hora, combinar.duracao, cortesia ? `${combinar.procedimento} (${CORTESIA_TAG})` : combinar.procedimento, combinar.profissional, dados.nome, dados.nascimento]);
             const resumo = `${dados.nome} (nasc. ${dados.nascimento.split('-').reverse().join('/')}): ${combinar.procedimento}${cortesia ? ` (${CORTESIA_TAG})` : ''}${proc.eventoNome ? ` (no Amigo: ${proc.eventoNome})` : ''}, ${diaBr(data)} às ${hora}, ${combinar.profissional}`;
             const conferir = injetavel ? ` Pediu "${String(args.procedimento).slice(0, 60)}" e disse que tem prescrição: confira a prescrição e o ativo antes.` : '';
-            await schedNotify(`📝 LANÇAR NO AMIGO: ${resumo}.${conferir} Depois confirme com o paciente${comTaxa ? ' e cobre a taxa de reserva de R$ 150' : ''}.${avisoCortesia}`, phone).catch(() => {});
+            await schedNotify(`📝 LANÇAR NO AMIGO: ${resumo}.${conferir} Depois confirme com o paciente${comTaxa ? ` e cobre a taxa de reserva de ${textoSinal}` : ''}.${avisoCortesia}`, phone).catch(() => {});
             if (lead?.id) await queryD1("UPDATE leads SET born = COALESCE(NULLIF(born, ''), ?), notas = COALESCE(NULLIF(notas, '') || char(10), '') || ? WHERE id = ?",
                 [dados.nascimento, `📝 Nati combinou (falta lançar no Amigo): ${resumo}.`, lead.id]).catch(() => {});
-            return nao('a_equipe_confirma', { combinado: true, procedimento: combinar.procedimento, dia: diaBr(data), hora });
+            return nao('a_equipe_confirma', { combinado: true, procedimento: combinar.procedimento, dia: diaBr(data), hora, ...(comTaxa ? { sinal_depois_de_confirmar: sinalValor } : {}) });
         }
         if (!vaga) {
             const motivo = motivoSemVaga({ ...ag, procedimento: args.procedimento, profissional, data });
@@ -2840,20 +2843,20 @@ async function marcarHorarioParaIa(phone, args) {
             const procRegistro = cortesia ? `${vaga.procedimento} (${CORTESIA_TAG})` : vaga.procedimento;
             await queryD1('INSERT OR IGNORE INTO ia_agendamentos (attendance_id, lead_id, phone, data, hora, procedimento, profissional, nome) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
                 [String(criado.id), lead?.id || null, phone, data, hora, procRegistro, vaga.profissional, dados.nome]);
-            await schedNotify(`📅 Nati agendou ${nomeNotif}: ${vaga.procedimento}${proc.eventoNome ? ` (no Amigo: ${proc.eventoNome})` : ''}, ${quando} (${vaga.profissional})${comTaxa ? ' 💰 SINAL PENDENTE, conferir o Pix' : ''}${encavalou ? ' ⚠️ encosta em outro atendimento, confira no Amigo' : ''}${avisoCortesia}`, phone);
+            await schedNotify(`📅 Nati agendou ${nomeNotif}: ${vaga.procedimento}${proc.eventoNome ? ` (no Amigo: ${proc.eventoNome})` : ''}, ${quando} (${vaga.profissional})${comTaxa ? ` 💰 SINAL PENDENTE ${textoSinal}, conferir o Pix` : ''}${encavalou ? ' ⚠️ encosta em outro atendimento, confira no Amigo' : ''}${avisoCortesia}`, phone);
             if (lead?.id) {
                 await queryD1(`INSERT INTO agendamentos_financeiro (lead_id, data_agendamento, nome_paciente, procedimento, unidade, origem, valor_primario, valor_secundario, status_pagamento, agendado_por, attendance_id)
                     VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, 'Nati (IA)', ?)`,
                     [lead.id, `${data} ${hora}`, dados.nome, procRegistro, 'Taguatinga', 'WhatsApp', cortesia ? 'R$ 0,00 (cortesia)' : '', cortesia ? 'Cortesia' : 'Pendente', String(criado.id)]);
                 await queryD1("UPDATE leads SET born = COALESCE(NULLIF(born, ''), ?), notas = COALESCE(NULLIF(notas, '') || char(10), '') || ? WHERE id = ?",
-                    [dados.nascimento, `📅 Nati agendou ${procRegistro} em ${quando} (${dados.nome}).${comTaxa ? ' Sinal pendente: conferir o Pix.' : ''}${avisoCortesia}`, lead.id]);
+                    [dados.nascimento, `📅 Nati agendou ${procRegistro} em ${quando} (${dados.nome}).${comTaxa ? ` Sinal pendente (${textoSinal}): conferir o Pix.` : ''}${avisoCortesia}`, lead.id]);
                 logLeadEvent(lead.id, 'agendado_ia', 'ia', `${quando} · ${procRegistro}`);
                 // Mover pra "Agendado", evento Schedule e lembrete: a leitura da agenda do
                 // Amigo (apptReminderSync, a cada 15 min) já faz pra qualquer agendamento.
                 await fireCapiForLead(lead.id, 'Lead').catch(() => {});
             }
         } catch (e) { console.error('agendar_horario: marcado, mas falhou o registro no CRM:', e.message); }
-        return { agendado: true, procedimento: vaga.procedimento, dia: diaBr(data), hora, unidade: 'Taguatinga', ...(cortesia ? { cortesia: 'a 1ª sessão é por nossa conta: confirme isso a ela' } : {}), ...(comTaxa ? { sinal_pendente: true, sinal: CONSULTA_AVALIACAO.valor } : {}) };
+        return { agendado: true, procedimento: vaga.procedimento, dia: diaBr(data), hora, unidade: 'Taguatinga', ...(cortesia ? { cortesia: 'a 1ª sessão é por nossa conta: confirme isso a ela' } : {}), ...(comTaxa ? { sinal_pendente: true, sinal: sinalValor } : {}) };
     } finally {
         await queryD1('DELETE FROM ia_agenda_travas WHERE chave = ?', [chave]).catch(() => {});
     }
@@ -3497,7 +3500,7 @@ async function callGeminiForWhatsappReply(phone) {
         // Fatos: depois do contexto, pra pesar mais que os exemplos dele (ver ia-fatos.js).
         + WHATSAPP_AI_FATOS_RULE + IDIOMA_RULE
         + (agendaAtiva ? WHATSAPP_AI_HORARIOS_RULE : '')
-        + (agendarAtivo ? WHATSAPP_AI_AGENDAR_RULE + WHATSAPP_AI_TAXA_RESERVA_RULE + (marcaSozinha ? '' : WHATSAPP_AI_COMBINAR_RULE) : '')
+        + (agendarAtivo ? WHATSAPP_AI_AGENDAR_RULE + WHATSAPP_AI_TAXA_RESERVA_RULE + WHATSAPP_AI_SINAL_SABADO_RULE + (marcaSozinha ? '' : WHATSAPP_AI_COMBINAR_RULE) : '')
         // Laser: valor já com horário; depois da AGENDA pra valer sobre a pergunta do período.
         + laserFechamentoRule(agendaAtiva);
     const destaConversa = nowContext + adContext + brainRule
@@ -3546,7 +3549,7 @@ async function callGeminiForWhatsappReply(phone) {
         const labio = agendou ? ehLabio(agendou.procedimento) : jaAgendado.texto ? jaAgendado.labio
             : daClinica.some(ehLabio) && !daClinica.some(t => /consulta de avalia/i.test(t));
         const base = await getProtocoloTaxa();
-        const texto = labio ? protocoloTaxaLabio(base) : base;
+        const texto = agendou?.sinal && agendou.sinal !== CONSULTA_AVALIACAO.valor ? protocoloTaxaSabado(base) : labio ? protocoloTaxaLabio(base) : base;
         if (protocoloJaEnviado(texto, daClinica)) return { enviado: false, ja_enviado: true, motivo: 'A explicação da taxa já foi enviada nesta conversa. Só responda a dúvida, sem dizer que mandou de novo.' };
         protocoloTaxa = texto;
         return { enviado: true, aviso: 'A explicação completa vai logo depois da sua mensagem. Não repita o conteúdo dela.' };
@@ -3570,7 +3573,7 @@ async function callGeminiForWhatsappReply(phone) {
                 const daClinica = msgs.filter(m => m.out).map(m => m.texto);
                 const pixRecentes = daClinica.map(t => valorDoPixNoHistorico(t.trim())).filter(x => x != null);
                 const permitidos = valoresPermitidos(await getPrecosIa(), podeInformarValor, [CONSULTA_AVALIACAO.valor, 150]);
-                const r = validarPixDaIa({ valor: args.valor, textosPaciente: doPaciente, mensagensDaClinica: daClinica.filter(m => !m.startsWith('💠')), permitidos, pixRecentes, tipo: args.tipo === 'sinal' ? 'sinal' : 'pagamento', sinalValor: CONSULTA_AVALIACAO.valor });
+                const r = validarPixDaIa({ valor: args.valor, textosPaciente: doPaciente, mensagensDaClinica: daClinica.filter(m => !m.startsWith('💠')), permitidos, pixRecentes, tipo: args.tipo === 'sinal' ? 'sinal' : 'pagamento', sinalValor: agendou?.sinal || CONSULTA_AVALIACAO.valor });
                 if (!r.ok) return { enviado: false, motivo: r.motivo, ...(r.ja_enviado ? { ja_enviado: true } : {}) };
                 pixPedido = { valor: r.valor, item: String(args.referente || '').slice(0, 60) || (args.tipo === 'sinal' ? 'Taxa de reserva' : 'Atendimento Natuclinic') };
                 const comProtocolo = agendarAtivo && args.tipo === 'sinal' && (await pedirProtocolo()).enviado;
@@ -4111,6 +4114,14 @@ async function copilotTranscript(phone, limit = 20) {
         .join('\n');
 }
 
+// Conversa vinda da extensão: [{ de: 'paciente'|'clinica', texto }], últimas 16, cada uma cortada.
+function copilotTranscriptExterno(mensagens) {
+    return mensagens.slice(-16)
+        .filter(m => m && typeof m.texto === 'string' && m.texto.trim())
+        .map(m => `${m.de === 'clinica' ? 'Atendimento' : 'Paciente'}: ${copilotRedact(m.texto.slice(0, 600))}`)
+        .join('\n');
+}
+
 // cru: devolve o texto como veio. Obrigatório pra quem espera JSON — o
 // normalizeAiReply transforma array em texto de balões e estraga a leitura.
 // Consumo do Gemini por origem (ver ia-uso.js). Nunca derruba a chamada: se o
@@ -4216,10 +4227,13 @@ Você é um assistente interno de CRM de uma clínica. NÃO fala com o paciente 
 app.post('/api/copilot/draft-reply', async (req, res) => {
     try {
         const phone = String(req.body.phone || '').replace(/\D/g, '');
-        const instruction = String(req.body.instruction || '').trim();
-        if (!phone) return res.status(400).json({ error: 'Telefone não informado.' });
+        const instruction = String(req.body.instruction || '').trim().slice(0, 500);
+        // A extensão "Nati copiloto" manda a conversa aberta no WhatsApp Web de um
+        // número que não está no CRM: usa essas mensagens em vez das do banco.
+        const externas = Array.isArray(req.body.mensagens) ? copilotTranscriptExterno(req.body.mensagens) : null;
+        if (!phone && externas === null) return res.status(400).json({ error: 'Telefone não informado.' });
         if (!copilotThrottle(req, res)) return;
-        const transcript = await copilotTranscript(phone, 16);
+        const transcript = externas !== null ? externas : await copilotTranscript(phone, 16);
         const contexto = await getWhatsappAiContext();
         const falasPaciente = transcript.split('\n').filter(l => l.startsWith('Paciente:')).slice(-3).join('\n');
         const trechos = await getBrainContext(instruction + '\n' + falasPaciente, 'copiloto');
