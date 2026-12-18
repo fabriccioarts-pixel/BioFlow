@@ -13940,3 +13940,53 @@ body.wa-visualizador-aberto { overflow: hidden; }
 .ac-btn--forte { background: var(--text-main); color: var(--bg-card); border-color: var(--text-main); }
 .ac-btn--forte:hover:not(:disabled) { background: var(--accent-danger); border-color: var(--accent-danger); color: #fff; }
 .ac-vazio { color: var(--text-muted); font-size: 0.82rem; margin: 0.3rem 0; }
+
+/* Setinha de opções da mensagem como no WhatsApp: só o chevron, sobre um
+   degradê da cor do próprio balão que apaga o texto embaixo (18/12/2026). */
+.wa-balao.is-out { --cor-balao: var(--nc-bubble-out); }
+.wa-balao.is-in { --cor-balao: var(--bg-card); }
+.msg-dropdown-trigger {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 10;
+    display: none;
+    align-items: flex-start;
+    justify-content: flex-end;
+    width: 46px;
+    height: 30px;
+    padding: 6px 8px 0 0;
+    border: 0 !important;
+    border-radius: 0 7.5px 0 0;
+    background: radial-gradient(ellipse 100% 100% at 100% 0%, var(--cor-balao, var(--bg-card)) 58%, transparent 100%);
+    color: color-mix(in srgb, currentColor 62%, transparent);
+    font-size: 0.82rem;
+    line-height: 1;
+    cursor: pointer;
+    box-shadow: none;
+}
+.msg-dropdown-trigger:hover { color: currentColor; }
+.wa-balao .msg-dropdown-trigger { color: inherit; opacity: 0.7; }
+.wa-balao .msg-dropdown-trigger:hover { opacity: 1; }
+/* Foto: sombra escura por cima da imagem e seta branca. */
+.msg-imagem .msg-dropdown-trigger {
+    top: 3px !important;
+    right: 3px !important;
+    width: 60px;
+    height: 38px;
+    padding: 7px 9px 0 0;
+    border-radius: 0 6px 0 0;
+    background: radial-gradient(ellipse 100% 100% at 100% 0%, rgba(0, 0, 0, 0.55) 0%, rgba(0, 0, 0, 0.25) 45%, transparent 75%);
+    color: #fff !important;
+    opacity: 1;
+}
+/* Figurinha (sem balão): bolinha discreta. */
+.msg-figurinha .msg-dropdown-trigger {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: var(--bg-card);
+}
