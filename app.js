@@ -11375,19 +11375,22 @@ async function openLeadProfile(leadId) {
 
     const chatBtn = document.getElementById('lpp-btn-chat');
     if (chatBtn) chatBtn.style.display = lead.telefone ? '' : 'none';
+    const copiarBtn = document.getElementById('lpp-btn-copiar');
+    if (copiarBtn) copiarBtn.style.display = lead.telefone ? '' : 'none';
 
     // Avatar
     const avatarEl = document.getElementById('lpp-avatar');
     avatarEl.innerHTML = typeof renderAvatarHTML === 'function'
-        ? renderAvatarHTML(lead.nome, null, null, 56)
+        ? renderAvatarHTML(lead.nome, null, null, 84)
         : escapeHtml(lppInitials(lead.nome));
 
     // Nome e contato
     document.getElementById('lpp-name').textContent = lead.nome || '—';
     const contactEl = document.getElementById('lpp-contact');
+    // Telefone e e-mail como os primeiros itens da lista de dados (coluna da esquerda).
     contactEl.innerHTML = [
-        lead.telefone ? `<span><i class="fa-solid fa-phone" style="width:12px;font-size:0.7rem;"></i> ${lead.telefone}<button class="lpp-copy-phone" title="Copiar número" onclick="lppCopyPhone(event,'${lead.telefone.replace(/'/g,"\\'")}')"><i class="fa-regular fa-copy"></i></button></span>` : '',
-        lead.email    ? `<span><i class="fa-solid fa-envelope" style="width:12px;font-size:0.7rem;"></i> <a href="mailto:${lead.email}">${lead.email}</a></span>` : '',
+        lead.telefone ? `<div class="lpp-dado"><span class="lpp-dado__rotulo">Telefone</span><span class="lpp-dado__valor">${escapeHtml(lead.telefone)}</span></div>` : '',
+        lead.email    ? `<div class="lpp-dado"><span class="lpp-dado__rotulo">E-mail</span><span class="lpp-dado__valor"><a href="mailto:${escapeHtml(lead.email)}">${escapeHtml(lead.email)}</a></span></div>` : '',
     ].filter(Boolean).join('');
 
     // Tags
@@ -11468,18 +11471,19 @@ async function openLeadProfile(leadId) {
     const owner = lead.owner_id;
 
     // Faixa de resumo: um item por informação, rótulo no tooltip.
-    const item = (icon, titulo, valor, extra = '') => `<span class="lpp-resumo-item"${extra} title="${escapeHtml(titulo)}"><i class="${icon}"></i> ${valor}</span>`;
+    // Lista de dados: rótulo pequeno em cima, valor embaixo (como ficha de CRM).
+    const item = (icon, titulo, valor, extra = '') => `<div class="lpp-dado"${extra}><span class="lpp-dado__rotulo">${escapeHtml(titulo)}</span><span class="lpp-dado__valor">${valor}</span></div>`;
     const origemTxt = lead.origem || 'Orgânico';
     const bdayTxt = bday ? `${bday.age} anos · ${bday.daysUntil === 0 ? '<b class="lpp-resumo-destaque">aniversário hoje</b>' : bday.daysUntil <= 30 ? `<b class="lpp-resumo-destaque">aniversário em ${bday.daysUntil} dia${bday.daysUntil !== 1 ? 's' : ''}</b>` : `aniversário em ${bday.daysUntil} dias`}` : '';
     infoEl.innerHTML = [
         item(`fa-${isMeta ? 'brands fa-meta' : 'solid fa-seedling'}`, 'Origem', `<span class="lpp-resumo-valor lpp-resumo-origem">${escapeHtml(origemTxt)}</span>`),
         owner ? item('fa-solid fa-user-tie', 'Responsável', `<span class="lpp-resumo-valor">${escapeHtml(resolveDisplayName ? resolveDisplayName(owner) : owner)}</span>`) : '',
-        relTime ? item('fa-solid fa-clock', 'Último contato', `contato <span class="lpp-resumo-valor">${relTime}</span>`) : '',
+        relTime ? item('fa-solid fa-clock', 'Último contato', `<span class="lpp-resumo-valor">${relTime}</span>`) : '',
         item('fa-solid fa-headset', 'Último a responder', `<span class="lpp-resumo-valor" id="lpp-last-agent-value">—</span>`, ' id="lpp-last-agent-row"'),
         item('fa-solid fa-clock-rotate-left', 'Follow-up', `<span class="lpp-resumo-valor" id="lpp-followup-value">—</span>`, ' id="lpp-followup-row" style="display:none;"'),
         lead.valor_recebido ? item('fa-solid fa-money-bill-wave', 'Valor recebido', `<span class="lpp-resumo-valor" style="color:var(--accent-success);">${lppFormatMoney(lead.valor_recebido)}</span>`) : '',
-        bday ? item('fa-solid fa-cake-candles', `Nascimento: ${bday.date}`, bdayTxt) : '',
-        createdDate ? item('fa-solid fa-calendar-plus', 'Criado em', `desde <span class="lpp-resumo-valor">${createdDate}</span>`) : '',
+        bday ? item('fa-solid fa-cake-candles', 'Nascimento', `${escapeHtml(bday.date)} · ${bdayTxt}`) : '',
+        createdDate ? item('fa-solid fa-calendar-plus', 'Criado em', `<span class="lpp-resumo-valor">${createdDate}</span>`) : '',
     ].filter(Boolean).join('');
 
     // Follow-up automático em andamento pra esse lead (async).
@@ -11546,11 +11550,13 @@ async function openLeadProfile(leadId) {
             }
         });
     } else {
-        notasSection.style.display = 'none';
+        notasEl.innerHTML = '<div class="lpp-vazio">Nenhuma nota ainda. As notas da equipe e do chat aparecem aqui.</div>';
+        if (notasToggle) notasToggle.hidden = true;
+        notasSection.style.display = '';
     }
 
-    // Abas: sempre começa em "Orçamentos" ao abrir a ficha.
-    lppSwitchTab('orc');
+    // Abas: abre em "Notas" (ou em "Pela conversa" quando não há nota).
+    lppSwitchTab(lead.notas && lead.notas.trim() ? 'notas' : 'conversa');
 
     // Orçamentos
     lppRefreshOrcamentos(leadId);
@@ -11736,9 +11742,16 @@ async function lppExcluirComentario(eventId) {
 }
 
 // Alterna entre as abas "Orçamentos", "Histórico de agendamentos" e "Atividade" na ficha do lead.
+// Botão "Copiar nº" da coluna da esquerda: copia o telefone do lead aberto.
+function lppCopiarTelefoneAtual(ev) {
+    const lead = (typeof leads !== 'undefined' ? leads : []).find(l => l.id === _lppCurrentLeadId);
+    if (lead && lead.telefone) lppCopyPhone(ev, lead.telefone);
+}
+
 function lppSwitchTab(name) {
-    const tabs = { orc: 'lpp-tab-orc', hist: 'lpp-tab-hist', ativ: 'lpp-tab-ativ' };
-    const panels = { orc: 'lpp-panel-orc', hist: 'lpp-panel-hist', ativ: 'lpp-panel-ativ' };
+    const nomes = ['notas', 'conversa', 'orc', 'hist', 'ativ'];
+    const tabs = Object.fromEntries(nomes.map(n => [n, 'lpp-tab-' + n]));
+    const panels = Object.fromEntries(nomes.map(n => [n, 'lpp-panel-' + n]));
     Object.keys(tabs).forEach(key => {
         const tabEl = document.getElementById(tabs[key]);
         const panelEl = document.getElementById(panels[key]);

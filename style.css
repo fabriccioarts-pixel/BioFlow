@@ -13990,3 +13990,90 @@ body.wa-visualizador-aberto { overflow: hidden; }
     border-radius: 50%;
     background: var(--bg-card);
 }
+
+/* ===== Ficha do lead em duas colunas (18/12/2026) =====
+   Esquerda: perfil, atalhos e dados. Direita: próxima ação como tarefa e abas em pílula. */
+.lead-profile-panel.lpp-dupla { flex-direction: row; align-items: stretch; overflow: hidden; background: var(--bg-main); }
+.lpp-dupla .lpp-lado {
+    width: 300px; flex: none; overflow-y: auto; padding: 1.1rem 1.25rem 2rem;
+    border-right: 1px solid var(--border-color); background: var(--bg-card);
+    display: flex; flex-direction: column; gap: 0.35rem;
+}
+.lpp-dupla .lpp-voltar {
+    align-self: flex-start; display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.3rem 0.1rem;
+    border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 0.8rem; cursor: pointer;
+}
+.lpp-dupla .lpp-voltar:hover { color: var(--text-main); }
+.lpp-dupla .lpp-voltar i { font-size: 0.7rem; }
+.lpp-dupla .lpp-perfil { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 0.45rem; padding: 0.9rem 0 1.1rem; border-bottom: 1px solid var(--border-color); margin-bottom: 0.6rem; }
+.lpp-dupla .lpp-avatar { width: 84px; height: 84px; }
+.lpp-dupla .lpp-name { font-size: 1.2rem; margin: 0.25rem 0 0; white-space: normal; overflow-wrap: anywhere; }
+.lpp-dupla .lpp-column-badge { margin: 0; font-size: 0.72rem; padding: 0.15rem 0.6rem; }
+.lpp-dupla .lpp-column-badge:empty, .lpp-dupla .lpp-tags:empty { display: none; }
+.lpp-dupla .lpp-tags { justify-content: center; }
+.lpp-dupla .lpp-atalhos { display: flex; justify-content: center; gap: 0.9rem; margin-top: 0.6rem; }
+.lpp-dupla .lpp-atalho {
+    display: flex; flex-direction: column; align-items: center; gap: 0.3rem; min-width: 46px;
+    border: 0; background: none; padding: 0; color: var(--text-muted); font: inherit; font-size: 0.7rem; cursor: pointer;
+}
+.lpp-dupla .lpp-atalho__icone {
+    width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: 0.85rem;
+    border: 1px solid var(--border-color); background: var(--bg-main); color: var(--text-main); transition: border-color .15s, color .15s;
+}
+.lpp-dupla .lpp-atalho__icone--chat { background: #25d366; border-color: #25d366; color: #fff; font-size: 1rem; }
+.lpp-dupla .lpp-atalho:hover { color: var(--text-main); }
+.lpp-dupla .lpp-atalho:hover .lpp-atalho__icone:not(.lpp-atalho__icone--chat) { border-color: var(--accent-primary); color: var(--accent-primary); }
+.lpp-dupla .lpp-lado-titulo { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); margin: 0.6rem 0 0.2rem; }
+.lpp-dupla .lpp-dados { display: flex; flex-direction: column; gap: 0.85rem; padding: 0.35rem 0; }
+.lpp-dupla .lpp-dados:empty { display: none; }
+.lpp-dupla .lpp-dado { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; }
+.lpp-dupla .lpp-dado__rotulo { font-size: 0.72rem; color: var(--text-muted); }
+.lpp-dupla .lpp-dado__valor { font-size: 0.86rem; font-weight: 600; color: var(--text-main); overflow-wrap: anywhere; }
+.lpp-dupla .lpp-dado__valor a { color: inherit; }
+.lpp-dupla .lpp-dado__valor .lpp-resumo-valor { font-weight: 600; }
+.lpp-dupla .lpp-dado__valor button { margin-left: 0.25rem; }
+.lpp-dupla .lpp-lado .lpp-bloco { margin-top: 0.4rem; padding-top: 0.6rem; border-top: 1px solid var(--border-color); }
+.lpp-dupla .lpp-lado .lpp-ad-attr { flex-direction: column; }
+
+.lpp-dupla .lpp-principal { flex: 1; min-width: 0; overflow-y: auto; padding: 1.4rem clamp(1rem, 3vw, 2.25rem) 2.5rem; }
+.lpp-dupla .lpp-principal > * { max-width: 900px; }
+.lpp-dupla .lpp-principal-titulo { font-size: 1rem; font-weight: 700; color: var(--text-main); margin: 0 0 0.7rem; }
+.lpp-dupla .lpp-proxima { margin-bottom: 1.5rem; }
+
+/* Próxima ação como cartão de tarefa */
+.lpp-tarefa { border: 1px solid var(--border-color); border-radius: 12px; background: var(--bg-card); overflow: hidden; }
+.lpp-tarefa__topo { display: flex; align-items: center; gap: 0.55rem; padding: 0.6rem 0.9rem; border-bottom: 1px solid var(--border-color); font-size: 0.76rem; color: var(--text-muted); }
+.lpp-tarefa__icone { width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; font-size: 0.7rem; background: color-mix(in srgb, #3b82f6 18%, transparent); color: #60a5fa; }
+.lpp-tarefa__tipo b { color: var(--text-main); font-weight: 600; }
+.lpp-tarefa__prazo { margin-left: auto; font-weight: 600; color: var(--text-main); white-space: nowrap; }
+.lpp-tarefa.is-hoje .lpp-tarefa__prazo { color: var(--accent-warning, #d39b2a); }
+.lpp-tarefa.is-atrasada .lpp-tarefa__prazo { color: #f87171; }
+.lpp-tarefa.is-atrasada { border-color: color-mix(in srgb, #f87171 45%, var(--border-color)); }
+.lpp-tarefa__corpo { display: flex; align-items: flex-start; gap: 0.75rem; padding: 0.85rem 0.9rem; }
+.lpp-tarefa__check {
+    flex: none; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; border: 1.5px solid var(--text-muted); background: none;
+    display: grid; place-items: center; cursor: pointer; padding: 0; color: transparent; font-size: 0.6rem; transition: all .15s;
+}
+.lpp-tarefa__check:hover { border-color: var(--accent-success, #22c55e); background: var(--accent-success, #22c55e); color: #fff; }
+.lpp-tarefa__txt { flex: 1; min-width: 0; font-size: 0.92rem; font-weight: 600; color: var(--text-main); line-height: 1.4; }
+.lpp-tarefa__corpo .lpp-prox-btn { flex: none; }
+
+/* Abas em pílula */
+.lpp-dupla .lpp-tabs { gap: 0.35rem; border-bottom: 0; margin: 0 0 1.1rem; flex-wrap: wrap; }
+.lpp-dupla .lpp-tab, .lpp-dupla .lpp-tab:first-child { padding: 0.45rem 0.9rem; border: 0; border-radius: 8px; margin: 0; font-weight: 600; }
+.lpp-dupla .lpp-tab:hover { background: var(--bg-hover); }
+.lpp-dupla .lpp-tab.is-active, :root:not([data-theme="light"]) .lpp-dupla .lpp-tab.is-active { background: var(--accent-primary); color: #fff; border: 0; }
+.lpp-dupla .lpp-tabpanel .lpp-bloco + .lpp-bloco { margin-top: 1.4rem; }
+.lpp-dupla .lpp-notas-card { padding: 0; border: 0; background: none; }
+.lpp-dupla .lpp-painel-acoes { display: flex; justify-content: flex-end; margin-bottom: 0.75rem; }
+.lpp-dupla .lpp-coment-box { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.9rem; }
+.lpp-dupla .lpp-coment-box textarea { width: 100%; resize: vertical; background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 8px; color: var(--text-main); padding: 0.55rem 0.7rem; font: inherit; font-size: 0.86rem; }
+.lpp-dupla .lpp-coment-box .lpp-painel-acoes { margin: 0; }
+.lpp-vazio { font-size: 0.84rem; color: var(--text-muted); font-style: italic; padding: 0.4rem 0; }
+
+@media (max-width: 860px) {
+    .lead-profile-panel.lpp-dupla { flex-direction: column; overflow-y: auto; }
+    .lpp-dupla .lpp-lado { width: auto; overflow: visible; border-right: 0; border-bottom: 1px solid var(--border-color); }
+    .lpp-dupla .lpp-principal { overflow: visible; }
+}
+.lead-profile-panel.lpp-dupla .lpp-notas-card > .lpp-notas-text { background: none; border: 0; padding: 0; }
