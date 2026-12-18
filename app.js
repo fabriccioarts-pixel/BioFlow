@@ -11478,7 +11478,7 @@ async function openLeadProfile(leadId) {
     const origemTxt = lead.origem || 'Orgânico';
     const bdayTxt = bday ? `${bday.age} anos · ${bday.daysUntil === 0 ? '<b class="lpp-resumo-destaque">aniversário hoje</b>' : bday.daysUntil <= 30 ? `<b class="lpp-resumo-destaque">aniversário em ${bday.daysUntil} dia${bday.daysUntil !== 1 ? 's' : ''}</b>` : `aniversário em ${bday.daysUntil} dias`}` : '';
     infoEl.innerHTML = [
-        item(`fa-${isMeta ? 'brands fa-meta' : 'solid fa-seedling'}`, 'Origem', `<span class="lpp-resumo-valor lpp-resumo-origem">${escapeHtml(origemTxt)}</span>`),
+        item('', 'Origem', `<span class="lpp-origem-marca">${lppIconeOrigem(origemTxt)}<span class="lpp-resumo-valor lpp-resumo-origem">${escapeHtml(origemTxt)}</span></span>`),
         owner ? item('fa-solid fa-user-tie', 'Responsável', `<span class="lpp-resumo-valor">${escapeHtml(resolveDisplayName ? resolveDisplayName(owner) : owner)}</span>`) : '',
         relTime ? item('fa-solid fa-clock', 'Último contato', `<span class="lpp-resumo-valor">${relTime}</span>`) : '',
         item('fa-solid fa-headset', 'Último a responder', `<span class="lpp-resumo-valor" id="lpp-last-agent-value">—</span>`, ' id="lpp-last-agent-row"'),
@@ -11751,6 +11751,25 @@ async function lppExcluirComentario(eventId) {
 function lppCopiarTelefoneAtual(ev) {
     const lead = (typeof leads !== 'undefined' ? leads : []).find(l => l.id === _lppCurrentLeadId);
     if (lead && lead.telefone) lppCopyPhone(ev, lead.telefone);
+}
+
+// Ícone da origem do lead com a cor da marca (Meta, Instagram, Google...).
+function lppIconeOrigem(origem) {
+    const o = String(origem || '').toLowerCase();
+    const marcas = [
+        [/instagram|\big\b/, 'fa-brands fa-instagram', 'is-instagram'],
+        [/facebook|\bfb\b/, 'fa-brands fa-facebook', 'is-facebook'],
+        [/meta/, 'fa-brands fa-meta', 'is-meta'],
+        [/google|adwords/, 'fa-brands fa-google', 'is-google'],
+        [/tiktok/, 'fa-brands fa-tiktok', 'is-tiktok'],
+        [/whats/, 'fa-brands fa-whatsapp', 'is-whatsapp'],
+        [/youtube/, 'fa-brands fa-youtube', 'is-youtube'],
+        [/indica/, 'fa-solid fa-user-group', 'is-indicacao'],
+        [/site|landing|p[áa]gina/, 'fa-solid fa-globe', 'is-site'],
+    ];
+    const m = marcas.find(([re]) => re.test(o));
+    const [icone, classe] = m ? [m[1], m[2]] : ['fa-solid fa-seedling', 'is-organico'];
+    return `<span class="lpp-origem-icone ${classe}" aria-hidden="true"><i class="${icone}"></i></span>`;
 }
 
 function lppSwitchTab(name) {
