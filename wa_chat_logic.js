@@ -51,7 +51,7 @@ function applyChatLockUI(locked, ownerName) {
 
     if (banner) banner.style.display = locked ? 'flex' : 'none';
     if (bannerText && locked) {
-        bannerText.textContent = `Esta conversa está em atendimento por ${ownerName || 'outro atendente'}. Ela ficará disponível assim que ele(a) ficar inativo(a).`;
+        bannerText.textContent = `Esta conversa está em atendimento por ${ownerName || 'outro atendente'}. Ela fica livre quando essa pessoa ficar inativa, ou assuma agora.`;
     }
     if (input) input.disabled = !!locked;
     if (sendBtn) sendBtn.disabled = !!locked;
@@ -60,8 +60,34 @@ function applyChatLockUI(locked, ownerName) {
 
 function getLockOwnerDisplayName(ownerId) {
     if (!ownerId) return 'outro atendente';
-    return (typeof resolveDisplayName === 'function') ? resolveDisplayName(ownerId) : ownerId;
+    const nome = (typeof resolveDisplayName === 'function') ? resolveDisplayName(ownerId) : ownerId;
+    // Duas contas com o mesmo nome (ex.: "admin" e o e-mail, as duas "Fabricio
+    // Alves"): mostra a conta, senão parece que a conversa está trancada pra si mesmo.
+    const eu = (typeof loggedUser !== 'undefined' && loggedUser) ? loggedUser.username : null;
+    const meuNome = eu && typeof resolveDisplayName === 'function' ? resolveDisplayName(eu) : null;
+    return nome && nome === meuNome && ownerId !== eu ? `${nome} (outra conta: ${ownerId})` : nome;
 }
+
+// Botão "Assumir a conversa" do aviso de trancada.
+async function forcarAssumirConversa() {
+    const leadId = window.chatLockState && window.chatLockState.leadId;
+    if (!leadId) return;
+    try {
+        const res = await fetch(`/api/leads/${leadId}/claim`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ forcar: true }) });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json.success) { if (typeof showToast === 'function') showToast(json.error || 'Não foi possível assumir a conversa.', 'danger'); return; }
+        window.chatLockState = { leadId, locked: false, ownerId: json.owner_id };
+        applyChatLockUI(false);
+        stopLeadLockRenewal();
+        leadLockRenewTimer = setInterval(() => renewLeadConversation(leadId), LEAD_LOCK_RENEW_INTERVAL_MS);
+        const lead = (typeof leads !== 'undefined' ? leads : []).find(l => l.id === leadId);
+        if (lead) { lead.owner_id = json.owner_id; if (window.currentActiveChat) renderLeadInfoPanel(lead, window.currentActiveChat.phone); }
+        if (typeof showToast === 'function') showToast('Você assumiu a conversa.', 'success');
+    } catch (e) {
+        if (typeof showToast === 'function') showToast('Erro de conexão ao assumir a conversa.', 'danger');
+    }
+}
+if (typeof window !== 'undefined') window.forcarAssumirConversa = forcarAssumirConversa;
 
 // Tenta assumir o atendimento de um lead. Retorna true se a conversa ficou livre para uso.
 async function claimLeadConversation(leadId) {
@@ -3698,8 +3724,14 @@ async function toggleTransferMenu(e, leadId) {
             return;
         }
 
+        const nomeDe = (u) => typeof resolveDisplayName === 'function' ? resolveDisplayName(u) : u;
+        const meuNome = currentUser ? nomeDe(currentUser) : null;
+        const contagem = {};
+        (cachedTeamUsers || []).forEach(u => { const n = nomeDe(u.username); contagem[n] = (contagem[n] || 0) + 1; });
         popup.innerHTML = aiOptionHTML + others.map(u => {
-            const name = typeof resolveDisplayName === 'function' ? resolveDisplayName(u.username) : u.username;
+            const base = nomeDe(u.username);
+            // Mesmo nome de outra conta (ou o seu): mostra qual conta é.
+            const name = contagem[base] > 1 ? `${base} (${base === meuNome ? 'outra conta: ' : ''}${u.username})` : base;
             const avatarUrl = (typeof avatarMap !== 'undefined' && avatarMap[u.username]) || null;
             const avatarHTML = typeof renderAvatarHTML === 'function' ? renderAvatarHTML(name, avatarUrl, null, 24) : '';
             return `
@@ -3758,10 +3790,23 @@ async function transferLeadTo(leadId, toUsername) {
     }
 }
 
+let _devolvendoParaIa = null;
 async function transferLeadToAi(leadId) {
     const popup = document.getElementById('transfer-menu-popup');
     if (popup) popup.style.display = 'none';
-    if (typeof showToast === 'function') showToast('Passando a conversa pra IA…', 'info');
+    // A IA lê a conversa e "digita" antes de responder: pode levar mais de um
+    // minuto. Clicar de novo (ou mexer na chave da IA) no meio cancelava a resposta.
+    if (_devolvendoParaIa === leadId) {
+        if (typeof showToast === 'function') showToast('A IA ainda está lendo a conversa, aguarde a resposta dela.', 'info');
+        return;
+    }
+    _devolvendoParaIa = leadId;
+    if (typeof showToast === 'function') showToast('Passando a conversa pra IA… ela lê a conversa e responde em instantes.', 'info');
+    try { await transferLeadToAiAgora(leadId); } finally { _devolvendoParaIa = null; }
+}
+if (typeof window !== 'undefined') window.transferLeadToAi = transferLeadToAi;
+
+async function transferLeadToAiAgora(leadId) {
 
     try {
         const res = await fetch(`/api/leads/${leadId}/handoff-ai`, { method: 'POST', headers: { 'Content-Type': 'application/json' } });
@@ -3798,10 +3843,16 @@ async function transferLeadToAi(leadId) {
             if (typeof reapplyChatFilters === 'function') reapplyChatFilters();
         }
         if (typeof showToast === 'function') {
-            const okMsg = json.responded_now
-                ? 'IA assumiu e já respondeu o lead.'
-                : 'Conversa devolvida para a IA. Ela responde na próxima mensagem do lead.';
-            showToast(json.warning || okMsg, json.warning ? 'warning' : 'success');
+            const okMsg = {
+                respondeu: 'IA assumiu e já respondeu o lead.',
+                passou_equipe: 'A IA leu a conversa e passou de volta pra equipe: é um caso que ela não fecha sozinha (ex.: horário em Planaltina).',
+                nao_respondeu: 'Conversa devolvida para a IA, mas ela não respondeu agora. Ela responde na próxima mensagem do lead.',
+            }[json.resultado] || 'Conversa devolvida para a IA. Ela responde na próxima mensagem do lead.';
+            showToast(json.warning || okMsg, json.warning || json.resultado === 'nao_respondeu' ? 'warning' : 'success');
+            if (json.resultado === 'passou_equipe') {
+                const l = (typeof leads !== 'undefined' ? leads : []).find(x => x.id === leadId);
+                if (l) { l.ai_enabled = 0; if (window.currentActiveChat) { renderLeadInfoPanel(l, window.currentActiveChat.phone); renderChatActiveHeaderAiStatus(window.currentActiveChat.phone); } }
+            }
         } else if (json.warning) {
             alert(json.warning);
         }

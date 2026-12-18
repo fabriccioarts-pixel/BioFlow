@@ -3112,6 +3112,13 @@ function findLeadFromActiveChat() {
 async function toggleChatAiEnabled(checked) {
     const lead = findLeadFromActiveChat();
     if (!lead) return;
+    // Mesmo caminho do botão do topo e do "Transferir para a IA": ligar devolve a
+    // conversa de verdade (tira o responsável, ajusta a etapa e a IA já responde
+    // o que ficou pendente); desligar é "assumir". Antes a chave só mudava
+    // ai_enabled, e ligar ainda fazia de você o responsável da conversa.
+    const fone = window.currentActiveChat && window.currentActiveChat.phone;
+    if (fone && checked && typeof handOverChatToAi === 'function') return handOverChatToAi(fone);
+    if (fone && !checked && typeof takeOverChatFromAi === 'function') return takeOverChatFromAi(fone);
     lead.ai_enabled = checked ? 1 : 0;
     try {
         await fetch(`/api/leads/${lead.id}`, {
