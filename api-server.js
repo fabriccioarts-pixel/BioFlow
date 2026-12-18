@@ -4111,6 +4111,14 @@ async function copilotTranscript(phone, limit = 20) {
         .join('\n');
 }
 
+// Conversa vinda da extensão: [{ de: 'paciente'|'clinica', texto }], últimas 16, cada uma cortada.
+function copilotTranscriptExterno(mensagens) {
+    return mensagens.slice(-16)
+        .filter(m => m && typeof m.texto === 'string' && m.texto.trim())
+        .map(m => `${m.de === 'clinica' ? 'Atendimento' : 'Paciente'}: ${copilotRedact(m.texto.slice(0, 600))}`)
+        .join('\n');
+}
+
 // cru: devolve o texto como veio. Obrigatório pra quem espera JSON — o
 // normalizeAiReply transforma array em texto de balões e estraga a leitura.
 // Consumo do Gemini por origem (ver ia-uso.js). Nunca derruba a chamada: se o
@@ -4216,10 +4224,13 @@ Você é um assistente interno de CRM de uma clínica. NÃO fala com o paciente 
 app.post('/api/copilot/draft-reply', async (req, res) => {
     try {
         const phone = String(req.body.phone || '').replace(/\D/g, '');
-        const instruction = String(req.body.instruction || '').trim();
-        if (!phone) return res.status(400).json({ error: 'Telefone não informado.' });
+        const instruction = String(req.body.instruction || '').trim().slice(0, 500);
+        // A extensão "Nati copiloto" manda a conversa aberta no WhatsApp Web de um
+        // número que não está no CRM: usa essas mensagens em vez das do banco.
+        const externas = Array.isArray(req.body.mensagens) ? copilotTranscriptExterno(req.body.mensagens) : null;
+        if (!phone && externas === null) return res.status(400).json({ error: 'Telefone não informado.' });
         if (!copilotThrottle(req, res)) return;
-        const transcript = await copilotTranscript(phone, 16);
+        const transcript = externas !== null ? externas : await copilotTranscript(phone, 16);
         const contexto = await getWhatsappAiContext();
         const falasPaciente = transcript.split('\n').filter(l => l.startsWith('Paciente:')).slice(-3).join('\n');
         const trechos = await getBrainContext(instruction + '\n' + falasPaciente, 'copiloto');
