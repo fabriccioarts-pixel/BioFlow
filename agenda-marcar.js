@@ -117,6 +117,30 @@ export function pacienteExistente(atendimentos, phone, nome) {
 export const OBSERVACAO_NATI = 'AGENDADO PELA NATI (IA) - WhatsApp / CRM';
 export const OBSERVACAO_SINAL = 'SINAL PENDENTE (conferir o Pix)';
 
+// SÁBADO SÓ COM SINAL (escala 5x2, pedido da clínica em 18/12/2026): todo horário de
+// sábado reserva com sinal. Mínimo de R$ 50, abatido do procedimento. Consulta de
+// avaliação e preenchimento labial seguem com a taxa deles (R$ 150), que já é maior.
+// A 1ª sessão cortesia do laser não entra: é de graça, não tem do que abater.
+export const SINAL_SABADO = 50;
+export const ehSabado = (data) => /^\d{4}-\d{2}-\d{2}$/.test(String(data || '')) && new Date(`${data}T12:00:00Z`).getUTCDay() === 6;
+export function sinalDoAgendamento({ data, avaliacao = false, labio = false, cortesia = false, taxaPadrao = 150 }) {
+    if (avaliacao || labio) return taxaPadrao;
+    if (ehSabado(data) && !cortesia) return SINAL_SABADO;
+    return null;
+}
+// Protocolo da taxa pro sinal do sábado: troca só as linhas do valor e do abatimento.
+export const protocoloTaxaSabado = (texto) => String(texto || '')
+    .replace(/^(.*\*Valor:\*).*$/m, `$1 R$ ${SINAL_SABADO},00. Aos sábados todo horário é reservado com esse sinal, e ele já faz parte do valor do procedimento.`)
+    .replace(/^(.*\*Volta pra você:\*).*$/m, `$1 os R$ ${SINAL_SABADO},00 são 100% abatidos do valor do procedimento. Você paga só o restante no dia.`);
+
+export const WHATSAPP_AI_SINAL_SABADO_RULE = `
+
+SÁBADO SÓ COM SINAL (vale mais que "os outros procedimentos não têm taxa" e que a regra do Pix sobre procedimento com valor da tabela):
+- Todo horário de SÁBADO, de qualquer procedimento, é reservado com um sinal de no mínimo R$ ${SINAL_SABADO},00, abatido do valor do procedimento. Consulta de avaliação e preenchimento labial continuam com a taxa deles de R$ 150,00 (não somam as duas). A 1ª sessão cortesia do laser não tem sinal.
+- Quando o paciente ESCOLHER um horário de sábado, na MESMA mensagem em que pede o nome e o nascimento, avise em uma frase: "Aos sábados, pra reservar o horário, tem um sinal de R$ ${SINAL_SABADO},00, que é abatido do valor do procedimento". Não fale disso ao oferecer horários de segunda a sexta.
+- Se ele não quiser pagar sinal, ofereça um horário de segunda a sexta (sem sinal), sem pressionar.
+- O resto é igual à TAXA DE RESERVA acima: a cobrança vem só depois do horário escolhido (e confirmado, quando quem lança é a equipe), remarcar ou cancelar com 24 horas de antecedência, e em agendar_horario com agendado: true e sinal_pendente: true chame enviar_pix com tipo "sinal" e o valor de "sinal" que a ferramenta devolveu.`;
+
 // Consulta de avaliação estética: a Nati marca com o sinal pendente e a equipe confere
 // o Pix depois (decisão da clínica, 14/12/2026). Exige "avaliação" no pedido: "consulta
 // com a Dra. Erica" ou consulta médica não são ela.
@@ -207,7 +231,7 @@ QUEM LANÇA O HORÁRIO É A EQUIPE (vale mais que TODAS as regras acima sobre ma
   * NÃO TEM: não ofereça horário de soro nem de consulta. Explique que primeiro a clínica manda a solicitação dos exames e depois vem a consulta, diga que já vai pedir pra te enviarem e faça o handoff (QUALIFICADO_SILENCIO).
 - Quando ele escolher, peça numa mensagem só o que faltar do nome completo e da data de nascimento, "pra eu já deixar anotado" (nunca "marcado" nem "agendado").
 - Com os dois dados, chame agendar_horario: aqui ela ANOTA o horário e avisa a equipe, não marca. Ela devolve combinado: true. Responda curto: anotei [procedimento], [dia] às [hora]; vou confirmar esse horário e já te retorno por aqui. NUNCA diga "agendado", "marcado", "reservado", "garantido", "confirmado" nem "te esperamos". Última linha, sozinha: QUALIFICADO_SILENCIO.
-- TAXA DE RESERVA (só consulta de avaliação e preenchimento labial): continue avisando que existe e explicando se perguntarem, mas NÃO mande o Pix da taxa: a cobrança vem depois que o horário for confirmado. Se ele pedir o Pix da taxa antes, diga que manda assim que confirmar o horário.`;
+- TAXA DE RESERVA (consulta de avaliação, preenchimento labial e todo horário de SÁBADO, com o sinal mínimo de R$ 50): continue avisando que existe e explicando se perguntarem, mas NÃO mande o Pix da taxa: a cobrança vem depois que o horário for confirmado. Se ele pedir o Pix da taxa antes, diga que manda assim que confirmar o horário.`;
 
 // Pedido da doutora (áudios de 14/12/2026): cobrar só depois do horário escolhido,
 // falar da procura alta e explicar remarcação e devolução. Vai depois da regra de
