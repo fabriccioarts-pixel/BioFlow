@@ -463,6 +463,8 @@ function initWaveformPlayer(playerId) {
     if (barsContainer && !barsContainer.children.length) {
         barsContainer.innerHTML = generateWaveformBarsHTML(playerId);
     }
+    // Alturas de verdade, pelo volume do áudio (chat-midia.js).
+    if (typeof waOndaReal === 'function') waOndaReal(playerEl);
 
     if (audio) {
         audio.addEventListener('loadedmetadata', () => {
@@ -1909,6 +1911,7 @@ async function takeOverChatFromAi(phone) {
     if (typeof showToast === 'function') {
         showToast('Você assumiu o atendimento! A IA foi pausada para este contato.');
     }
+    waEventoLocal(phone, 'assumiu');
 }
 
 async function handOverChatToAi(phone) {
@@ -1942,6 +1945,7 @@ async function handOverChatToAi(phone) {
     if (typeof showToast === 'function') {
         showToast('Atendimento transferido para a IA! O robô responderá as próximas mensagens.');
     }
+    waEventoLocal(phone, 'ia');
 }
 
 function setChatFilter(mode) {
@@ -6016,7 +6020,14 @@ function buildChatMessagesHTML() {
     // Como no WhatsApp: só a primeira mensagem de uma sequência do mesmo lado
     // tem o bico, e as seguintes ficam coladinhas (2px) umas nas outras.
     let ladoAnterior = null;
+    // "Fulana assumiu a conversa": entra antes da primeira mensagem posterior ao evento.
+    const eventosChat = typeof waEventosOrdenados === 'function' ? waEventosOrdenados() : [];
+    let iEvento = 0;
     nonReactionMessages.forEach(msg => {
+        while (iEvento < eventosChat.length && waTsChat(eventosChat[iEvento].criado_em) <= waTsChat(msg.timestamp)) {
+            html += waEventoHTML(eventosChat[iEvento++]);
+            ladoAnterior = null;
+        }
         const currentDateStr = formatFullChatDate(msg.timestamp);
         const lado = msg.direction === 'out' ? 'out' : 'in';
         let primeiraDoGrupo = lado !== ladoAnterior;
@@ -6150,6 +6161,8 @@ function buildChatMessagesHTML() {
             </div>
         `;
     });
+    // Eventos depois da última mensagem (ex.: acabou de assumir).
+    while (iEvento < eventosChat.length) html += waEventoHTML(eventosChat[iEvento++]);
 
     return html;
 }
@@ -6199,6 +6212,7 @@ async function loadOlderChatMessages() {
                 });
                 window.chatOldestLoadedTs = json.data[0].timestamp;
             }
+            if (typeof waGuardarEventos === 'function') waGuardarEventos(json.eventos, true);
             window.chatHasMoreOlder = !!json.has_more;
 
             if (msgsContainer) {
@@ -6386,7 +6400,7 @@ async function openChat(phone, name, silent = false) {
             // fundo (a cada 6s) não reconstrói o HTML das mensagens. Sem isso, todo vídeo/áudio
             // na tela reiniciava sozinho e a lista inteira piscava a cada poll, mesmo sem
             // nenhuma novidade de verdade — só por causa da checagem de status online.
-            const newMessagesSignature = JSON.stringify(json.data);
+            const newMessagesSignature = JSON.stringify(json.data) + JSON.stringify(json.eventos || []);
             const messagesUnchanged = silent && window.lastRenderedMessagesSignature === newMessagesSignature;
 
             // A rota só devolve a página mais recente (WA_CHAT_PAGE_SIZE mensagens). Numa
@@ -6402,8 +6416,10 @@ async function openChat(phone, name, silent = false) {
                     const ta = String(a.timestamp || ''), tb = String(b.timestamp || '');
                     return ta === tb ? 0 : (ta < tb ? -1 : 1);
                 });
+                if (typeof waGuardarEventos === 'function') waGuardarEventos(json.eventos, true);
             } else {
                 window.activeChatMessages = json.data;
+                if (typeof waGuardarEventos === 'function') waGuardarEventos(json.eventos, false);
                 window.chatOldestLoadedTs = json.data.length ? json.data[0].timestamp : null;
                 window.chatHasMoreOlder = !!json.has_more;
             }

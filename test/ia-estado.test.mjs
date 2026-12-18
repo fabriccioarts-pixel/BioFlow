@@ -23,7 +23,7 @@ test('o chat devolve ia_estado só na página mais recente e com prazo', () => {
     const rota = src.slice(i, src.indexOf('\n});', i));
     assert.match(rota, /if \(!before\)/);
     assert.match(rota, /-3 minutes/);
-    assert.match(rota, /ia_estado \}\);/);
+    assert.match(rota, /ia_estado, eventos \}\);/);
 });
 
 test('o chat desenha o balão fora do HTML das mensagens', () => {
