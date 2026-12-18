@@ -36,6 +36,7 @@ import { paramsDoUso, resumirUso, SQL_CRIAR_IA_USO, SQL_SOMAR_IA_USO } from './i
 import { IA_FUNCOES, funcaoPorId, estaLigada, comAtivo } from './ia-funcoes.js';
 import { IA_AJUSTES, MODELOS_FUNDO, lerAjustes, gravacoes, chavesDosAjustes } from './ia-ajustes.js';
 import { SQL_CRIAR_FIGURINHAS, SQL_GUARDAR_FIGURINHA, pareceFigurinha, listaDoPainel, ehFigurinhaMsg, FIGURINHA_ROTULO_IA } from './figurinhas.js';
+import { SQL_CRIAR_SESSOES, SQL_INDICE_SESSOES, SQL_CRIAR_TENTATIVAS, ROTAS_DURANTE_TROCA, SESSAO_CACHE_MS, ipDaRequisicao, resumoAparelho, sessaoValida, precisaGravarUso } from './sessoes.js';
 import { SQL_CRIAR_TRANSCRICOES, PROMPT_TRANSCRICAO, origemDoAudio, textoDaResposta, linhasDeContatos } from './transcricao.js';
 import { montarPedidoEnquete, textoEnqueteHistorico, montarPedidoEvento, textoEventoHistorico } from './wa-interativo.js';
 import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
@@ -277,7 +278,49 @@ async function migrateChatPhone(oldTo, newTo) {
 // abaixo usa os caminhos relativos ao mount.
 const PUBLIC_API_PATHS = new Set(['/login', '/ping', '/whatsapp/webhook', '/flow-tick', '/webhooks/psp', '/gestor/briefing', '/hoje/cron']);
 
-function requireAuth(req, res, next) {
+// Sessões (sessoes.js): tabela criada sob demanda; leitura guardada por 30 s por instância.
+let _sessoesPronto = null;
+function garantirSessoes() {
+    if (!_sessoesPronto) _sessoesPronto = (async () => {
+        await queryD1(SQL_CRIAR_SESSOES);
+        await queryD1(SQL_INDICE_SESSOES);
+        await queryD1(SQL_CRIAR_TENTATIVAS);
+    })().catch(e => { _sessoesPronto = null; throw e; });
+    return _sessoesPronto;
+}
+const _sessaoCache = new Map(); // sid -> { sessao, ate }
+async function lerSessao(sid) {
+    const c = _sessaoCache.get(sid);
+    if (c && c.ate > Date.now()) return c.sessao;
+    await garantirSessoes();
+    const rows = await queryD1(
+        `SELECT s.id, s.username, s.encerrada_em, s.ultimo_uso, u.role, u.must_change_password
+           FROM crm_sessoes s JOIN crm_users u ON u.username = s.username WHERE s.id = ?`, [sid]);
+    const sessao = sessaoValida(rows && rows[0]);
+    _sessaoCache.set(sid, { sessao, ate: Date.now() + SESSAO_CACHE_MS });
+    if (_sessaoCache.size > 500) _sessaoCache.delete(_sessaoCache.keys().next().value);
+    if (sessao && precisaGravarUso(sessao.ultimoUso)) {
+        sessao.ultimoUso = new Date().toISOString();
+        queryD1('UPDATE crm_sessoes SET ultimo_uso = CURRENT_TIMESTAMP WHERE id = ?', [sid]).catch(() => {});
+    }
+    return sessao;
+}
+// Encerra sessões: uma (sid), ou todas de um usuário (menos "exceto").
+async function encerrarSessoes({ sid, username, exceto, motivo }) {
+    await garantirSessoes();
+    if (sid) {
+        await queryD1("UPDATE crm_sessoes SET encerrada_em = CURRENT_TIMESTAMP, motivo_fim = ? WHERE id = ? AND encerrada_em IS NULL", [motivo, sid]);
+        _sessaoCache.delete(sid);
+        return;
+    }
+    if (!username) return;
+    await queryD1(
+        `UPDATE crm_sessoes SET encerrada_em = CURRENT_TIMESTAMP, motivo_fim = ? WHERE username = ? AND encerrada_em IS NULL${exceto ? ' AND id != ?' : ''}`,
+        exceto ? [motivo, username, exceto] : [motivo, username]);
+    for (const [k, v] of _sessaoCache) if (k !== exceto && v.sessao && v.sessao.username === username) _sessaoCache.delete(k);
+}
+
+async function requireAuth(req, res, next) {
     if (PUBLIC_API_PATHS.has(req.path)) return next();
 
     // A extensão "fotos de perfil" manda a mesma sessão do login no cabeçalho
@@ -288,12 +331,30 @@ function requireAuth(req, res, next) {
         return res.status(401).json({ error: 'Não autenticado.' });
     }
 
+    let dados;
     try {
-        req.user = jwt.verify(token, process.env.JWT_SECRET);
-        return next();
+        dados = jwt.verify(token, process.env.JWT_SECRET);
     } catch (e) {
         return res.status(401).json({ error: 'Sessão inválida ou expirada.' });
     }
+    // Sessão de antes do controle de sessões (sem sid): pede login de novo.
+    if (!dados || !dados.sid) return res.status(401).json({ error: 'Sua sessão expirou. Entre de novo.' });
+    let sessao;
+    try {
+        sessao = await lerSessao(dados.sid);
+    } catch (e) {
+        console.error('Sessão:', e.message);
+        return res.status(503).json({ error: 'Não consegui conferir a sessão. Tente de novo.' });
+    }
+    if (!sessao || sessao.username !== dados.username) {
+        return res.status(401).json({ error: 'Sua sessão foi encerrada. Entre de novo.' });
+    }
+    // Cargo vem do banco, não do cookie: mudar o cargo vale na hora.
+    req.user = { username: sessao.username, role: sessao.role, sid: sessao.id };
+    if (sessao.trocarSenha && !ROTAS_DURANTE_TROCA.has(req.path)) {
+        return res.status(403).json({ error: 'Troque a senha antes de continuar.', code: 'TROCAR_SENHA' });
+    }
+    return next();
 }
 
 app.use('/api', requireAuth);
@@ -9283,7 +9344,12 @@ app.post('/api/login', loginLimiter, async (req, res) => {
     try {
         const rows = await queryD1('SELECT * FROM crm_users WHERE LOWER(username) = ?', [cleanUsername]);
         const dbUser = rows && rows[0];
+        const registrarFalha = () => garantirSessoes()
+            .then(() => queryD1('INSERT INTO crm_login_falhas (username, ip, aparelho) VALUES (?, ?, ?)',
+                [cleanUsername.slice(0, 60), ipDaRequisicao(req), resumoAparelho(req.get('user-agent'))]))
+            .catch(() => {});
         if (!dbUser) {
+            await registrarFalha();
             return res.status(401).json({ error: 'Usuário ou senha inválidos' });
         }
 
@@ -9307,11 +9373,17 @@ app.post('/api/login', loginLimiter, async (req, res) => {
         }
 
         if (!validPassword) {
+            await registrarFalha();
             return res.status(401).json({ error: 'Usuário ou senha inválidos' });
         }
 
         const user = { username: dbUser.username, role: dbUser.role };
-        const token = jwt.sign(user, process.env.JWT_SECRET, { expiresIn: '12h' });
+        // Cada login é uma sessão própria (pode ser encerrada sozinha) e entra no histórico de acessos.
+        await garantirSessoes();
+        const sid = crypto.randomUUID();
+        await queryD1('INSERT INTO crm_sessoes (id, username, ip, aparelho) VALUES (?, ?, ?, ?)',
+            [sid, dbUser.username, ipDaRequisicao(req), resumoAparelho(req.get('user-agent'))]);
+        const token = jwt.sign({ ...user, sid }, process.env.JWT_SECRET, { expiresIn: '12h' });
         res.cookie('crm_token', token, {
             httpOnly: true,
             sameSite: 'lax',
@@ -9357,9 +9429,52 @@ app.post('/api/login', loginLimiter, async (req, res) => {
     }
 });
 
-app.post('/api/logout', (req, res) => {
+app.post('/api/logout', async (req, res) => {
+    // Encerra a sessão no servidor: o cookie copiado deixa de valer também.
+    if (req.user && req.user.sid) await encerrarSessoes({ sid: req.user.sid, motivo: 'saiu' }).catch(() => {});
     res.clearCookie('crm_token');
     res.json({ success: true });
+});
+
+// Histórico de acessos. Admin vê todo mundo; os outros veem só as próprias sessões.
+app.get('/api/sessoes', async (req, res) => {
+    try {
+        await garantirSessoes();
+        const admin = req.user.role === 'admin';
+        const sessoes = await queryD1(
+            `SELECT id, username, criada_em, ultimo_uso, ip, aparelho, encerrada_em, motivo_fim FROM crm_sessoes
+              WHERE criada_em >= datetime('now', '-30 days')${admin ? '' : ' AND username = ?'}
+              ORDER BY (encerrada_em IS NULL AND criada_em >= datetime('now', '-12 hours')) DESC, criada_em DESC LIMIT 300`,
+            admin ? [] : [req.user.username]);
+        const falhas = admin ? await queryD1(
+            "SELECT username, ip, aparelho, quando FROM crm_login_falhas WHERE quando >= datetime('now', '-30 days') ORDER BY quando DESC LIMIT 100") : [];
+        res.json({ atual: req.user.sid, admin, sessoes: sessoes || [], falhas: falhas || [] });
+    } catch (e) {
+        console.error('Sessões:', e.message);
+        res.status(500).json({ error: 'Não consegui carregar os acessos.' });
+    }
+});
+// Encerrar uma sessão (admin: qualquer uma; os outros: só as próprias).
+app.post('/api/sessoes/:id/encerrar', async (req, res) => {
+    try {
+        await garantirSessoes();
+        const row = (await queryD1('SELECT username FROM crm_sessoes WHERE id = ?', [req.params.id]))[0];
+        if (!row) return res.status(404).json({ error: 'Sessão não encontrada.' });
+        if (req.user.role !== 'admin' && row.username !== req.user.username) return res.status(403).json({ error: 'Sem permissão.' });
+        await encerrarSessoes({ sid: req.params.id, motivo: row.username === req.user.username ? 'encerrada pela própria pessoa' : `encerrada por ${req.user.username}` });
+        res.json({ success: true });
+    } catch (e) {
+        res.status(500).json({ error: 'Não consegui encerrar a sessão.' });
+    }
+});
+// "Sair de todos os aparelhos": encerra as outras sessões de quem pediu (esta continua).
+app.post('/api/sessoes/sair-de-todos', async (req, res) => {
+    try {
+        await encerrarSessoes({ username: req.user.username, exceto: req.user.sid, motivo: 'sair de todos os aparelhos' });
+        res.json({ success: true });
+    } catch (e) {
+        res.status(500).json({ error: 'Não consegui encerrar as outras sessões.' });
+    }
 });
 
 // Troca de senha — a identidade vem sempre da sessão (req.user), nunca do body.
@@ -9386,6 +9501,9 @@ app.post('/api/change-password', async (req, res) => {
 
         const newHash = await bcrypt.hash(String(newPassword).trim(), 12);
         await queryD1('UPDATE crm_users SET password = ?, must_change_password = 0 WHERE username = ?', [newHash, username]);
+        // Senha nova: as outras sessões dessa pessoa caem; esta segue, já sem a troca pendente.
+        await encerrarSessoes({ username, exceto: req.user.sid, motivo: 'senha trocada' }).catch(() => {});
+        _sessaoCache.delete(req.user.sid);
         res.json({ success: true });
     } catch (e) {
         console.error(e);
@@ -9548,6 +9666,13 @@ app.put('/api/users/:username', async (req, res) => {
 
         params.push(username);
         await queryD1(`UPDATE crm_users SET ${updates.join(', ')} WHERE username = ?`, params);
+        // Senha redefinida pelo admin: as sessões abertas dessa pessoa caem na hora.
+        // (Mudança de cargo já vale sozinha: o cargo é lido do banco a cada sessão.)
+        if (password !== undefined && String(password) !== '') {
+            await encerrarSessoes({ username, motivo: `senha redefinida por ${req.user.username}` }).catch(() => {});
+        } else if (role !== undefined) {
+            for (const [k, v] of _sessaoCache) if (v.sessao && v.sessao.username === username) _sessaoCache.delete(k);
+        }
         res.json({ success: true });
     } catch (e) {
         console.error(e);
@@ -9565,6 +9690,7 @@ app.delete('/api/users/:username', async (req, res) => {
     }
     try {
         await queryD1('DELETE FROM crm_users WHERE username = ?', [username]);
+        await encerrarSessoes({ username, motivo: `usuário excluído por ${req.user.username}` }).catch(() => {});
         res.json({ success: true });
     } catch (e) {
         console.error(e);
@@ -13023,7 +13149,8 @@ async function _asaasCreateCharge({ valorCentavos, vencimento, metodo, paciente,
 }
 function _asaasParseWebhook(req) {
     const tok = (process.env.PSP_WEBHOOK_TOKEN || '').trim();
-    if (tok && req.get('asaas-access-token') !== tok) { const e = new Error('token inválido'); e.code = 'BAD_SIG'; throw e; }
+    // Sem a chave configurada, nenhum aviso é aceito: qualquer um poderia "pagar" uma cobrança.
+    if (!tok || req.get('asaas-access-token') !== tok) { const e = new Error(tok ? 'token inválido' : 'PSP_WEBHOOK_TOKEN não configurado'); e.code = 'BAD_SIG'; throw e; }
     const b = req.body || {};
     if (!b.payment || !b.payment.id) return null;
     const st = String(b.payment.status || '').toUpperCase();
@@ -13119,9 +13246,11 @@ async function _efiParseWebhook(req) {
         const pago = st === 'CONCLUIDA';
         return { chargeId: String(ev.txid), status: pago ? 'pago' : (st === 'REMOVIDA_PELO_USUARIO_RECEBEDOR' ? 'cancelado' : 'pendente'), pagoEm: (ev.horario || '').split('T')[0] || todayISO() };
     } catch (e) {
-        // Sem conseguir reconfirmar, assume pago pelo próprio evento (Efí só
-        // dispara webhook de pix quando o dinheiro entrou).
-        return { chargeId: String(ev.txid), status: 'pago', pagoEm: (ev.horario || '').split('T')[0] || todayISO() };
+        // Sem conseguir reconfirmar com a Efí, NÃO dá baixa: o aviso pode ser falso.
+        // Fica pendente e a equipe confere no app do banco.
+        console.warn('[psp] Efí: não reconfirmou o Pix', ev.txid, e.message);
+        await schedNotify(`⚠️ Chegou aviso de Pix (txid ${String(ev.txid).slice(0, 40)}) mas não consegui confirmar com a Efí. Confira no app do banco antes de dar baixa.`, null).catch(() => {});
+        return { chargeId: String(ev.txid), status: 'pendente', pagoEm: null };
     }
 }
 

@@ -66,7 +66,8 @@ initTheme();
     }
     function isAuthEndpoint(input) {
         const u = reqUrl(input);
-        return !!u && /^\/api\/(login|logout)\b/.test(u.pathname);
+        // change-password responde 401 quando a senha ATUAL digitada está errada — não é sessão vencida.
+        return !!u && /^\/api\/(login|logout|change-password)\b/.test(u.pathname);
     }
 
     window.handleSessionExpired = function () {
@@ -106,6 +107,9 @@ initTheme();
         const res = await _origFetch(input, init);
         if (res.status === 401 && isApiUrl(input) && !isAuthEndpoint(input)) {
             window.handleSessionExpired();
+        } else if (res.status === 403 && isApiUrl(input) && !isAuthEndpoint(input)) {
+            // Senha do primeiro acesso ainda não trocada: o servidor só libera a troca.
+            res.clone().json().then(j => { if (j && j.code === 'TROCAR_SENHA') window.handleSessionExpired(); }).catch(() => {});
         }
         return res;
     };
