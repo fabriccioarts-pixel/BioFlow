@@ -4742,6 +4742,11 @@ async function enviarProtocoloTaxa(phone, texto) {
 
 async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs = null) {
     let estadoToken = null; // "Nati está digitando…" no chat (ver iaEstadoMarcar)
+    // Trava da mensagem (ai_reply_claims): se a execução termina SEM responder nem
+    // passar pra equipe (IA desligada no meio, resposta cancelada, erro), a trava é
+    // solta no fim. Antes ela ficava pra sempre e a próxima "Transferir para a IA"
+    // achava que era reentrega e não respondia (caso real 18/12/2026).
+    let travou = false, concluiu = false;
     try {
         const globalSetting = await queryD1("SELECT value FROM crm_settings WHERE key = 'whatsapp_ai_enabled'");
         const globalEnabled = globalSetting && globalSetting[0] ? globalSetting[0].value === '1' : true;
@@ -4781,6 +4786,7 @@ async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs
                 console.log(`IA: wamid ${incomingWamid} já está sendo processado (reentrega do webhook), pulando`);
                 return;
             }
+            travou = !!(claim && claim.meta && claim.meta.changes);
         }
         estadoToken = await iaEstadoMarcar(phone, 'escrevendo');
 
@@ -4826,6 +4832,7 @@ async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs
                 }
             }
             const aiMode = await getWhatsappAiMode();
+            concluiu = true;
             await queryD1('UPDATE leads SET ai_enabled = 0 WHERE id = ?', [leadId]);
             await tagLeadAsQualified(leadId);
             // CAPI Lead (LeadSubmitted pra quem veio de anúncio) dispara AQUI, na
@@ -4881,6 +4888,7 @@ async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs
         // mensagem nova e outra execução assumiu), a foto vai junto com a resposta
         // de quem assumiu — mandar aqui também era o que duplicava a imagem.
         // Cobrança Pix pedida pela IA (já validada em rodarFerramenta): depois do texto.
+        if (textoCompleto) concluiu = true;
         if (textoCompleto) await enviarProtocoloTaxa(phone, protocoloTaxa);
         if (pixPedido && textoCompleto) {
             try { await sendWhatsappPixInternal(phone, pixPedido, 'ia'); }
@@ -4901,6 +4909,7 @@ async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs
         console.error('Erro no agente de IA do WhatsApp:', e);
     } finally {
         await iaEstadoLimpar(phone, estadoToken);
+        if (travou && !concluiu) await queryD1('DELETE FROM ai_reply_claims WHERE wamid = ?', [incomingWamid]).catch(() => {});
     }
 }
 
@@ -11678,6 +11687,19 @@ app.post('/api/leads/:id/claim', async (req, res) => {
     const { id } = req.params;
     const username = req.user.username;
     try {
+        // Botão "Assumir a conversa" do aviso de trancada: pega a conversa de quem
+        // está com ela agora (ex.: transferida por engano pra outra conta).
+        if (req.body && req.body.forcar === true) {
+            const antes = (await queryD1('SELECT owner_id, telefone FROM leads WHERE id = ?', [id]))?.[0];
+            if (!antes) return res.status(404).json({ error: 'Lead não encontrado' });
+            await queryD1('UPDATE leads SET owner_id = ?, assigned_at = CURRENT_TIMESTAMP WHERE id = ?', [username, id]);
+            if (antes.owner_id !== username) {
+                logLeadEvent(id, 'atendimento_iniciado', username, antes.owner_id ? `assumiu de ${antes.owner_id}` : null);
+                if (antes.telefone) registrarEventoChat(antes.telefone, 'assumiu', username).catch(() => {});
+            }
+            broadcastLeadsUpdate('updated', id);
+            return res.json({ success: true, owner_id: username });
+        }
         await queryD1(
             `UPDATE leads SET owner_id = ?, assigned_at = CURRENT_TIMESTAMP
              WHERE id = ?
@@ -11952,6 +11974,7 @@ app.post('/api/leads/:id/handoff-ai', async (req, res) => {
         // agora — responde a pendência lendo o histórico. Se a última foi nossa,
         // só religa e aguarda a próxima mensagem dele.
         let respondeuAgora = false;
+        let resultado = 'aguardando'; // aguardando | respondeu | passou_equipe | nao_respondeu
         if (!warning) {
             try {
                 const variants = phoneVariants(lead.telefone || '');
@@ -11963,15 +11986,22 @@ app.post('/api/leads/:id/handoff-ai', async (req, res) => {
                     );
                     if (lastMsg && lastMsg[0] && lastMsg[0].direction === 'in') {
                         // await obrigatório: na Vercel a função congela após a resposta HTTP.
+                        const inicio = new Date().toISOString().slice(0, 19).replace('T', ' ');
                         await handleWhatsappAiAutoReply(id, lead.telefone, lastMsg[0].id, lastMsg[0].timestamp).catch(e => console.error('handoff-ai: IA falhou:', e));
-                        respondeuAgora = true;
+                        // Confere o que a IA fez: respondeu, passou pra equipe ou ficou quieta.
+                        const saiu = await queryD1(`SELECT 1 FROM wa_messages WHERE phone IN (${vp}) AND direction = 'out' AND sent_by = 'ia' AND timestamp >= ? LIMIT 1`, [...variants, inicio]).catch(() => []);
+                        const agora = (await queryD1('SELECT ai_enabled FROM leads WHERE id = ?', [id]).catch(() => []))?.[0];
+                        respondeuAgora = !!(saiu && saiu[0]);
+                        resultado = Number(agora?.ai_enabled) === 0 ? 'passou_equipe' : respondeuAgora ? 'respondeu' : 'nao_respondeu';
                     }
                 }
             } catch (e) { console.error('handoff-ai: disparo da IA falhou:', e.message); }
         }
 
         broadcastLeadsUpdate('updated', id);
-        res.json({ success: true, column_id: targetCol, warning, responded_now: respondeuAgora });
+        // Fica marcado na conversa, entre as mensagens, como no botão "Ligar IA".
+        if (!warning && req.user?.username && lead.telefone) await registrarEventoChat(lead.telefone, 'ia', req.user.username).catch(() => {});
+        res.json({ success: true, column_id: targetCol, warning, responded_now: respondeuAgora, resultado });
     } catch (e) {
         console.error('handoff-ai erro:', e);
         res.status(500).json({ error: 'Erro interno do servidor.' });
