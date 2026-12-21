@@ -16,7 +16,7 @@ import { Readable } from 'stream';
 import webpush from 'web-push';
 import { WHATSAPP_AI_NAO_REPETIR_RULE, perguntaPendenteRule } from './ia-anti-repeticao.js';
 import { retomadaDaConversa, marcarRetomadaNoHistorico, retomadaRule } from './ia-retomada.js';
-import { followupIaRule, limparTextoFollowup, rascunhoAindaValido, SEM_FOLLOWUP, FOLLOWUP_IA_PEDIDO, FOLLOWUP_IA_MODOS } from './followup-ia.js';
+import { followupIaRule, limparTextoFollowup, rascunhoAindaValido, baloesDoFollowup, SEM_FOLLOWUP, FOLLOWUP_IA_PEDIDO, FOLLOWUP_IA_MODOS } from './followup-ia.js';
 import { WHATSAPP_AI_FATOS_RULE } from './ia-fatos.js';
 import { montarPrompt as perfilMontarPrompt, validarPerfil, perfilSemResposta, resumirPerfis, ESQUEMA_RESPOSTA as PERFIL_ESQUEMA, SITUACOES as PERFIL_SITUACOES } from './perfil-lead.js';
 import { AGENTES, ETAPAS, ETAPAS_QUE_O_AGENTE_MOVE, TELAS, FERRAMENTAS as AGENTE_FERRAMENTAS, limparFiltros, leadPassaFiltro, descreverFiltros, validarTemplate, componentesDoTemplate, parseTags as agenteParseTags, promptDoAgente } from './agente-gestor.js';
@@ -15298,6 +15298,24 @@ async function followupTextoDaNati(lead, phone, passoIdx, total) {
     } finally { clearTimeout(timer); }
 }
 
+// Manda o follow-up da Nati em balões (um por bloco separado por linha em
+// branco), com uma pausa curta entre eles, como as respostas dela no chat.
+// Antes ia tudo num balão só e o texto chegava como um bloco grande.
+// Erro no 1º balão sobe (nada saiu); erro depois volta em { erro } com o que já foi.
+async function enviarFollowupEmBaloes(phone, texto) {
+    const baloes = baloesDoFollowup(texto);
+    if (!baloes.length) throw new Error('A mensagem está vazia.');
+    for (let i = 0; i < baloes.length; i++) {
+        if (i > 0) await new Promise(r => setTimeout(r, 1200 + Math.floor(Math.random() * 800)));
+        try { await sendWhatsappTextInternal(phone, formatoWhatsapp(baloes[i]), 'followup'); }
+        catch (e) {
+            if (i === 0) throw e;
+            return { enviados: i, total: baloes.length, erro: e.message };
+        }
+    }
+    return { enviados: baloes.length, total: baloes.length };
+}
+
 async function followupCriarRascunho(run, lead, passoIdx, total, texto, midiaId = null) {
     await fuRascunhosTabela();
     // Um rascunho por follow-up: o do lembrete anterior, se ninguém aprovou, sai do chat.
@@ -15550,7 +15568,8 @@ async function followupTick() {
             if (textoIa) {
                 try {
                     if (cfg.ia_modo === 'automatico') {
-                        await sendWhatsappTextInternal(lead.telefone, formatoWhatsapp(textoIa), 'followup');
+                        const env = await enviarFollowupEmBaloes(lead.telefone, textoIa);
+                        if (env.erro) console.error(`follow-up: saíram ${env.enviados} de ${env.total} balões para o lead ${lead.id}: ${env.erro}`);
                         if (midiaIa) {
                             try { await sendWhatsappMediaLibraryInternal(lead.telefone, midiaIa, null, 'followup'); }
                             catch (e) { console.error('follow-up: foto de resultado falhou:', e.message); }
@@ -15669,11 +15688,17 @@ app.post('/api/followup/rascunhos/:id/enviar', async (req, res) => {
         const quem = (req.user && req.user.username) || 'equipe';
         const claim = await queryD1Meta("UPDATE crm_followup_rascunhos SET status = 'enviado', decided_at = CURRENT_TIMESTAMP, decided_by = ? WHERE id = ? AND status = 'pendente'", [quem, r.id]);
         if (claim && claim.meta && !claim.meta.changes) return res.status(409).json({ error: 'Este follow-up já foi enviado.' });
+        let env;
         try {
-            await sendWhatsappTextInternal(r.phone, formatoWhatsapp(texto), 'followup');
+            env = await enviarFollowupEmBaloes(r.phone, texto);
         } catch (e) {
             await queryD1("UPDATE crm_followup_rascunhos SET status = 'pendente', decided_at = NULL, decided_by = NULL WHERE id = ?", [r.id]);
             return res.status(502).json({ error: 'O WhatsApp não aceitou a mensagem: ' + e.message });
+        }
+        // Parte já saiu: não volta pra pendente (reenviar duplicaria os primeiros balões).
+        if (env.erro) {
+            if (r.lead_id) logLeadEvent(r.lead_id, 'follow_up_automatico', quem, `lembrete ${r.passo}/${r.total} escrito pela Nati: saíram ${env.enviados} de ${env.total} mensagens`);
+            return res.json({ success: true, aviso: `Saíram ${env.enviados} de ${env.total} mensagens. O WhatsApp recusou o resto: ${env.erro}` });
         }
         // A foto de resultado escolhida pela Nati vai logo depois do texto (a menos que a equipe tire).
         let fotoErro = '';

@@ -7628,6 +7628,12 @@ let schedTemplates = null;
 let schedLastLoad = { phone: null, at: 0 };
 // Follow-up escrito pela Nati esperando aprovação (modo revisão do follow-up).
 let fuRascunhos = [];
+// Mesma quebra do servidor (followup-ia.js, baloesDoFollowup): um balão por
+// bloco separado por linha em branco, no máximo 3.
+function fuBaloes(texto) {
+    const p = String(texto || '').split(/\n\s*\n/).map(s => s.trim()).filter(Boolean);
+    return p.length <= 3 ? p : [...p.slice(0, 2), p.slice(2).join('\n\n')];
+}
 
 function schedParse(sql) { return new Date(String(sql).replace(' ', 'T') + 'Z'); }
 function schedFmt(sql) {
@@ -7704,7 +7710,8 @@ function renderScheduledStrip() {
         '<i class="fa-solid fa-wand-magic-sparkles"></i>' +
         '<div class="sched-item-body">' +
         '<div class="sched-item-when">Follow-up escrito pela Nati <span>· lembrete ' + Number(r.passo) + ' de ' + Number(r.total) + ', aguardando sua aprovação</span></div>' +
-        '<div class="sched-item-text is-full">' + escapeHtml(r.texto) + '</div>' +
+        // Um balão por bloco, como vai chegar no WhatsApp (mesma quebra de baloesDoFollowup).
+        '<div class="sched-item-baloes">' + fuBaloes(r.texto).map(b => '<div class="sched-item-text is-full is-balao">' + escapeHtml(b) + '</div>').join('') + '</div>' +
         (r.midia_id ? '<div class="sched-item-foto">' +
             '<img src="' + (r.midia_thumb ? 'data:image/jpeg;base64,' + r.midia_thumb : '/api/media/' + encodeURIComponent(r.midia_id) + '/raw') + '" alt="">' +
             '<span>Foto de resultado que vai junto: ' + escapeHtml(r.midia_nome || 'da biblioteca') + '</span></div>' : '') +
@@ -7832,7 +7839,8 @@ async function enviarRascunhoFollowup(id, btn) {
         const res = await fetch('/api/followup/rascunhos/' + id + '/enviar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
         const json = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(json.error || 'Não foi possível enviar.');
-        showToast('Follow-up enviado.');
+        if (json.aviso) showToast(json.aviso, 'danger');
+        else showToast('Follow-up enviado.');
     } catch (e) {
         showToast(e.message, 'danger');
     }
