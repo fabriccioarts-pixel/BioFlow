@@ -109,9 +109,23 @@
                 <span id="kanban-entrada-badge"
                     style="display: none; background: var(--sb-danger); color: #fff; font-size: 0.65rem; font-weight: 800; border-radius: 99px; padding: 0.1rem 0.45rem; margin-left: 0.4rem; min-width: 18px; text-align: center; vertical-align: middle; line-height: 1.5;">1</span>
             </button>
-            <button class="tab-btn" onclick="switchTab('agenda')" id="tab-agenda" title="Agenda Completa">
-                <i class="fa-regular fa-calendar-days"></i> Agenda Completa
-            </button>
+            <!-- Agenda: clique abre a agenda; passar o mouse mostra Agenda e Agendamentos (como no Amigo) -->
+            <div class="dropdown" onmouseenter="openAgendaFlyout()" onmouseleave="scheduleCloseAgendaFlyout()">
+                <button class="tab-btn" onclick="switchTab('agenda')" id="tab-agenda" title="Agenda Completa">
+                    <i class="fa-regular fa-calendar-days"></i> Agenda Completa
+                    <i class="fa-solid fa-chevron-right" style="font-size: 0.7rem; margin-left: auto; opacity: 0.6;"></i>
+                </button>
+                <div id="agenda-flyout" class="dropdown-content sb-flyout sb-flyout--compacto" onmouseenter="cancelCloseAgendaFlyout()" onmouseleave="scheduleCloseAgendaFlyout()">
+                    <button class="sb-flyout-item" onclick="switchTab('agenda')" id="tab-agenda-sub" title="Agenda do dia e da semana">
+                        <span class="sb-flyout-item-icon"><i class="fa-regular fa-calendar-days"></i></span>
+                        <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Agenda</div></span>
+                    </button>
+                    <button class="sb-flyout-item" onclick="switchTab('agendamentos')" id="tab-agendamentos" title="Histórico de agendamentos e quem marcou">
+                        <span class="sb-flyout-item-icon"><i class="fa-regular fa-calendar-check"></i></span>
+                        <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Agendamentos</div></span>
+                    </button>
+                </div>
+            </div>
             <button class="tab-btn" onclick="switchTab('contatos')" id="tab-contatos" title="Base de contatos do WhatsApp">
                 <i class="fa-solid fa-address-book"></i> Contatos
             </button>
@@ -188,10 +202,6 @@
                 </button>
                 <div id="mais-flyout" class="dropdown-content sb-flyout sb-flyout--compacto" onmouseenter="cancelCloseMaisFlyout()" onmouseleave="scheduleCloseMaisFlyout()">
                     <div class="sb-flyout-grupo">Atendimento e IA</div>
-                    <button class="sb-flyout-item" onclick="switchTab('agendamentos')" id="tab-agendamentos" title="Histórico de agendamentos e quem marcou">
-                        <span class="sb-flyout-item-icon"><i class="fa-regular fa-calendar-check"></i></span>
-                        <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Agendamentos</div></span>
-                    </button>
                     <button class="sb-flyout-item" onclick="switchTab('fluxos')" id="tab-fluxos" title="Fluxos automáticos de atendimento no WhatsApp">
                         <span class="sb-flyout-item-icon"><i class="fa-solid fa-diagram-project"></i></span>
                         <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Fluxos</div></span>
