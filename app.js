@@ -4886,9 +4886,14 @@ function cancelCloseCampanhasFlyout() { cancelCloseSidebarFlyout('campanhas-flyo
 
 // "Mais": o que não é do dia a dia (menu enxuto, 16/12/2026).
 function openMaisFlyout() { openSidebarFlyout('mais-flyout', 'tab-mais-main'); }
+
+// "Agenda": passar o mouse mostra Agenda e Agendamentos (21/12/2026, como no Amigo).
+function openAgendaFlyout() { openSidebarFlyout('agenda-flyout', 'tab-agenda'); }
+function scheduleCloseAgendaFlyout() { scheduleCloseSidebarFlyout('agenda-flyout'); }
+function cancelCloseAgendaFlyout() { cancelCloseSidebarFlyout('agenda-flyout'); }
 function scheduleCloseMaisFlyout() { scheduleCloseSidebarFlyout('mais-flyout'); }
 function cancelCloseMaisFlyout() { cancelCloseSidebarFlyout('mais-flyout'); }
-const ABAS_DO_MAIS = ['agendamentos', 'fluxos', 'midias', 'procedimentos', 'suplementos', 'cerebro', 'dashboard', 'historico', 'travas'];
+const ABAS_DO_MAIS = ['fluxos', 'midias', 'procedimentos', 'suplementos', 'cerebro', 'dashboard', 'historico', 'travas'];
 
 function switchTab(tabId) {
     if (window.closeAllAirDatepickers) window.closeAllAirDatepickers();
@@ -4898,6 +4903,8 @@ function switchTab(tabId) {
     if (campFlyout) campFlyout.style.display = 'none';
     const maisFlyout = document.getElementById('mais-flyout');
     if (maisFlyout) maisFlyout.style.display = 'none';
+    const agendaFlyout = document.getElementById('agenda-flyout');
+    if (agendaFlyout) agendaFlyout.style.display = 'none';
     const sbHeader = document.querySelector('header');
     if (sbHeader) sbHeader.classList.remove('sb-flyout-open');
 
@@ -4961,6 +4968,11 @@ function switchTab(tabId) {
         if (mainCampBtn) mainCampBtn.classList.add('active');
     }
     if (ABAS_DO_MAIS.includes(tabId)) document.getElementById('tab-mais-main')?.classList.add('active');
+    // Agenda e Agendamentos acendem o item "Agenda" do menu e o subitem certo.
+    if (tabId === 'agenda' || tabId === 'agendamentos') {
+        document.getElementById('tab-agenda')?.classList.add('active');
+        document.getElementById(tabId === 'agenda' ? 'tab-agenda-sub' : 'tab-agendamentos')?.classList.add('active');
+    }
     
     const hojeView = document.getElementById('view-hoje');
     if (hojeView) hojeView.style.display = 'none';
