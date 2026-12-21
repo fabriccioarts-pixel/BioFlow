@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
     <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.min.js"></script>
     
-    <link rel="stylesheet" href="style.css?v=27">
+    <link rel="stylesheet" href="style.css?v=28">
     <script src="theme.js?v=8"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -115,14 +115,20 @@
                     <i class="fa-regular fa-calendar-days"></i> Agenda Completa
                     <i class="fa-solid fa-chevron-right" style="font-size: 0.7rem; margin-left: auto; opacity: 0.6;"></i>
                 </button>
-                <div id="agenda-flyout" class="dropdown-content sb-flyout sb-flyout--compacto" onmouseenter="cancelCloseAgendaFlyout()" onmouseleave="scheduleCloseAgendaFlyout()">
+                <div id="agenda-flyout" class="dropdown-content sb-flyout" onmouseenter="cancelCloseAgendaFlyout()" onmouseleave="scheduleCloseAgendaFlyout()">
                     <button class="sb-flyout-item" onclick="switchTab('agenda')" id="tab-agenda-sub" title="Agenda do dia e da semana">
                         <span class="sb-flyout-item-icon"><i class="fa-regular fa-calendar-days"></i></span>
-                        <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Agenda</div></span>
+                        <span class="sb-flyout-item-text">
+                            <div class="sb-flyout-item-title">Agenda</div>
+                            <div class="sb-flyout-item-desc">Horários do dia e da semana por profissional</div>
+                        </span>
                     </button>
                     <button class="sb-flyout-item" onclick="switchTab('agendamentos')" id="tab-agendamentos" title="Histórico de agendamentos e quem marcou">
                         <span class="sb-flyout-item-icon"><i class="fa-regular fa-calendar-check"></i></span>
-                        <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Agendamentos</div></span>
+                        <span class="sb-flyout-item-text">
+                            <div class="sb-flyout-item-title">Agendamentos</div>
+                            <div class="sb-flyout-item-desc">Histórico do que foi marcado e quem marcou</div>
+                        </span>
                     </button>
                 </div>
             </div>

@@ -191,7 +191,8 @@
             const op = select.options[select.selectedIndex];
             btn.querySelector('.kf-valor-txt').textContent = op ? op.textContent.trim() : '';
             // Destaca quando há filtro escolhido (ordenar não é filtro).
-            caixa.classList.toggle('is-active', !!select.value && select.id !== 'kanban-sort');
+            // (a 1ª opção é o padrão: período "geral", "Todos"...; ordenar nunca destaca)
+            caixa.classList.toggle('is-active', select.selectedIndex > 0 && !['kanban-sort', 'agh-ordem'].includes(select.id));
             caixa.classList.toggle('is-disabled', select.disabled);
         };
         const fechar = () => {
@@ -237,7 +238,8 @@
     }
     function kfSincronizarPilulas() { pilulas.forEach(f => f()); }
     function iniciarPilulas() {
-        ['filter-owner', 'kanban-sort', 'ct-audience', 'ct-f-etapa', 'ct-f-origem', 'ct-f-owner', 'ct-f-last']
+        ['filter-owner', 'kanban-sort', 'ct-audience', 'ct-f-etapa', 'ct-f-origem', 'ct-f-owner', 'ct-f-last',
+            'agh-periodo', 'agh-por', 'agh-status', 'agh-ordem']
             .forEach(id => kfPilula(document.getElementById(id)));
     }
     if (typeof document !== 'undefined' && document.getElementById) {

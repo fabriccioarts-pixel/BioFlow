@@ -4858,10 +4858,10 @@ function scheduleCloseSidebarFlyout(flyoutId) {
 
 // Só solta a sidebar quando NENHUM flyout de submenu está visível.
 function releaseSidebarFlyoutPin() {
-    const anyOpen = ['relacionamento-flyout', 'campanhas-flyout', 'mais-flyout'].some(fid => {
-        const f = document.getElementById(fid);
-        return f && f.style.display && f.style.display !== 'none';
-    });
+    // Vale pra qualquer submenu do menu (Agenda, Campanhas, Relacionamento, Mais...):
+    // a lista fixa esquecia o da Agenda e recolhia a barra com ele aberto.
+    const anyOpen = [...document.querySelectorAll('.sb-flyout')].some(f =>
+        f.style.display && f.style.display !== 'none');
     if (!anyOpen) {
         const header = document.querySelector('header');
         if (header) header.classList.remove('sb-flyout-open');
