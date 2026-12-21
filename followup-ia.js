@@ -91,7 +91,17 @@ Lembrete ${passoIdx + 1} de ${total}. ${ANGULOS[angulo]}
 - Nunca diga que é IA, robô ou sistema.
 - DEPILAÇÃO A LASER que parou na hora de marcar (o valor já foi passado e a última pergunta nossa era de unidade, dia, turno ou horário): vale mais que o FORMATO abaixo. Uma mensagem de 1 ou 2 frases, sem recontar a conversa, que oferece já ver um horário pra primeira sessão na unidade que ela escolheu. Ex.: "Oii, Cristiele! Quer que eu já veja um horário essa semana pra sua primeira sessão em Taguatinga? 😊"
 
-FORMATO: uma única mensagem de WhatsApp em 2 ou 3 parágrafos curtos (separados por linha em branco), no tom de conversa de uma atendente, sem listas e sem títulos, terminando com UMA pergunta. Escreva só a mensagem, sem aspas, sem explicação e sem dizer qual roteiro usou.`;
+FORMATO: 2 ou 3 balões curtos de WhatsApp, separados por uma linha em branco (cada bloco sai como uma mensagem separada). Cada balão tem 1 ou 2 frases curtas, como quem digita no celular: nada de parágrafo longo. O último balão é só a pergunta. Tom de conversa de uma atendente, sem listas e sem títulos. Escreva só os balões, sem aspas, sem explicação e sem dizer qual roteiro usou.`;
+}
+
+// Texto do follow-up -> balões, um por bloco separado por linha em branco
+// (mesmo jeito das respostas da Nati no chat). No máximo BALOES_MAX: o que
+// passar disso vai junto no último.
+export const BALOES_MAX = 3;
+export function baloesDoFollowup(texto) {
+    const partes = String(texto || '').split(/\n\s*\n/).map(s => s.trim()).filter(Boolean);
+    if (partes.length <= BALOES_MAX) return partes;
+    return [...partes.slice(0, BALOES_MAX - 1), partes.slice(BALOES_MAX - 1).join('\n\n')];
 }
 
 // Turno final que pede o texto (a conversa termina numa mensagem nossa).

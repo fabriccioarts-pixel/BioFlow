@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     anguloDoPasso, perfilParaTexto, followupIaRule, limparTextoFollowup,
-    rascunhoAindaValido, SEM_FOLLOWUP, FOLLOWUP_IA_PEDIDO,
+    rascunhoAindaValido, baloesDoFollowup, BALOES_MAX, SEM_FOLLOWUP, FOLLOWUP_IA_PEDIDO,
 } from '../followup-ia.js';
 
 test('ângulo de cada lembrete da cascata', () => {
@@ -75,4 +75,23 @@ test("follow-up do laser que parou na marcação é curto e oferece horário", a
     const r = followupIaRule({ passoIdx: 0, total: 3, nome: "Cristiele", perfil: null });
     assert.match(r, /DEPILAÇÃO A LASER que parou na hora de marcar/);
     assert.match(r, /1 ou 2 frases, sem recontar a conversa/);
+});
+
+test('follow-up sai em balões: um por bloco, no máximo 3', () => {
+    assert.deepEqual(baloesDoFollowup('Oi, Airan! Tudo bem?\n\nLembrei da sua limpeza de pele.\n\nÉ isso que você procura? 😊'),
+        ['Oi, Airan! Tudo bem?', 'Lembrei da sua limpeza de pele.', 'É isso que você procura? 😊']);
+    // Linha em branco com espaços e quebras simples dentro do bloco.
+    assert.deepEqual(baloesDoFollowup('  Oi!\n   \nLinha 1\nLinha 2  '), ['Oi!', 'Linha 1\nLinha 2']);
+    // Passou de 3: o excedente vai junto no último.
+    assert.deepEqual(baloesDoFollowup('a\n\nb\n\nc\n\nd'), ['a', 'b', 'c\n\nd']);
+    assert.equal(BALOES_MAX, 3);
+    assert.deepEqual(baloesDoFollowup(''), []);
+    assert.deepEqual(baloesDoFollowup('Só uma frase'), ['Só uma frase']);
+});
+
+test('formato pede balões curtos, com a pergunta sozinha no último', () => {
+    const r = followupIaRule({ passoIdx: 0, total: 3, nome: 'Airan', perfil: null });
+    assert.match(r, /2 ou 3 balões curtos/);
+    assert.match(r, /O último balão é só a pergunta/);
+    assert.doesNotMatch(r, /uma única mensagem de WhatsApp/);
 });

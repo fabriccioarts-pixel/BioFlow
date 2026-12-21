@@ -10213,6 +10213,12 @@ h1, h2,
 .sched-item.is-draft { border-color: color-mix(in srgb, var(--accent-primary) 45%, transparent); align-items: flex-start; }
 .sched-item.is-draft > i { margin-top: 0.15rem; }
 .sched-item-text.is-full { white-space: pre-wrap; overflow: visible; color: var(--text-main); margin-top: 0.15rem; line-height: 1.45; }
+.sched-item-baloes { display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem; margin-top: 0.35rem; }
+.sched-item-text.is-balao {
+    margin-top: 0; max-width: 100%; padding: 0.4rem 0.7rem; border-radius: 10px 10px 10px 3px;
+    background: color-mix(in srgb, var(--accent-primary) 10%, var(--bg-card));
+    border: 1px solid color-mix(in srgb, var(--accent-primary) 22%, transparent);
+}
 .sched-item-foto { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.45rem; font-size: 0.8em; color: var(--text-muted); }
 .sched-item-foto img { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border-color, rgba(0,0,0,.08)); }
 
