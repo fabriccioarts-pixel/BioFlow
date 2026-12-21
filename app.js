@@ -920,6 +920,8 @@ function kfMostrarPeriodo() {
     const fim = document.getElementById('filter-date-end')?.value || '';
     const campo = document.getElementById('kf-periodo');
     if (campo) campo.value = ini && fim ? `${kfBr(ini)} – ${kfBr(fim)}` : ini ? `desde ${kfBr(ini)}` : fim ? `até ${kfBr(fim)}` : '';
+    // A pílula acompanha o texto: "Tudo" fica curto, o intervalo de datas cabe inteiro.
+    if (campo) campo.style.width = `${Math.max(4, (campo.value || '').length) + 1}ch`;
     document.getElementById('kf-periodo-wrap')?.classList.toggle('is-active', !!(ini || fim));
     const limpar = document.getElementById('kf-periodo-limpar');
     if (limpar) limpar.hidden = !(ini || fim);
@@ -937,7 +939,36 @@ function clearKanbanFilters() {
     const chk = document.getElementById('filter-has-schedule');
     if (chk) chk.checked = false;
     if (window._kfPeriodoDp) window._kfPeriodoDp.clear({ silent: true });
+    if (typeof funilIndicadorLimpar === 'function') funilIndicadorLimpar();
     renderBoard();
+}
+
+// Filtros compactos: origem, temperatura e "só agendados" ficam no popover
+// "Filtros"; o botão mostra quantos deles estão ligados.
+function kfContarFiltros() {
+    const n = ['filter-origem', 'filter-temp'].filter(id => document.getElementById(id)?.value).length
+        + (document.getElementById('filter-has-schedule')?.checked ? 1 : 0);
+    const badge = document.getElementById('kf-mais-count');
+    if (badge) { badge.textContent = n; badge.hidden = !n; }
+    document.getElementById('kf-mais-btn')?.classList.toggle('is-active', n > 0);
+}
+
+function kfToggleMais(ev) {
+    ev?.stopPropagation();
+    const pop = document.getElementById('kf-mais-pop');
+    const btn = document.getElementById('kf-mais-btn');
+    if (!pop || !btn) return;
+    const abrir = pop.hidden;
+    pop.hidden = !abrir;
+    btn.setAttribute('aria-expanded', String(abrir));
+    if (abrir) {
+        const fechar = (e) => {
+            if (pop.contains(e.target) || btn.contains(e.target)) return;
+            pop.hidden = true; btn.setAttribute('aria-expanded', 'false');
+            document.removeEventListener('pointerdown', fechar, true);
+        };
+        document.addEventListener('pointerdown', fechar, true);
+    }
 }
 
 // === PÚBLICOS SALVOS (recortes de leads por filtro, reaproveitados na campanha) ===
@@ -2125,7 +2156,7 @@ let owners = (typeof displayNamesMap !== 'undefined' && Object.keys(displayNames
 
 owners = owners.sort((a, b) => resolveDisplayName(a).localeCompare(resolveDisplayName(b)));
 
-let optionsHTML = '<option value="">👤 Todos os Responsáveis</option>';
+let optionsHTML = '<option value="">Todos</option>';
 owners.forEach(owner => {
 optionsHTML += `<option value="${escapeHtml(owner)}">${escapeHtml(resolveDisplayName(owner))}</option>`;
 });
@@ -2152,7 +2183,7 @@ const origemFamilies = Array.from(new Set(
     })
 )).sort((a, b) => a.localeCompare(b));
 
-let origemOptionsHTML = '<option value="">🎯 Todas as Origens</option>';
+let origemOptionsHTML = '<option value="">Todas as origens</option>';
 origemFamilies.forEach(origem => {
 origemOptionsHTML += `<option value="${escapeHtml(origem)}">${escapeHtml(origem)}</option>`;
 });
@@ -2242,7 +2273,27 @@ return true;
 const sortKey = localStorage.getItem('kanban-sort') || 'created_desc';
 const sortSel = document.getElementById('kanban-sort');
 if (sortSel && sortSel.value !== sortKey) sortSel.value = sortKey;
-const sortedLeads = sortLeadsForBoard(filteredLeads, sortKey);
+// Faixa de indicadores no topo (funil-indicadores.js): conta sobre os leads já
+// filtrados lá em cima; clicar num indicador filtra os cards por ele.
+const fiOpcoes = {
+    valorDe: (l) => leadEffectiveValue(l) || oportunidadeValor(l),
+    esperaDe: (() => {
+        const porFone = new Map();
+        (typeof allChatsList !== 'undefined' ? allChatsList : []).forEach(c => {
+            const k = String(c.phone || '').replace(/\D/g, '').slice(-8);
+            if (k) porFone.set(k, c);
+        });
+        return (l) => {
+            const k = String(l.telefone || '').replace(/\D/g, '').slice(-8);
+            return k ? kanbanEsperaDoLead(porFone.get(k)) : null;
+        };
+    })()
+};
+if (typeof renderFunilIndicadores === 'function') renderFunilIndicadores(filteredLeads, fiOpcoes);
+const fiAtivo = typeof funilIndicadorAtivo === 'function' ? funilIndicadorAtivo() : null;
+const fiFiltro = fiAtivo && window.FUNIL_INDICADORES ? FUNIL_INDICADORES.filtroDoIndicador(fiAtivo, fiOpcoes) : null;
+const sortedLeads = sortLeadsForBoard(fiFiltro ? filteredLeads.filter(fiFiltro) : filteredLeads, sortKey);
+kfContarFiltros();
 const cardsNaColuna = {};
 const ocultosNaColuna = {};
 

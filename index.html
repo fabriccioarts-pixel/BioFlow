@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=117">
+    <link rel="stylesheet" href="style.css?v=118">
     <script src="theme.js?v=8"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -34,41 +34,7 @@
         header.sb-collapsed:not(:hover):not(.sb-flyout-open):not(.sb-mobile-open) .sb-logo-full { display: none; }
         header.sb-collapsed:not(:hover):not(.sb-flyout-open):not(.sb-mobile-open) .sb-logo-mark { display: block; }
 
-        /* Padroniza a altura das caixas de filtro do Kanban */
-        .kanban-filters > input,
-        .kanban-filters > select,
-        .kanban-filters > label,
-        .kanban-filters > button,
-        .kanban-filters .kf-daterange > div,
-        .kanban-filters .kf-daterange > button {
-            height: 36px;
-            box-sizing: border-box;
-        }
-        .kanban-filters .kf-daterange > div input[type="date"] {
-            height: 100%;
-        }
-
-        /* No mobile, os ~7 filtros do Kanban empilhados comiam meia tela antes
-           de aparecer um lead. Colapsa em busca + botão "Filtros". */
-        #kf-periodo-wrap.is-active { border-color: var(--accent-primary); }
-        #kf-este-mes.is-active { border-color: var(--accent-primary); color: var(--accent-primary); }
-        #kf-toggle { display: none; }
-        @media (max-width: 768px) {
-            .kanban-filters { gap: 0.5rem !important; padding: 0.7rem 1rem !important; }
-            .kanban-filters > * { display: none !important; }
-            .kanban-filters > #filter-search { display: block !important; flex: 1; width: auto !important; min-width: 0; }
-            .kanban-filters > #kf-toggle { display: inline-flex !important; flex-shrink: 0; }
-            .kanban-filters.kf-open > #filter-owner,
-            .kanban-filters.kf-open > #filter-origem,
-            .kanban-filters.kf-open > #kanban-sort { display: block !important; width: 100% !important; }
-            .kanban-filters.kf-open > .kf-daterange,
-            .kanban-filters.kf-open > label,
-            .kanban-filters.kf-open > button:not(#kf-toggle) { display: flex !important; width: 100% !important; }
-            .kanban-filters.kf-open .kf-daterange { flex-wrap: nowrap; }
-            .kanban-filters.kf-open .kf-daterange > div { flex: 1 1 auto; min-width: 0; }
-            .kanban-filters.kf-open #kf-periodo { width: 100% !important; }
-            .kanban-filters.kf-open #kf-toggle { color: var(--accent-primary); border-color: var(--accent-primary); }
-        }
+        /* Filtros e indicadores do funil: style.css (procure "kf-compacto"). */
 
         /* Orçamento — bloco "Dados do paciente" + busca */
         #modalOrcamento .orcx-patient {
@@ -846,87 +812,91 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
             </div>
         </div>
         
-        <!-- KANBAN FILTERS (Fase 1.2) -->
-        <div class="kanban-filters"
-            style="padding: 1rem 2rem; border-bottom: 1px solid var(--border-color); display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; background: var(--bg-main);">
-            <div style="font-weight: 600; color: var(--text-muted); font-size: 0.9rem;"><i
-                    class="fa-solid fa-filter"></i> Filtros:</div>
-
-            <input type="text" id="filter-search" oninput="renderBoard()" placeholder="Buscar nome ou telefone..."
-                style="background: var(--bg-card); border: 1px solid var(--border-color); color: var(--text-main); padding: 0.4rem 0.8rem; border-radius: 6px; outline: none; font-size: 0.85rem; width: 180px;">
-
-            <button type="button" id="kf-toggle" class="btn-secondary"
-                onclick="this.closest('.kanban-filters').classList.toggle('kf-open')"
-                style="padding: 0.4rem 0.8rem; font-size: 0.85rem;" aria-label="Mostrar filtros">
-                <i class="fa-solid fa-sliders"></i> Filtros
-            </button>
-
-            <select id="filter-owner" onchange="renderBoard()"
-                style="background: var(--bg-card); border: 1px solid var(--border-color); color: var(--text-main); padding: 0.4rem 0.8rem; border-radius: 6px; outline: none; font-size: 0.85rem; width: auto;">
-                <option value="">👤 Todos os Responsáveis</option>
-                <option value="bio">bio</option>
-                <option value="carol">carol</option>
-            </select>
-
-            <select id="filter-origem" onchange="renderBoard()"
-                style="background: var(--bg-card); border: 1px solid var(--border-color); color: var(--text-main); padding: 0.4rem 0.8rem; border-radius: 6px; outline: none; font-size: 0.85rem; width: auto;">
-                <option value="">🎯 Todas as Origens</option>
-                <option value="WhatsApp Orgânico">WhatsApp Orgânico</option>
-                <option value="Meta Ads">Meta Ads</option>
-                <option value="Google Meu Negócio">Google Meu Negócio</option>
-                <option value="Indicação">Indicação</option>
-            </select>
-
-            <select id="filter-temp" onchange="renderBoard()" title="Temperatura do lead (pela conversa)"
-                style="background: var(--bg-card); border: 1px solid var(--border-color); color: var(--text-main); padding: 0.4rem 0.8rem; border-radius: 6px; outline: none; font-size: 0.85rem; width: auto;">
-                <option value="">🌡️ Todas as temperaturas</option>
-                <option value="quente">🔥 Quentes</option>
-                <option value="morno">🌤️ Mornos</option>
-                <option value="frio">❄️ Frios</option>
-                <option value="sem">🚫 Sem chance</option>
-            </select>
-
-            <select id="kanban-sort" title="Ordenar cards" onchange="localStorage.setItem('kanban-sort', this.value); renderBoard();"
-                style="background: var(--bg-card); border: 1px solid var(--border-color); color: var(--text-main); padding: 0.4rem 0.8rem; border-radius: 6px; outline: none; font-size: 0.85rem; width: auto;">
-                <option value="attention">⚡ Precisa de atenção</option>
-                <option value="temp_desc">🔥 Mais quentes primeiro</option>
-                <option value="created_desc">↓ Mais recentes primeiro</option>
-                <option value="created_asc">↑ Mais antigos primeiro</option>
-                <option value="value_desc">💰 Maior valor</option>
-                <option value="name_asc">🔤 Nome (A–Z)</option>
-                <option value="activity_desc">🕗 Última atividade</option>
-            </select>
-
-            <!-- Período: um calendário só (clique no 1º e no último dia) + atalho "Este mês".
-                 As datas ficam nos campos ocultos filter-date-start/end, que o resto do código já lê. -->
-            <div class="kf-daterange" style="display: flex; gap: 0.5rem; align-items: center;">
-                <div id="kf-periodo-wrap" style="display: flex; align-items: center; background: var(--bg-card); border: 1px solid var(--border-color); padding: 0 0.6rem; border-radius: 6px; min-width: 215px;">
-                    <i class="fa-regular fa-calendar" style="color: var(--text-muted); font-size: 0.85rem; margin-right: 0.45rem;"></i>
-                    <input type="text" id="kf-periodo" readonly placeholder="Período" onclick="kfAbrirPeriodo(this)" aria-label="Período (data de entrada do lead)" title="Período (data de entrada do lead)"
-                        style="background: transparent; border: none; color: var(--text-main); font-size: 0.85rem; outline: none; width: 170px; cursor: pointer; height: 100%;">
-                    <button type="button" id="kf-periodo-limpar" onclick="kfDefinirPeriodo('', '')" title="Tirar o período" hidden
-                        style="border: 0; background: transparent; color: var(--text-muted); cursor: pointer; padding: 0 0.15rem; font-size: 0.8rem;"><i class="fa-solid fa-xmark"></i></button>
-                    <input type="hidden" id="filter-date-start">
-                    <input type="hidden" id="filter-date-end">
-                </div>
-                <button type="button" id="kf-este-mes" class="btn-secondary" onclick="kfEsteMes()" title="Do dia 1 ao último dia deste mês"
-                    style="padding: 0 0.8rem; font-size: 0.85rem; height: 36px; white-space: nowrap;">Este mês</button>
-            </div>
-
-            <label
-                style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; color: var(--text-main); cursor: pointer; background: var(--bg-card); border: 1px solid var(--border-color); padding: 0.4rem 0.8rem; border-radius: 6px;">
-                <span class="ui-switch">
-                    <input type="checkbox" id="filter-has-schedule" onchange="renderBoard()">
-                    <span class="ui-switch-track"></span>
-                </span>
-                📅 Apenas Agendados
+        <!-- FILTROS COMPACTOS: busca + Responsável + Período + Ordenar à vista;
+             origem, temperatura e "só agendados" no popover "Filtros". Os ids são os
+             mesmos de antes (renderBoard, públicos salvos e campanhas leem eles). -->
+        <div class="kanban-filters kf-compacto">
+            <label class="kf-busca">
+                <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                <input type="text" id="filter-search" oninput="renderBoard()" placeholder="Buscar nome ou telefone..." aria-label="Buscar nome ou telefone">
             </label>
 
-            <button onclick="clearKanbanFilters()" class="btn-secondary"
-                style="padding: 0.4rem 0.8rem; font-size: 0.85rem;" title="Limpar Filtros"><i
-                    class="fa-solid fa-eraser"></i> Limpar</button>
+            <button type="button" id="kf-toggle" class="kf-pill"
+                onclick="this.closest('.kanban-filters').classList.toggle('kf-open')" aria-label="Mostrar filtros">
+                <i class="fa-solid fa-sliders" aria-hidden="true"></i> Filtros
+            </button>
 
+            <div class="kf-direita">
+                <label class="kf-pill kf-select" title="Responsável">
+                    <i class="fa-regular fa-user" aria-hidden="true"></i>
+                    <span class="kf-pill-label">Responsável:</span>
+                    <select id="filter-owner" onchange="renderBoard()" aria-label="Responsável">
+                        <option value="">Todos</option>
+                    </select>
+                </label>
+
+                <!-- Período: um calendário só (clique no 1º e no último dia) + atalho "Este mês".
+                     As datas ficam nos campos ocultos filter-date-start/end, que o resto do código já lê. -->
+                <div class="kf-daterange">
+                    <div id="kf-periodo-wrap" class="kf-pill">
+                        <i class="fa-regular fa-calendar" aria-hidden="true"></i>
+                        <span class="kf-pill-label">Período:</span>
+                        <input type="text" id="kf-periodo" readonly placeholder="Tudo" onclick="kfAbrirPeriodo(this)" aria-label="Período (data de entrada do lead)" title="Período (data de entrada do lead)">
+                        <button type="button" id="kf-periodo-limpar" onclick="kfDefinirPeriodo('', '')" title="Tirar o período" hidden><i class="fa-solid fa-xmark"></i></button>
+                        <input type="hidden" id="filter-date-start">
+                        <input type="hidden" id="filter-date-end">
+                    </div>
+                    <button type="button" id="kf-este-mes" class="kf-pill" onclick="kfEsteMes()" title="Do dia 1 ao último dia deste mês">Este mês</button>
+                </div>
+
+                <label class="kf-pill kf-select" title="Ordenar cards">
+                    <i class="fa-solid fa-arrow-down-wide-short" aria-hidden="true"></i>
+                    <select id="kanban-sort" onchange="localStorage.setItem('kanban-sort', this.value); renderBoard();" aria-label="Ordenar cards">
+                        <option value="attention">Precisa de atenção</option>
+                        <option value="temp_desc">Mais quentes primeiro</option>
+                        <option value="created_desc">Mais recentes primeiro</option>
+                        <option value="created_asc">Mais antigos primeiro</option>
+                        <option value="value_desc">Maior valor</option>
+                        <option value="name_asc">Nome (A–Z)</option>
+                        <option value="activity_desc">Última atividade</option>
+                    </select>
+                </label>
+
+                <div class="kf-mais">
+                    <button type="button" id="kf-mais-btn" class="kf-pill" onclick="kfToggleMais(event)" aria-haspopup="true" aria-expanded="false" aria-controls="kf-mais-pop">
+                        <i class="fa-solid fa-sliders" aria-hidden="true"></i> Filtros
+                        <span id="kf-mais-count" class="kf-count" hidden>0</span>
+                    </button>
+                    <div id="kf-mais-pop" class="kf-mais-pop" hidden>
+                        <label class="kf-campo">Origem
+                            <select id="filter-origem" onchange="renderBoard()">
+                                <option value="">Todas as origens</option>
+                            </select>
+                        </label>
+                        <label class="kf-campo">Temperatura
+                            <select id="filter-temp" onchange="renderBoard()" title="Temperatura do lead (pela conversa)">
+                                <option value="">Todas</option>
+                                <option value="quente">🔥 Quentes</option>
+                                <option value="morno">🌤️ Mornos</option>
+                                <option value="frio">❄️ Frios</option>
+                                <option value="sem">🚫 Sem chance</option>
+                            </select>
+                        </label>
+                        <label class="kf-switch">
+                            <span class="ui-switch">
+                                <input type="checkbox" id="filter-has-schedule" onchange="renderBoard()">
+                                <span class="ui-switch-track"></span>
+                            </span>
+                            Apenas agendados
+                        </label>
+                        <button type="button" onclick="clearKanbanFilters()" class="kf-limpar"><i class="fa-solid fa-eraser" aria-hidden="true"></i> Limpar todos os filtros</button>
+                    </div>
+                </div>
+            </div>
         </div>
+
+        <!-- INDICADORES (funil-indicadores.js): 4 números clicáveis -->
+        <div class="funil-indicadores" id="funil-indicadores" role="group" aria-label="Indicadores do funil"></div>
 
         <!-- Colunas montadas pelo JS a partir do funil selecionado (renderKanbanColumns) -->
         <div class="board" id="kanban-board" style="flex-grow: 1; padding: 1.5rem 2rem; overflow-y: auto;"></div>
@@ -6089,7 +6059,8 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="disparo-lista.js?v=1"></script>
     <script src="temperatura.js?v=1"></script>
     <script src="notif-filtro.js?v=1"></script>
-    <script src="app.js?v=88"></script>
+    <script src="funil-indicadores.js?v=1"></script>
+    <script src="app.js?v=89"></script>
     <script src="proxima-acao-ui.js?v=3"></script>
     <script src="hoje.js?v=7"></script>
     <script src="ia-funcoes-ui.js?v=2"></script>
