@@ -14297,3 +14297,19 @@ body.wa-visualizador-aberto { overflow: hidden; }
     .kf-compacto .kf-mais-pop { left: 0; right: auto; }
     .funil-indicadores { padding: 0 0.4rem 0.6rem; }
 }
+
+/* Os campos dentro das pílulas não levam a borda/anel de foco global
+   (input:focus / :focus-visible): quem acende é a pílula, via :focus-within. */
+.kf-compacto .kf-busca input,
+.kf-compacto .kf-busca input:focus,
+.kf-compacto .kf-busca input:focus-visible,
+.kf-compacto #kf-periodo,
+.kf-compacto #kf-periodo:focus,
+.kf-compacto #kf-periodo:focus-visible,
+.kf-compacto .kf-valor:focus-visible,
+.kf-compacto .kpl-trigger:focus-visible {
+    border: 0; box-shadow: none; outline: none; background: transparent;
+}
+.kf-compacto .kf-busca input { width: auto; padding: 0; border-radius: 0; }
+.kf-compacto #kf-periodo-wrap:focus-within,
+.kf-compacto .kpl.kf-pill:focus-within { border-color: color-mix(in srgb, var(--accent-primary) 70%, var(--border-color)); }
