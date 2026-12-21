@@ -14140,7 +14140,7 @@ body.wa-visualizador-aberto { overflow: hidden; }
    ============================================================================ */
 .kanban-filters.kf-compacto {
     display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;
-    padding: 0.75rem 2rem; background: var(--bg-main);
+    padding: 1rem 2rem 0.75rem; background: var(--bg-main);
 }
 .kf-compacto .kf-busca {
     display: flex; align-items: center; gap: 0.5rem; height: 36px; box-sizing: border-box;
@@ -14207,36 +14207,104 @@ body.wa-visualizador-aberto { overflow: hidden; }
 .kf-compacto #kf-toggle { display: none; }
 [data-theme="light"] .kf-compacto .kf-mais-pop { box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12); }
 
-/* Indicadores: uma faixa com 4 blocos separados por linha fina */
+/* Indicadores: uma faixa com 4 blocos separados por linha fina.
+   flex-shrink 0: a tela do funil é uma coluna flex e o board (flex-grow) espremia
+   a faixa, cortando a linha de baixo. */
+#view-kanban > .kanban-filters,
+#view-kanban > .funil-indicadores { flex-shrink: 0; }
 .funil-indicadores {
     display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-    margin: 0 2rem; border: 1px solid var(--border-color); border-radius: 14px;
-    background: var(--bg-card); overflow: hidden;
+    margin: 0.35rem 2rem 0; border: 1px solid var(--border-color); border-radius: 16px;
+    background:
+        linear-gradient(180deg, color-mix(in srgb, var(--text-main) 3.5%, transparent), transparent 70%),
+        var(--bg-card);
+    box-shadow: 0 1px 0 color-mix(in srgb, var(--text-main) 5%, transparent) inset, 0 8px 24px -16px rgba(0, 0, 0, 0.5);
+    overflow: hidden;
 }
 .funil-indicadores:empty { display: none; }
 .fi-card {
-    display: flex; flex-direction: column; gap: 0.2rem; text-align: left; min-width: 0;
-    padding: 0.85rem 1.1rem; border: 0; border-left: 1px solid var(--border-color);
+    --fi-cor: var(--accent-primary);
+    display: flex; flex-direction: column; gap: 0.45rem; text-align: left; min-width: 0;
+    padding: 1.05rem 1.5rem 1.1rem; border: 0; border-left: 1px solid var(--border-color);
     background: transparent; color: var(--text-main); cursor: pointer; font: inherit;
-    position: relative; transition: background 0.15s;
+    position: relative; transition: background 0.18s ease;
 }
+.fi-card[data-fi="esperando"] { --fi-cor: var(--accent-warning); }
+.fi-card[data-fi="parados"]   { --fi-cor: var(--accent-danger); }
+.fi-card[data-fi="agendados"] { --fi-cor: var(--accent-info); }
+.fi-card[data-fi="valor"]     { --fi-cor: var(--accent-success); }
 .fi-card:first-child { border-left: 0; }
-.fi-card:hover { background: color-mix(in srgb, var(--accent-primary) 6%, transparent); }
-.fi-card:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
-.fi-card.is-active { background: color-mix(in srgb, var(--accent-primary) 12%, transparent); }
+.fi-card:hover { background: color-mix(in srgb, var(--fi-cor) 6%, transparent); }
+.fi-card:focus-visible { outline: 2px solid var(--fi-cor); outline-offset: -2px; }
+.fi-card.is-active { background: color-mix(in srgb, var(--fi-cor) 11%, transparent); }
 .fi-card.is-active::after {
-    content: ''; position: absolute; left: 1.1rem; right: 1.1rem; bottom: 0; height: 2px;
-    border-radius: 2px; background: var(--accent-primary);
+    content: ''; position: absolute; left: 1.5rem; right: 1.5rem; bottom: 0; height: 2px;
+    border-radius: 2px 2px 0 0; background: var(--fi-cor);
 }
-.fi-top { display: flex; align-items: center; gap: 0.45rem; font-size: 0.78rem; color: var(--text-muted); }
-.fi-top > i:first-child { font-size: 0.8rem; }
-.fi-card.is-active .fi-top { color: var(--accent-primary); }
-.fi-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fi-x { margin-left: auto; font-size: 0.75rem; }
-.fi-num { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; font-variant-numeric: tabular-nums; }
-.fi-sub { font-size: 0.72rem; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#view-kanban .board { padding-top: 1rem !important; }
-#view-kanban .funil-indicadores { margin-top: 0.25rem; }
+.fi-top { display: flex; align-items: center; gap: 0.55rem; min-width: 0; }
+.fi-ico {
+    flex-shrink: 0; width: 26px; height: 26px; border-radius: 8px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: color-mix(in srgb, var(--fi-cor) 14%, transparent); color: var(--fi-cor); font-size: 0.78rem;
+}
+.fi-label {
+    font-size: 0.7rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+    color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.fi-card.is-active .fi-label { color: var(--fi-cor); }
+.fi-x { margin-left: auto; flex-shrink: 0; font-size: 0.72rem; color: var(--fi-cor); }
+.fi-ir { color: var(--text-muted); opacity: 0; transform: translateX(-3px); transition: opacity 0.18s, transform 0.18s; }
+.fi-card:hover .fi-ir { opacity: 1; transform: none; }
+.fi-num { font-size: 1.85rem; font-weight: 700; letter-spacing: -0.03em; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.fi-sub { font-size: 0.75rem; line-height: 1.35; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#view-kanban .board { padding-top: 1.25rem !important; }
+
+/* Pílulas com menu próprio (Responsável, Ordenar): o <select> fica escondido
+   por baixo e o funil-indicadores.js desenha botão + lista no estilo do CRM. */
+.kf-compacto .kf-select { position: relative; padding-right: 0.7rem; }
+
+/* Seletor de funil como pílula (antes ficava na linha das abas) */
+.kf-compacto .kpl.kf-pill { margin: 0; padding: 0; }
+.kf-compacto .kpl-trigger {
+    height: 100%; padding: 0 0.75rem 0 0.85rem; border-radius: 999px; gap: 0.4rem;
+    font-size: 0.82rem; font-weight: 600; background: transparent; max-width: 230px;
+}
+.kf-compacto .kpl-trigger:hover,
+.kf-compacto .kpl-trigger[aria-expanded="true"] { background: transparent; }
+.kf-compacto .kpl-trigger > i:first-child { color: var(--text-muted); font-size: 0.78rem; }
+.kf-compacto .kpl-trigger .kf-pill-label { font-weight: 400; }
+.kf-compacto .kpl-menu { left: 0; right: auto; border-radius: 12px; }
+.kf-compacto .kf-select.is-open,
+.kf-compacto .kf-select:focus-within { border-color: color-mix(in srgb, var(--accent-primary) 70%, var(--border-color)); }
+.kf-compacto .kf-select.is-active { border-color: var(--accent-primary); }
+.kf-compacto select.kf-nativo { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
+.kf-compacto .kf-valor {
+    display: inline-flex; align-items: center; gap: 0.45rem; height: 100%; padding: 0;
+    border: 0; background: transparent; color: var(--text-main); font: inherit;
+    font-size: 0.82rem; font-weight: 600; cursor: pointer; outline: none;
+}
+.kf-compacto .kf-valor-txt { max-width: 11rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kf-compacto .kf-caret { font-size: 0.6rem; color: var(--text-muted); transition: transform 0.18s; }
+.kf-compacto .kf-select.is-open .kf-caret { transform: rotate(180deg); }
+.kf-compacto .kf-menu {
+    position: absolute; left: 0; top: calc(100% + 6px); z-index: 70;
+    min-width: max(100%, 210px); max-height: 320px; overflow-y: auto;
+    display: flex; flex-direction: column; gap: 2px; padding: 0.35rem;
+    background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 12px;
+    box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.55);
+}
+.kf-compacto .kf-menu[hidden] { display: none; }
+.kf-compacto .kf-menu-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; width: 100%;
+    padding: 0.5rem 0.7rem; border: 0; border-radius: 8px; background: transparent;
+    color: var(--text-main); font: inherit; font-size: 0.84rem; font-weight: 400; text-align: left; cursor: pointer;
+}
+.kf-compacto .kf-menu-item:hover,
+.kf-compacto .kf-menu-item:focus-visible { background: color-mix(in srgb, var(--accent-primary) 10%, transparent); outline: none; }
+.kf-compacto .kf-menu-item.is-sel { color: var(--accent-primary); font-weight: 600; }
+.kf-compacto .kf-menu-item > i { font-size: 0.72rem; }
+[data-theme="light"] .kf-compacto .kf-menu { box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.18); }
+[data-theme="light"] .funil-indicadores { box-shadow: 0 8px 24px -18px rgba(0, 0, 0, 0.2); }
 
 @media (max-width: 900px) {
     .kf-compacto .kf-pill-label { display: none; }
@@ -14249,7 +14317,8 @@ body.wa-visualizador-aberto { overflow: hidden; }
     .kf-compacto.kf-open .kf-direita { display: flex; }
     .kf-compacto.kf-open #kf-toggle { color: var(--accent-primary); border-color: var(--accent-primary); }
     .kf-compacto .kf-mais-pop { left: 0; right: auto; }
-    .funil-indicadores { margin: 0 1rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .funil-indicadores { margin: 0.25rem 1rem 0; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .fi-card { padding: 0.85rem 1rem; }
     .fi-card:nth-child(3) { border-left: 0; }
     .fi-card:nth-child(n+3) { border-top: 1px solid var(--border-color); }
     .fi-num { font-size: 1.3rem; }
