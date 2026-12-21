@@ -116,19 +116,20 @@
         const sub = document.getElementById('fi-agendados-sub');
         if (!n || !sub) return;
         const d = agenda.dados;
-        if (!d) { n.textContent = '…'; sub.textContent = 'lendo a agenda do Amigo'; return; }
-        if (d.erro) { n.textContent = '–'; sub.textContent = 'agenda do Amigo fora do ar'; return; }
+        if (!d) { n.textContent = '…'; sub.textContent = ''; return; }
+        if (d.erro) { n.textContent = '–'; sub.textContent = '· agenda fora do ar'; return; }
         n.textContent = d.semana;
-        sub.textContent = d.hoje === 1 ? '1 hoje · agenda do Amigo' : `${d.hoje} hoje · agenda do Amigo`;
+        sub.textContent = d.hoje ? `· ${d.hoje} hoje` : '';
     }
 
-    function card(chave, icone, titulo, numero, sub, dica) {
+    // Uma frase curta por indicador: número + o que ele é, como o "98 pacientes"
+    // das colunas. Detalhe (há quanto tempo, quantos leads) vai na dica.
+    function card(chave, numero, rotulo, dica, extra = '') {
         const on = ativo === chave;
         return `<button type="button" class="fi-card${on ? ' is-active' : ''}" data-fi="${chave}" aria-pressed="${on}" title="${dica}"
             onclick="funilIndicadorClique('${chave}')">
-            <span class="fi-top"><span class="fi-ico"><i class="${icone}" aria-hidden="true"></i></span><span class="fi-label">${titulo}</span>${on ? '<i class="fa-solid fa-xmark fi-x" aria-hidden="true"></i>' : chave === 'agendados' ? '<i class="fa-solid fa-arrow-right fi-x fi-ir" aria-hidden="true"></i>' : ''}</span>
             <span class="fi-num" id="fi-${chave}">${numero}</span>
-            <span class="fi-sub" id="fi-${chave}-sub">${sub}</span>
+            <span class="fi-label">${rotulo}</span>${chave === 'agendados' ? `<span class="fi-sub" id="fi-agendados-sub">${extra}</span>` : ''}${on ? '<i class="fa-solid fa-xmark fi-x" aria-hidden="true"></i>' : ''}
         </button>`;
     }
 
@@ -137,16 +138,17 @@
         const el = document.getElementById('funil-indicadores');
         if (!el) return;
         const k = calcularIndicadores(base, { valorDe, esperaDe });
-        const espera = k.esperaMaiorMin != null ? `o mais antigo há ${tempoMin(k.esperaMaiorMin)}` : 'ninguém esperando';
+        const espera = k.esperaMaiorMin != null ? `o mais antigo espera há ${tempoMin(k.esperaMaiorMin)}` : 'ninguém esperando agora';
+        const comValor = k.comValor === 1 ? '1 lead' : `${k.comValor} leads`;
         el.innerHTML =
-            card('esperando', 'fa-regular fa-comment-dots', 'Esperando resposta', k.esperando, espera,
-                'Paciente mandou a última mensagem e ninguém da equipe respondeu (conversas com a Nati ficam de fora). Clique para ver só esses cards.') +
-            card('parados', 'fa-regular fa-hourglass-half', 'Parados há 3+ dias', k.parados, 'em Valor apresentado e Negociando',
-                'Leads que já viram valor e estão sem conversa há 3 dias ou mais. Clique para ver só esses cards.') +
-            card('agendados', 'fa-regular fa-calendar-check', 'Agendados esta semana', '…', 'lendo a agenda do Amigo',
-                'Consultas de segunda a domingo na agenda do Amigo, sem canceladas e remarcadas. Clique para abrir Agendamentos.') +
-            card('valor', 'fa-solid fa-sack-dollar', 'Valor em negociação', moeda(k.valor), k.comValor === 1 ? '1 lead com valor' : `${k.comValor} leads com valor`,
-                'Soma do orçamento ou do valor apresentado nos leads em aberto. Clique para ver só esses cards.');
+            card('esperando', k.esperando, 'esperando resposta',
+                `Paciente mandou a última mensagem e ninguém da equipe respondeu (conversas com a Nati ficam de fora). ${espera.charAt(0).toUpperCase() + espera.slice(1)}. Clique para ver só esses cards.`) +
+            card('parados', k.parados, 'parados há 3+ dias',
+                'Em Valor apresentado e Negociando, sem conversa há 3 dias ou mais. Clique para ver só esses cards.') +
+            card('valor', moeda(k.valor), 'em negociação',
+                `Soma do orçamento ou do valor apresentado em ${comValor} em aberto. Clique para ver só esses cards.`) +
+            card('agendados', '…', 'agendados na semana',
+                'Consultas de segunda a domingo na agenda do Amigo, sem canceladas e remarcadas. Clique para abrir Agendamentos.');
         pintarAgenda();
         carregarAgenda();
     }
