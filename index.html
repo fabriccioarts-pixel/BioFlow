@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=123">
+    <link rel="stylesheet" href="style.css?v=124">
     <script src="theme.js?v=8"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -420,14 +420,20 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
                     <i class="fa-regular fa-calendar-days"></i> Agenda Completa
                     <i class="fa-solid fa-chevron-right" style="font-size: 0.7rem; margin-left: auto; opacity: 0.6;"></i>
                 </button>
-                <div id="agenda-flyout" class="dropdown-content sb-flyout sb-flyout--compacto" onmouseenter="cancelCloseAgendaFlyout()" onmouseleave="scheduleCloseAgendaFlyout()">
+                <div id="agenda-flyout" class="dropdown-content sb-flyout" onmouseenter="cancelCloseAgendaFlyout()" onmouseleave="scheduleCloseAgendaFlyout()">
                     <button class="sb-flyout-item" onclick="switchTab('agenda')" id="tab-agenda-sub" title="Agenda do dia e da semana">
                         <span class="sb-flyout-item-icon"><i class="fa-regular fa-calendar-days"></i></span>
-                        <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Agenda</div></span>
+                        <span class="sb-flyout-item-text">
+                            <div class="sb-flyout-item-title">Agenda</div>
+                            <div class="sb-flyout-item-desc">Horários do dia e da semana por profissional</div>
+                        </span>
                     </button>
                     <button class="sb-flyout-item" onclick="switchTab('agendamentos')" id="tab-agendamentos" title="Histórico de agendamentos e quem marcou">
                         <span class="sb-flyout-item-icon"><i class="fa-regular fa-calendar-check"></i></span>
-                        <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Agendamentos</div></span>
+                        <span class="sb-flyout-item-text">
+                            <div class="sb-flyout-item-title">Agendamentos</div>
+                            <div class="sb-flyout-item-desc">Histórico do que foi marcado e quem marcou</div>
+                        </span>
                     </button>
                 </div>
             </div>
@@ -2972,30 +2978,37 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
             <h2>Agendamentos</h2>
             <p>Histórico da agenda de Taguatinga e quem marcou cada horário.</p>
         </div>
-        <div class="agh-filtros">
-            <div class="form-group">
-                <label for="agh-periodo">Período</label>
-                <select class="form-control" id="agh-periodo" onchange="carregarAgendamentos()">
+        <!-- Filtros em pílulas (mesmo estilo da pipeline; menu vem do funil-indicadores.js) -->
+        <div class="kf-compacto agh-filtros" role="group" aria-label="Filtros dos agendamentos">
+            <label class="kf-busca">
+                <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                <input type="search" id="agh-busca" placeholder="Paciente, telefone ou procedimento" oninput="renderAgendamentos()" aria-label="Buscar paciente, telefone ou procedimento">
+            </label>
+            <div class="kf-pill kf-select" title="Período">
+                <i class="fa-regular fa-calendar" aria-hidden="true"></i>
+                <select id="agh-periodo" onchange="carregarAgendamentos()" aria-label="Período">
                     <option value="geral">30 dias atrás até 30 à frente</option>
                     <option value="proximos">Próximos 30 dias</option>
                     <option value="passados">Últimos 30 dias</option>
                     <option value="passados90">Últimos 90 dias</option>
                 </select>
             </div>
-            <div class="form-group">
-                <label for="agh-por">Quem marcou</label>
-                <select class="form-control" id="agh-por" onchange="renderAgendamentos()">
+            <div class="kf-pill kf-select" title="Quem marcou">
+                <i class="fa-regular fa-user" aria-hidden="true"></i>
+                <span class="kf-pill-label">Quem marcou:</span>
+                <select id="agh-por" onchange="renderAgendamentos()" aria-label="Quem marcou">
                     <option value="">Todos</option>
                     <option value="nati">Nati (IA)</option>
                     <option value="crm">Equipe pelo CRM</option>
                     <option value="amigo">Direto no Amigo</option>
                 </select>
             </div>
-            <div class="form-group">
-                <label for="agh-status">Situação</label>
-                <select class="form-control" id="agh-status" onchange="renderAgendamentos()">
+            <div class="kf-pill kf-select" title="Situação">
+                <i class="fa-regular fa-circle-check" aria-hidden="true"></i>
+                <span class="kf-pill-label">Situação:</span>
+                <select id="agh-status" onchange="renderAgendamentos()" aria-label="Situação">
                     <option value="">Todas</option>
-                            <option value="a_lancar">Lançar no Amigo</option>
+                    <option value="a_lancar">Lançar no Amigo</option>
                     <option value="scheduled">Agendado</option>
                     <option value="confirmed">Confirmado</option>
                     <option value="done">Atendido</option>
@@ -3005,17 +3018,13 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
                     <option value="removido">Fora da agenda</option>
                 </select>
             </div>
-            <div class="form-group">
-                <label for="agh-ordem">Ordem</label>
-                <select class="form-control" id="agh-ordem" onchange="renderAgendamentos()">
+            <div class="kf-pill kf-select" title="Ordem">
+                <i class="fa-solid fa-arrow-down-wide-short" aria-hidden="true"></i>
+                <select id="agh-ordem" onchange="renderAgendamentos()" aria-label="Ordem">
                     <option value="recentes">Marcados por último</option>
                     <option value="dia_asc">Dia: do mais cedo ao mais tarde</option>
                     <option value="dia_desc">Dia: do mais tarde ao mais cedo</option>
                 </select>
-            </div>
-            <div class="form-group agh-busca">
-                <label for="agh-busca">Buscar</label>
-                <input type="search" class="form-control" id="agh-busca" placeholder="Paciente, telefone ou procedimento" oninput="renderAgendamentos()">
             </div>
         </div>
         <p id="agh-resumo" class="agh-resumo" role="status"></p>
@@ -6084,7 +6093,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="disparo-lista.js?v=1"></script>
     <script src="temperatura.js?v=1"></script>
     <script src="notif-filtro.js?v=1"></script>
-    <script src="funil-indicadores.js?v=4"></script>
+    <script src="funil-indicadores.js?v=5"></script>
     <script src="app.js?v=93"></script>
     <script src="proxima-acao-ui.js?v=3"></script>
     <script src="hoje.js?v=7"></script>

@@ -12322,9 +12322,9 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 .agh-topo { margin-bottom: 1.25rem; }
 .agh-topo h2 { font-size: 1.5rem; }
 .agh-topo p { color: var(--text-muted); margin-top: 0.35rem; }
-.agh-filtros { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: flex-end; }
-.agh-filtros .form-group { flex: 0 1 220px; margin: 0; }
-.agh-filtros .agh-busca { flex: 1 1 240px; }
+.agh-filtros { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.agh-filtros .kf-busca { flex: 0 1 300px; }
+.agh-filtros .kf-busca input::-webkit-search-cancel-button { cursor: pointer; }
 .agh-resumo { color: var(--text-muted); margin: 1rem 0 0.75rem; min-height: 1.4em; }
 .agh-tabela td { vertical-align: top; }
 .agh-tabela td small { display: block; color: var(--text-muted); margin-top: 0.15rem; }
