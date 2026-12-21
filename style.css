@@ -12695,8 +12695,15 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 .sb-flyout--compacto .sb-flyout-item { align-items: center; gap: 0.6rem; padding: 0.42rem 0.6rem; }
 .sb-flyout--compacto .sb-flyout-item-icon { width: 28px; height: 28px; border-radius: 8px; font-size: 0.85rem; }
 .sb-flyout--compacto .sb-flyout-item-title { font-weight: 500; }
-.sb-flyout--compacto .sb-flyout-item.active,
-.sb-flyout--compacto .sb-flyout-item[data-ativo-fixo] { background: var(--header-btn-hover, rgba(255, 255, 255, 0.06)); }
+/* Selecionado no submenu = mesmo jeito do item ativo do menu lateral
+   (tom leve da cor da marca + texto em destaque), e não um cinza claro que
+   brigava com o hover. */
+.sb-flyout .sb-flyout-item.active,
+.sb-flyout .sb-flyout-item[data-ativo-fixo],
+.sb-flyout .sb-flyout-item.active:hover,
+.sb-flyout .sb-flyout-item[data-ativo-fixo]:hover { background: color-mix(in srgb, var(--accent-primary) 10%, transparent) !important; }
+.sb-flyout .sb-flyout-item.active .sb-flyout-item-title,
+.sb-flyout .sb-flyout-item[data-ativo-fixo] .sb-flyout-item-title { color: var(--accent-primary); font-weight: 600; }
 .sb-flyout-item .lqa { --lqa-size: 18px; }
 
 /* ============================================================================
