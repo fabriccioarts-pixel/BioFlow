@@ -190,7 +190,9 @@
         const sync = () => {
             const op = select.options[select.selectedIndex];
             btn.querySelector('.kf-valor-txt').textContent = op ? op.textContent.trim() : '';
-            caixa.classList.toggle('is-active', !!select.value && select.id === 'filter-owner');
+            // Destaca quando há filtro escolhido (ordenar não é filtro).
+            caixa.classList.toggle('is-active', !!select.value && select.id !== 'kanban-sort');
+            caixa.classList.toggle('is-disabled', select.disabled);
         };
         const fechar = () => {
             menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); caixa.classList.remove('is-open');
@@ -225,18 +227,18 @@
                 select.dispatchEvent(new Event('change', { bubbles: true }));
                 return;
             }
-            if (menu.contains(e.target)) return;
+            if (menu.contains(e.target) || select.disabled) return;
             menu.hidden ? abrir() : fechar();
         });
         select.addEventListener('change', sync);
-        new MutationObserver(sync).observe(select, { childList: true, subtree: true });
+        new MutationObserver(sync).observe(select, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] });
         pilulas.push(sync);
         sync();
     }
     function kfSincronizarPilulas() { pilulas.forEach(f => f()); }
     function iniciarPilulas() {
-        kfPilula(document.getElementById('filter-owner'));
-        kfPilula(document.getElementById('kanban-sort'));
+        ['filter-owner', 'kanban-sort', 'ct-audience', 'ct-f-etapa', 'ct-f-origem', 'ct-f-owner', 'ct-f-last']
+            .forEach(id => kfPilula(document.getElementById(id)));
     }
     if (typeof document !== 'undefined' && document.getElementById) {
         if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciarPilulas);
