@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=121">
+    <link rel="stylesheet" href="style.css?v=122">
     <script src="theme.js?v=8"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -2589,85 +2589,105 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
             #view-contatos .ct-open { display: inline-flex; align-items: center; gap: 0.4rem; border: 1px solid var(--border-color); background: transparent; color: var(--text-muted); padding: 0.38rem 0.7rem; border-radius: 7px; font-size: 0.8rem; font-family: inherit; cursor: pointer; transition: color 0.15s, border-color 0.15s; }
             #view-contatos .ct-open:hover { color: var(--accent-success); border-color: var(--accent-success); }
             #view-contatos :focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
-            #view-contatos .ct-filters { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 1rem; }
-            #view-contatos .ct-select { width: auto; max-width: 240px; height: 2.25rem; padding: 0 2rem 0 0.75rem; background-color: var(--header-btn-bg); border: 1px solid var(--border-color); color: var(--text-main); border-radius: 8px; font-size: 0.82rem; font-family: inherit; cursor: pointer; text-overflow: ellipsis; }
-            #view-contatos .ct-select.is-active { border-color: var(--accent-primary); background-color: color-mix(in srgb, var(--accent-primary) 10%, var(--header-btn-bg)); }
-            #view-contatos .ct-select:disabled { opacity: 0.5; cursor: not-allowed; }
-            #view-contatos .ct-date { display: inline-flex; align-items: center; gap: 0.4rem; height: 2.25rem; padding: 0 0.6rem; background: var(--header-btn-bg); border: 1px solid var(--border-color); border-radius: 8px; font-size: 0.8rem; color: var(--text-muted); }
             #view-contatos .ct-date.is-active { border-color: var(--accent-primary); }
             #view-contatos .ct-date input { width: 86px; height: auto; padding: 0; border: 0; background: transparent; color: var(--text-main); font-size: 0.8rem; font-family: inherit; box-shadow: none; cursor: pointer; font-variant-numeric: tabular-nums; }
             #view-contatos .ct-date input::placeholder { color: var(--text-muted); opacity: 0.8; }
             #view-contatos h2 { color: var(--text-main); }
-            #view-contatos #count-contatos { background: color-mix(in srgb, var(--text-main) 10%, transparent) !important; color: var(--text-main); }
             #view-contatos .ct-clear { display: inline-flex; align-items: center; gap: 0.4rem; height: 2.25rem; padding: 0 0.8rem; border: 0; border-radius: 8px; background: transparent; color: var(--accent-primary); font-size: 0.82rem; font-weight: 600; font-family: inherit; cursor: pointer; }
             #view-contatos .ct-clear:hover { background: color-mix(in srgb, var(--accent-primary) 10%, transparent); }
             #view-contatos .ct-clear[hidden] { display: none; }
         </style>
 
-        <div style="margin-bottom: 1.5rem;">
-            <h2 style="font-size: 1.5rem; display: flex; align-items: center; gap: 0.5rem;">
-                <i class="fa-solid fa-address-book" style="color: var(--accent-primary)"></i> Base de Contatos
-                <span id="count-contatos"
-                    style="background: rgba(255,255,255,0.1); padding: 0.2rem 0.6rem; border-radius: 20px; font-size: 1rem; margin-left: auto;">0</span>
-            </h2>
-            <p style="color: var(--text-muted); margin-top: 0.5rem;">Todo lead que já entrou em contato com a clínica pelo
-                WhatsApp. A lista se atualiza sozinha a cada nova conversa.</p>
-        </div>
-        <div style="display: flex; gap: 0.75rem; margin-bottom: 0.75rem; flex-wrap: wrap; align-items: center;">
-            <div style="position: relative; flex: 1; min-width: 220px; max-width: 380px;">
-                <i class="fa-solid fa-magnifying-glass"
-                    style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-muted); font-size: 0.8rem;"></i>
-                <input type="text" id="contatos-search" placeholder="Buscar por nome ou telefone..."
-                    oninput="filterContatos()"
-                    style="width: 100%; background: var(--header-btn-bg); border: 1px solid var(--border-color); color: var(--text-main); padding: 0.55rem 0.75rem 0.55rem 2.1rem; border-radius: 8px; font-size: 0.9rem; outline: none;">
+        <!-- Cabeçalho: título + total à esquerda, ações à direita -->
+        <div class="ct-cabecalho">
+            <div class="ct-titulo">
+                <h2><i class="fa-solid fa-address-book" style="color: var(--accent-primary)" aria-hidden="true"></i> Base de Contatos
+                    <span id="count-contatos">0</span></h2>
+                <p>Todo lead que já entrou em contato com a clínica pelo WhatsApp. A lista se atualiza sozinha a cada nova conversa.</p>
             </div>
-            <select id="ct-audience" class="ct-select" onchange="applyAudienceToContatos(this.value)" aria-label="Aplicar público salvo">
-                <option value="">Públicos salvos</option>
-            </select>
-            <div style="display: flex; gap: 0.5rem; margin-left: auto; flex-wrap: wrap;">
-                <button type="button" class="btn-secondary" onclick="loadContatos(true)" title="Recarregar">
-                    <i class="fa-solid fa-rotate"></i> Atualizar
+            <div class="ct-acoes kf-compacto">
+                <button type="button" class="kf-pill ct-icone" onclick="loadContatos(true)" title="Recarregar" aria-label="Recarregar">
+                    <i class="fa-solid fa-rotate" aria-hidden="true"></i>
                 </button>
-                <button type="button" class="btn-secondary" onclick="exportContatosCSV()" title="Exporta só os contatos filtrados">
-                    <i class="fa-solid fa-file-csv"></i> Exportar CSV
+                <button type="button" class="kf-pill" onclick="exportContatosCSV()" title="Exporta só os contatos filtrados">
+                    <i class="fa-solid fa-file-csv" aria-hidden="true"></i> Exportar CSV
                 </button>
-                <button type="button" class="btn-primary" onclick="saveContatosAsAudience()" title="Salvar estes filtros como público para usar no disparo">
-                    <i class="fa-solid fa-bullseye"></i> Salvar como público
+                <button type="button" class="kf-pill ct-primario" onclick="saveContatosAsAudience()" title="Salvar estes filtros como público para usar no disparo">
+                    <i class="fa-solid fa-bullseye" aria-hidden="true"></i> Salvar como público
                 </button>
             </div>
         </div>
 
-        <!-- Filtros de segmentação (também viram público salvo pro disparo) -->
-        <div class="ct-filters" role="group" aria-label="Filtros dos contatos">
-            <select id="ct-f-etapa" class="ct-select" onchange="filterContatos()" aria-label="Etapa no funil"></select>
-            <select id="ct-f-origem" class="ct-select" onchange="filterContatos()" aria-label="Origem"></select>
-            <select id="ct-f-campaign" class="ct-select" onchange="onContatosCampaignChange()" aria-label="Campanha do anúncio"></select>
-            <select id="ct-f-adset" class="ct-select" onchange="filterContatos()" aria-label="Conjunto de anúncios" disabled></select>
-            <select id="ct-f-owner" class="ct-select" onchange="filterContatos()" aria-label="Responsável"></select>
-            <select id="ct-f-tag" class="ct-select" onchange="filterContatos()" aria-label="Etiqueta"></select>
-            <select id="ct-f-status" class="ct-select" onchange="filterContatos()" aria-label="Status">
-                <option value="">Qualquer status</option>
-                <option value="qualificado">Qualificado pela IA</option>
-                <option value="optin">Recebe campanhas</option>
-                <option value="optout">Fora das campanhas</option>
-                <option value="sem_lead">Sem lead no Kanban</option>
-            </select>
-            <select id="ct-f-last" class="ct-select" onchange="filterContatos()" aria-label="Último contato">
-                <option value="">Último contato: qualquer</option>
-                <option value="7">Últimos 7 dias</option>
-                <option value="30">Últimos 30 dias</option>
-                <option value="gt30">Sem contato há +30 dias</option>
-                <option value="gt90">Sem contato há +90 dias</option>
-            </select>
-            <label class="ct-date" title="1º contato a partir de">
-                <i class="fa-regular fa-calendar" aria-hidden="true"></i>
-                <span>1º contato</span>
-                <input type="date" id="ct-f-first-from" onchange="filterContatos()" placeholder="Início" aria-label="1º contato a partir de">
-                <span>até</span>
-                <input type="date" id="ct-f-first-to" onchange="filterContatos()" placeholder="Fim" aria-label="1º contato até">
+        <!-- Filtros em pílulas (mesmo estilo do funil). Os ids são os de sempre:
+             readContatosFilters, públicos salvos e o disparo leem eles. -->
+        <div class="kf-compacto ct-compacto" role="group" aria-label="Filtros dos contatos">
+            <label class="kf-busca">
+                <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                <input type="text" id="contatos-search" placeholder="Buscar por nome ou telefone..." oninput="filterContatos()" aria-label="Buscar por nome ou telefone">
             </label>
+            <div class="kf-pill kf-select" title="Público salvo">
+                <i class="fa-solid fa-users" aria-hidden="true"></i>
+                <select id="ct-audience" onchange="applyAudienceToContatos(this.value)" aria-label="Aplicar público salvo">
+                    <option value="">Públicos salvos</option>
+                </select>
+            </div>
+            <div class="kf-pill kf-select" title="Etapa no funil">
+                <i class="fa-solid fa-layer-group" aria-hidden="true"></i>
+                <select id="ct-f-etapa" onchange="filterContatos()" aria-label="Etapa no funil"></select>
+            </div>
+            <div class="kf-pill kf-select" title="Origem">
+                <i class="fa-solid fa-location-arrow" aria-hidden="true"></i>
+                <select id="ct-f-origem" onchange="filterContatos()" aria-label="Origem"></select>
+            </div>
+            <div class="kf-pill kf-select" title="Responsável">
+                <i class="fa-regular fa-user" aria-hidden="true"></i>
+                <select id="ct-f-owner" onchange="filterContatos()" aria-label="Responsável"></select>
+            </div>
+            <div class="kf-pill kf-select" title="Último contato">
+                <i class="fa-regular fa-clock" aria-hidden="true"></i>
+                <select id="ct-f-last" onchange="filterContatos()" aria-label="Último contato">
+                    <option value="">Último contato: qualquer</option>
+                    <option value="7">Últimos 7 dias</option>
+                    <option value="30">Últimos 30 dias</option>
+                    <option value="gt30">Sem contato há +30 dias</option>
+                    <option value="gt90">Sem contato há +90 dias</option>
+                </select>
+            </div>
+            <label class="kf-pill ct-date" title="1º contato entre duas datas">
+                <i class="fa-regular fa-calendar" aria-hidden="true"></i>
+                <span class="kf-pill-label">1º contato</span>
+                <input type="date" id="ct-f-first-from" onchange="filterContatos()" placeholder="início" aria-label="1º contato a partir de">
+                <span class="kf-pill-label">até</span>
+                <input type="date" id="ct-f-first-to" onchange="filterContatos()" placeholder="fim" aria-label="1º contato até">
+            </label>
+            <div class="kf-mais">
+                <button type="button" id="ct-mais-btn" class="kf-pill" onclick="kfToggleMais(event, 'ct-mais-pop', 'ct-mais-btn')" aria-haspopup="true" aria-expanded="false" aria-controls="ct-mais-pop">
+                    <i class="fa-solid fa-sliders" aria-hidden="true"></i> Filtros
+                    <span id="ct-mais-count" class="kf-count" hidden>0</span>
+                </button>
+                <div id="ct-mais-pop" class="kf-mais-pop" hidden>
+                    <label class="kf-campo">Campanha do anúncio
+                        <select id="ct-f-campaign" onchange="onContatosCampaignChange()"></select>
+                    </label>
+                    <label class="kf-campo">Conjunto de anúncios
+                        <select id="ct-f-adset" onchange="filterContatos()" disabled></select>
+                    </label>
+                    <label class="kf-campo">Etiqueta
+                        <select id="ct-f-tag" onchange="filterContatos()"></select>
+                    </label>
+                    <label class="kf-campo">Status
+                        <select id="ct-f-status" onchange="filterContatos()">
+                            <option value="">Qualquer status</option>
+                            <option value="qualificado">Qualificado pela IA</option>
+                            <option value="optin">Recebe campanhas</option>
+                            <option value="optout">Fora das campanhas</option>
+                            <option value="sem_lead">Sem lead no Kanban</option>
+                        </select>
+                    </label>
+                </div>
+            </div>
             <button type="button" class="ct-clear" id="ct-clear" onclick="clearContatosFilters()" hidden>
-                <i class="fa-solid fa-xmark" aria-hidden="true"></i> Limpar filtros
+                <i class="fa-solid fa-xmark" aria-hidden="true"></i> Limpar
             </button>
         </div>
         <div class="table-container">
@@ -6054,8 +6074,8 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="disparo-lista.js?v=1"></script>
     <script src="temperatura.js?v=1"></script>
     <script src="notif-filtro.js?v=1"></script>
-    <script src="funil-indicadores.js?v=3"></script>
-    <script src="app.js?v=90"></script>
+    <script src="funil-indicadores.js?v=4"></script>
+    <script src="app.js?v=91"></script>
     <script src="proxima-acao-ui.js?v=3"></script>
     <script src="hoje.js?v=7"></script>
     <script src="ia-funcoes-ui.js?v=2"></script>

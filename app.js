@@ -954,10 +954,10 @@ function kfContarFiltros() {
     if (typeof kfSincronizarPilulas === 'function') kfSincronizarPilulas();
 }
 
-function kfToggleMais(ev) {
+function kfToggleMais(ev, popId = 'kf-mais-pop', btnId = 'kf-mais-btn') {
     ev?.stopPropagation();
-    const pop = document.getElementById('kf-mais-pop');
-    const btn = document.getElementById('kf-mais-btn');
+    const pop = document.getElementById(popId);
+    const btn = document.getElementById(btnId);
     if (!pop || !btn) return;
     const abrir = pop.hidden;
     pop.hidden = !abrir;
@@ -5337,6 +5337,12 @@ function syncContatosFilterUI(f) {
         if (e && e.tagName === 'SELECT') e.classList.toggle('is-active', !!f[k]);
     }
     document.querySelector('#view-contatos .ct-date')?.classList.toggle('is-active', !!(f.first_from || f.first_to));
+    // Campanha, conjunto, etiqueta e status ficam no popover "Filtros": o botão conta quantos estão ligados.
+    const nMais = ['campaign', 'adset', 'tag', 'status'].filter(k => f[k]).length;
+    const badge = document.getElementById('ct-mais-count');
+    if (badge) { badge.textContent = nMais; badge.hidden = !nMais; }
+    document.getElementById('ct-mais-btn')?.classList.toggle('is-active', nMais > 0);
+    if (typeof kfSincronizarPilulas === 'function') kfSincronizarPilulas();
     const clear = document.getElementById('ct-clear');
     if (clear) clear.hidden = !Object.keys(f).length;
 }

@@ -14313,3 +14313,44 @@ body.wa-visualizador-aberto { overflow: hidden; }
 .kf-compacto .kf-busca input { width: auto; padding: 0; border-radius: 0; }
 .kf-compacto #kf-periodo-wrap:focus-within,
 .kf-compacto .kpl.kf-pill:focus-within { border-color: color-mix(in srgb, var(--accent-primary) 70%, var(--border-color)); }
+
+/* ============================================================================
+   BASE DE CONTATOS — cabeçalho enxuto e filtros em pílulas (mesmas classes
+   kf-* do funil; o menu das pílulas vem do funil-indicadores.js).
+   ============================================================================ */
+#view-contatos .ct-cabecalho { display: flex; align-items: flex-start; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.1rem; }
+#view-contatos .ct-titulo { flex: 1 1 320px; min-width: 0; }
+#view-contatos .ct-titulo h2 { display: flex; align-items: center; gap: 0.55rem; margin: 0; font-size: 1.35rem; }
+#view-contatos #count-contatos {
+    padding: 0.1rem 0.55rem; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+    background: color-mix(in srgb, var(--text-main) 9%, transparent); color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+#view-contatos .ct-titulo p { margin: 0.3rem 0 0; color: var(--text-muted); font-size: 0.85rem; }
+#view-contatos .ct-acoes { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+#view-contatos .ct-icone { width: 36px; padding: 0; justify-content: center; }
+#view-contatos .ct-primario { background: var(--accent-primary); border-color: var(--accent-primary); color: #fff; }
+#view-contatos .ct-primario > i { color: inherit; }
+#view-contatos .ct-primario:hover { border-color: var(--accent-primary); filter: brightness(1.08); }
+
+#view-contatos .ct-compacto { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 1rem; }
+#view-contatos .ct-compacto .kf-busca { flex: 0 1 260px; }
+#view-contatos .ct-compacto .kf-select.is-disabled { opacity: 0.5; cursor: not-allowed; }
+#view-contatos .ct-compacto .kf-valor-txt { max-width: 13rem; }
+#view-contatos .ct-compacto .kf-mais-pop { left: 0; right: auto; width: 280px; }
+#view-contatos .ct-compacto .kf-campo select:disabled { opacity: 0.5; cursor: not-allowed; }
+#view-contatos .ct-date { gap: 0.4rem; }
+#view-contatos .ct-date.is-active { border-color: var(--accent-primary); }
+#view-contatos .ct-date input,
+#view-contatos .ct-date input:focus,
+#view-contatos .ct-date input:focus-visible {
+    width: 5.6rem; height: auto; padding: 0; border: 0; outline: none; box-shadow: none; background: transparent;
+    color: var(--text-main); font: inherit; font-size: 0.82rem; font-weight: 600; cursor: pointer; font-variant-numeric: tabular-nums;
+}
+#view-contatos .ct-date input::placeholder { color: var(--text-muted); font-weight: 400; opacity: 1; }
+#view-contatos .ct-date:focus-within { border-color: color-mix(in srgb, var(--accent-primary) 70%, var(--border-color)); }
+#view-contatos .ct-clear { height: 36px; border-radius: 999px; }
+@media (max-width: 768px) {
+    #view-contatos .ct-compacto .kf-busca { flex: 1 1 100%; }
+    #view-contatos .ct-acoes { width: 100%; }
+}
