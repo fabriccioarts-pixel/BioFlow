@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=118">
+    <link rel="stylesheet" href="style.css?v=119">
     <script src="theme.js?v=8"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -781,16 +781,27 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
     <!-- ABA 1: KANBAN -->
     <div class="view-section" id="view-kanban"
         style="display: none; flex-direction: column; min-height: 0; background: var(--bg-main);">
-        <!-- KANBAN OWNER TABS -->
-        <div class="kanban-owner-tabs" style="padding: 1rem 2rem 0; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem; border-bottom: 1px solid var(--border-color); background: var(--bg-card);">
-            <button id="ktab-all" onclick="switchKanbanOwnerTab('all')" class="kanban-tab-btn active">Todos os Leads</button>
-            <button id="ktab-me" onclick="switchKanbanOwnerTab('me')" class="kanban-tab-btn">Meus Leads</button>
+        <!-- FILTROS COMPACTOS: busca + Responsável + Período + Ordenar à vista;
+             origem, temperatura e "só agendados" no popover "Filtros". Os ids são os
+             mesmos de antes (renderBoard, públicos salvos e campanhas leem eles). -->
+        <div class="kanban-filters kf-compacto">
+            <label class="kf-busca">
+                <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                <input type="text" id="filter-search" oninput="renderBoard()" placeholder="Buscar nome ou telefone..." aria-label="Buscar nome ou telefone">
+            </label>
 
-            <!-- Seletor de funil -->
-            <!-- Seletor de funil: só o nome; trocar/editar/criar ficam no menu -->
-            <div class="kpl" id="kpl">
+            <button type="button" id="kf-toggle" class="kf-pill"
+                onclick="this.closest('.kanban-filters').classList.toggle('kf-open')" aria-label="Mostrar filtros">
+                <i class="fa-solid fa-sliders" aria-hidden="true"></i> Filtros
+            </button>
+
+            <div class="kf-direita">
+                <!-- Seletor de funil: só o nome; trocar/editar/criar ficam no menu -->
+                <div class="kpl kf-pill" id="kpl">
                 <button type="button" class="kpl-trigger" id="kpl-trigger" onclick="toggleKplMenu(event)"
                     aria-haspopup="menu" aria-expanded="false" title="Trocar ou editar funil">
+                    <i class="fa-solid fa-diagram-project" aria-hidden="true"></i>
+                    <span class="kf-pill-label">Funil:</span>
                     <span id="kpl-current">Principal</span>
                     <i class="fa-solid fa-chevron-down kpl-caret" aria-hidden="true"></i>
                 </button>
@@ -810,30 +821,14 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
                     </button>
                 </div>
             </div>
-        </div>
-        
-        <!-- FILTROS COMPACTOS: busca + Responsável + Período + Ordenar à vista;
-             origem, temperatura e "só agendados" no popover "Filtros". Os ids são os
-             mesmos de antes (renderBoard, públicos salvos e campanhas leem eles). -->
-        <div class="kanban-filters kf-compacto">
-            <label class="kf-busca">
-                <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-                <input type="text" id="filter-search" oninput="renderBoard()" placeholder="Buscar nome ou telefone..." aria-label="Buscar nome ou telefone">
-            </label>
 
-            <button type="button" id="kf-toggle" class="kf-pill"
-                onclick="this.closest('.kanban-filters').classList.toggle('kf-open')" aria-label="Mostrar filtros">
-                <i class="fa-solid fa-sliders" aria-hidden="true"></i> Filtros
-            </button>
-
-            <div class="kf-direita">
-                <label class="kf-pill kf-select" title="Responsável">
+                <div class="kf-pill kf-select" title="Responsável">
                     <i class="fa-regular fa-user" aria-hidden="true"></i>
                     <span class="kf-pill-label">Responsável:</span>
                     <select id="filter-owner" onchange="renderBoard()" aria-label="Responsável">
                         <option value="">Todos</option>
                     </select>
-                </label>
+                </div>
 
                 <!-- Período: um calendário só (clique no 1º e no último dia) + atalho "Este mês".
                      As datas ficam nos campos ocultos filter-date-start/end, que o resto do código já lê. -->
@@ -849,7 +844,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
                     <button type="button" id="kf-este-mes" class="kf-pill" onclick="kfEsteMes()" title="Do dia 1 ao último dia deste mês">Este mês</button>
                 </div>
 
-                <label class="kf-pill kf-select" title="Ordenar cards">
+                <div class="kf-pill kf-select" title="Ordenar cards">
                     <i class="fa-solid fa-arrow-down-wide-short" aria-hidden="true"></i>
                     <select id="kanban-sort" onchange="localStorage.setItem('kanban-sort', this.value); renderBoard();" aria-label="Ordenar cards">
                         <option value="attention">Precisa de atenção</option>
@@ -860,7 +855,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
                         <option value="name_asc">Nome (A–Z)</option>
                         <option value="activity_desc">Última atividade</option>
                     </select>
-                </label>
+                </div>
 
                 <div class="kf-mais">
                     <button type="button" id="kf-mais-btn" class="kf-pill" onclick="kfToggleMais(event)" aria-haspopup="true" aria-expanded="false" aria-controls="kf-mais-pop">
@@ -6059,8 +6054,8 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <script src="disparo-lista.js?v=1"></script>
     <script src="temperatura.js?v=1"></script>
     <script src="notif-filtro.js?v=1"></script>
-    <script src="funil-indicadores.js?v=1"></script>
-    <script src="app.js?v=89"></script>
+    <script src="funil-indicadores.js?v=2"></script>
+    <script src="app.js?v=90"></script>
     <script src="proxima-acao-ui.js?v=3"></script>
     <script src="hoje.js?v=7"></script>
     <script src="ia-funcoes-ui.js?v=2"></script>

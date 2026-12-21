@@ -951,6 +951,7 @@ function kfContarFiltros() {
     const badge = document.getElementById('kf-mais-count');
     if (badge) { badge.textContent = n; badge.hidden = !n; }
     document.getElementById('kf-mais-btn')?.classList.toggle('is-active', n > 0);
+    if (typeof kfSincronizarPilulas === 'function') kfSincronizarPilulas();
 }
 
 function kfToggleMais(ev) {
@@ -2194,33 +2195,12 @@ origemSelect.value = currentOrigemVal;
 }
 }
 
-// Inicializa a aba na primeira vez que o renderBoard roda
-if (!_kanbanTabInitialized && typeof loggedUser !== 'undefined' && loggedUser) {
+// As abas "Todos os Leads / Meus Leads" saíram (21/12/2026): o funil abre sempre
+// geral; ver só os seus é pela pílula Responsável. Limpa a aba "Meus" guardada
+// de antes, senão quem a usava abriria filtrado sem ver o porquê.
+if (!_kanbanTabInitialized) {
     _kanbanTabInitialized = true;
-    const savedTab = localStorage.getItem('kanban_active_tab') || 'all';
-    if (savedTab === 'me') {
-        const tabMe = document.getElementById('ktab-me');
-        const tabAll = document.getElementById('ktab-all');
-        if (tabMe) tabMe.classList.add('active');
-        if (tabAll) tabAll.classList.remove('active');
-        if (ownerSelect) ownerSelect.value = loggedUser.username;
-    }
-}
-
-// Sincroniza a visualização da aba ativa de acordo com o select (se o usuário mudar no dropdown manualmente)
-if (ownerSelect) {
-    const tabAll = document.getElementById('ktab-all');
-    const tabMe = document.getElementById('ktab-me');
-    if (ownerSelect.value === '') {
-        if (tabAll) tabAll.classList.add('active');
-        if (tabMe) tabMe.classList.remove('active');
-    } else if (typeof loggedUser !== 'undefined' && loggedUser && ownerSelect.value === loggedUser.username) {
-        if (tabMe) tabMe.classList.add('active');
-        if (tabAll) tabAll.classList.remove('active');
-    } else {
-        if (tabAll) tabAll.classList.remove('active');
-        if (tabMe) tabMe.classList.remove('active');
-    }
+    localStorage.removeItem('kanban_active_tab');
 }
 
 // Aplicar Filtros (Fase 1.2)

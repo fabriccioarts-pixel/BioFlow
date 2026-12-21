@@ -126,7 +126,7 @@
         const on = ativo === chave;
         return `<button type="button" class="fi-card${on ? ' is-active' : ''}" data-fi="${chave}" aria-pressed="${on}" title="${dica}"
             onclick="funilIndicadorClique('${chave}')">
-            <span class="fi-top"><i class="${icone}" aria-hidden="true"></i><span class="fi-label">${titulo}</span>${on ? '<i class="fa-solid fa-xmark fi-x" aria-hidden="true"></i>' : ''}</span>
+            <span class="fi-top"><span class="fi-ico"><i class="${icone}" aria-hidden="true"></i></span><span class="fi-label">${titulo}</span>${on ? '<i class="fa-solid fa-xmark fi-x" aria-hidden="true"></i>' : chave === 'agendados' ? '<i class="fa-solid fa-arrow-right fi-x fi-ir" aria-hidden="true"></i>' : ''}</span>
             <span class="fi-num" id="fi-${chave}">${numero}</span>
             <span class="fi-sub" id="fi-${chave}-sub">${sub}</span>
         </button>`;
@@ -159,6 +159,88 @@
         ativo = ativo === chave ? null : chave;
         if (typeof renderBoard === 'function') renderBoard();
     }
+
+    // ---------- Pílulas de seleção (Responsável, Ordenar) ----------
+    // O <select> continua lá (ids e onchange de sempre); por cima vai um botão com
+    // menu próprio, no estilo do CRM, em vez da lista nativa do navegador.
+    const pilulas = [];
+    function kfPilula(select) {
+        const caixa = select && select.closest('.kf-select');
+        if (!caixa || caixa.dataset.pilula) return;
+        caixa.dataset.pilula = '1';
+        select.classList.add('kf-nativo');
+        select.tabIndex = -1;
+        select.setAttribute('aria-hidden', 'true');
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'kf-valor';
+        btn.setAttribute('aria-haspopup', 'listbox');
+        btn.setAttribute('aria-expanded', 'false');
+        btn.setAttribute('aria-label', caixa.title || '');
+        btn.innerHTML = '<span class="kf-valor-txt"></span><i class="fa-solid fa-chevron-down kf-caret" aria-hidden="true"></i>';
+        caixa.appendChild(btn);
+        const menu = document.createElement('div');
+        menu.className = 'kf-menu';
+        menu.setAttribute('role', 'listbox');
+        menu.hidden = true;
+        caixa.appendChild(menu);
+
+        const sync = () => {
+            const op = select.options[select.selectedIndex];
+            btn.querySelector('.kf-valor-txt').textContent = op ? op.textContent.trim() : '';
+            caixa.classList.toggle('is-active', !!select.value && select.id === 'filter-owner');
+        };
+        const fechar = () => {
+            menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); caixa.classList.remove('is-open');
+            document.removeEventListener('pointerdown', fora, true);
+            document.removeEventListener('keydown', teclas, true);
+        };
+        const fora = (e) => { if (!caixa.contains(e.target)) fechar(); };
+        const itens = () => [...menu.querySelectorAll('.kf-menu-item')];
+        const teclas = (e) => {
+            const lista = itens(), i = lista.indexOf(document.activeElement);
+            if (e.key === 'Escape') { e.preventDefault(); fechar(); btn.focus(); }
+            else if (e.key === 'ArrowDown') { e.preventDefault(); (lista[i + 1] || lista[0])?.focus(); }
+            else if (e.key === 'ArrowUp') { e.preventDefault(); (lista[i - 1] || lista[lista.length - 1])?.focus(); }
+            else if (e.key === 'Tab') fechar();
+        };
+        const abrir = () => {
+            menu.innerHTML = [...select.options].map((o, i) => {
+                const sel = i === select.selectedIndex;
+                return `<button type="button" class="kf-menu-item${sel ? ' is-sel' : ''}" role="option" aria-selected="${sel}" data-i="${i}">
+                    <span>${o.textContent.trim().replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))}</span>${sel ? '<i class="fa-solid fa-check" aria-hidden="true"></i>' : ''}</button>`;
+            }).join('');
+            menu.hidden = false; btn.setAttribute('aria-expanded', 'true'); caixa.classList.add('is-open');
+            (menu.querySelector('.is-sel') || menu.querySelector('.kf-menu-item'))?.focus();
+            document.addEventListener('pointerdown', fora, true);
+            document.addEventListener('keydown', teclas, true);
+        };
+        caixa.addEventListener('click', (e) => {
+            const item = e.target.closest('.kf-menu-item');
+            if (item) {
+                select.selectedIndex = Number(item.dataset.i);
+                fechar(); sync(); btn.focus();
+                select.dispatchEvent(new Event('change', { bubbles: true }));
+                return;
+            }
+            if (menu.contains(e.target)) return;
+            menu.hidden ? abrir() : fechar();
+        });
+        select.addEventListener('change', sync);
+        new MutationObserver(sync).observe(select, { childList: true, subtree: true });
+        pilulas.push(sync);
+        sync();
+    }
+    function kfSincronizarPilulas() { pilulas.forEach(f => f()); }
+    function iniciarPilulas() {
+        kfPilula(document.getElementById('filter-owner'));
+        kfPilula(document.getElementById('kanban-sort'));
+    }
+    if (typeof document !== 'undefined' && document.getElementById) {
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciarPilulas);
+        else iniciarPilulas();
+    }
+    raiz.kfSincronizarPilulas = kfSincronizarPilulas;
 
     raiz.FUNIL_INDICADORES = { calcularIndicadores, filtroDoIndicador, semanaDe, contarAgendados, tempoMin, moeda, diasSemConversa };
     raiz.renderFunilIndicadores = renderFunilIndicadores;
