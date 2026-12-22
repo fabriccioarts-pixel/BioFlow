@@ -783,6 +783,7 @@ async function reactToMessage(emoji) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 to: window.currentActiveChat.phone,
+                biz: window.currentActiveChat.biz || '',
                 message: emojiToSend,
                 quoted_id: msgId,
                 isReaction: true,
@@ -1576,19 +1577,39 @@ async function loadChatSettings() {
     }
 }
 
-function getChatSetting(phone, field) {
-    const row = chatSettingsMap[canonicalPhoneBR(phone)];
+// ===== Conversa = telefone + número da clínica =====
+// O mesmo contato falando com dois números da clínica tem duas conversas.
+// biz: '' = número principal; senão, o id do outro número.
+function chatKey(phone, biz) { return `${phone}|${biz || ''}`; }
+function chatKeyDe(chat) { return chatKey(chat.phone, chat.biz); }
+function chatKeyPartes(key) { const [phone, biz] = String(key).split('|'); return { phone, biz: biz || '' }; }
+function isMesmaConversa(chat, phone, biz) { return !!chat && (chat.biz || '') === (biz || '') && isSamePhone(chat.phone, phone); }
+function isConversaAberta(phone, biz) { return isMesmaConversa(window.currentActiveChat, phone, biz); }
+// Conversa pedida só pelo telefone (card do lead, notificação...): a mais recente.
+function waBizMaisRecente(phone) {
+    let melhor = null;
+    (Array.isArray(allChatsList) ? allChatsList : []).forEach(c => {
+        if (isSamePhone(c.phone, phone) && (!melhor || String(c.last_interaction || '') > String(melhor.last_interaction || ''))) melhor = c;
+    });
+    if (melhor) return melhor.biz || '';
+    return waNumeroMarcado(phone);
+}
+// Favorito e bloqueio são do contato; arquivar, fixar e "não lida", de cada conversa.
+function chatSettingKey(phone, biz) { return canonicalPhoneBR(phone) + (biz ? '|' + biz : ''); }
+
+function getChatSetting(phone, field, biz) {
+    const row = chatSettingsMap[chatSettingKey(phone, biz)];
     return !!(row && Number(row[field]) === 1);
 }
 
 function isFavoriteChat(phone) { return getChatSetting(phone, 'is_favorite'); }
-function isPinnedChat(phone) { return getChatSetting(phone, 'is_pinned'); }
-function isArchivedChat(phone) { return getChatSetting(phone, 'is_archived'); }
-function isMarkedUnreadChat(phone) { return getChatSetting(phone, 'marked_unread'); }
+function isPinnedChat(phone, biz) { return getChatSetting(phone, 'is_pinned', biz); }
+function isArchivedChat(phone, biz) { return getChatSetting(phone, 'is_archived', biz); }
+function isMarkedUnreadChat(phone, biz) { return getChatSetting(phone, 'marked_unread', biz); }
 function isBlockedChat(phone) { return getChatSetting(phone, 'is_blocked'); }
 
-async function setChatSetting(phone, field, value) {
-    const key = canonicalPhoneBR(phone);
+async function setChatSetting(phone, field, value, biz) {
+    const key = chatSettingKey(phone, biz);
     if (!chatSettingsMap[key]) chatSettingsMap[key] = { phone: key, is_favorite: 0, is_pinned: 0, is_archived: 0, marked_unread: 0 };
     chatSettingsMap[key][field] = value ? 1 : 0;
     reapplyChatFilters(); // atualiza a UI já, otimista
@@ -1610,16 +1631,16 @@ function toggleFavoriteChat(phone) {
     setChatSetting(phone, 'is_favorite', !isFavoriteChat(phone));
 }
 
-function togglePinnedChat(phone) {
-    setChatSetting(phone, 'is_pinned', !isPinnedChat(phone));
+function togglePinnedChat(phone, biz) {
+    setChatSetting(phone, 'is_pinned', !isPinnedChat(phone, biz), biz);
 }
 
-function toggleArchivedChat(phone) {
-    setChatSetting(phone, 'is_archived', !isArchivedChat(phone));
+function toggleArchivedChat(phone, biz) {
+    setChatSetting(phone, 'is_archived', !isArchivedChat(phone, biz), biz);
 }
 
-function toggleMarkedUnreadChat(phone) {
-    setChatSetting(phone, 'marked_unread', !isMarkedUnreadChat(phone));
+function toggleMarkedUnreadChat(phone, biz) {
+    setChatSetting(phone, 'marked_unread', !isMarkedUnreadChat(phone, biz), biz);
 }
 
 function toggleBlockedChat(phone) {
@@ -1631,15 +1652,15 @@ function toggleBlockedChat(phone) {
 // ==========================================
 // MENU DE CONTEXTO (botão direito numa conversa)
 // ==========================================
-function showChatContextMenu(event, phone, displayName) {
+function showChatContextMenu(event, phone, displayName, biz = '') {
     event.preventDefault();
     const menu = document.getElementById('chat-context-menu');
     if (!menu) return;
 
-    const unread = isMarkedUnreadChat(phone);
+    const unread = isMarkedUnreadChat(phone, biz);
     const fav = isFavoriteChat(phone);
-    const pinned = isPinnedChat(phone);
-    const archived = isArchivedChat(phone);
+    const pinned = isPinnedChat(phone, biz);
+    const archived = isArchivedChat(phone, biz);
     const blocked = isBlockedChat(phone);
 
     const item = (icon, label, onclick, danger = false) => `
@@ -1649,15 +1670,15 @@ function showChatContextMenu(event, phone, displayName) {
         </div>`;
 
     menu.innerHTML = [
-        item(unread ? 'fa-solid fa-envelope-open' : 'fa-solid fa-envelope', unread ? 'Marcar como lida' : 'Marcar como não lida', `hideChatContextMenu(); toggleMarkedUnreadChat('${phone}')`),
+        item(unread ? 'fa-solid fa-envelope-open' : 'fa-solid fa-envelope', unread ? 'Marcar como lida' : 'Marcar como não lida', `hideChatContextMenu(); toggleMarkedUnreadChat('${phone}', '${biz}')`),
         item(fav ? 'fa-solid fa-star' : 'fa-regular fa-star', fav ? 'Remover dos favoritos' : 'Adicionar aos favoritos', `hideChatContextMenu(); toggleFavoriteChat('${phone}')`),
-        item('fa-solid fa-thumbtack', pinned ? 'Desafixar conversa' : 'Fixar conversa', `hideChatContextMenu(); togglePinnedChat('${phone}')`),
+        item('fa-solid fa-thumbtack', pinned ? 'Desafixar conversa' : 'Fixar conversa', `hideChatContextMenu(); togglePinnedChat('${phone}', '${biz}')`),
         '<div style="height: 1px; background: var(--border-color); margin: 0.3rem 0;"></div>',
-        item(archived ? 'fa-solid fa-box-open' : 'fa-solid fa-box-archive', archived ? 'Desarquivar conversa' : 'Arquivar conversa', `hideChatContextMenu(); toggleArchivedChat('${phone}')`),
+        item(archived ? 'fa-solid fa-box-open' : 'fa-solid fa-box-archive', archived ? 'Desarquivar conversa' : 'Arquivar conversa', `hideChatContextMenu(); toggleArchivedChat('${phone}', '${biz}')`),
         item('fa-solid fa-ban', blocked ? 'Desbloquear contato' : 'Bloquear contato', `hideChatContextMenu(); toggleBlockedChat('${phone}')`, true),
         // O nome vai entre aspas duplas dentro de onclick="...": sem escapar, as
         // aspas fechavam o atributo e o clique em "Apagar conversa" não fazia nada.
-        item('fa-solid fa-trash-can', 'Apagar conversa', `hideChatContextMenu(); deleteConversation('${phone}', ${JSON.stringify(String(displayName ?? '')).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')})`, true)
+        item('fa-solid fa-trash-can', 'Apagar conversa', `hideChatContextMenu(); deleteConversation('${phone}', ${JSON.stringify(String(displayName ?? '')).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}, '${biz}')`, true)
     ].join('');
 
     const margin = 8;
@@ -1712,14 +1733,14 @@ function getChatDraftsMap() {
     }
 }
 
-function getChatDraft(phone) {
+function getChatDraft(phone, biz) {
     const map = getChatDraftsMap();
-    return map[canonicalPhoneBR(phone)] || '';
+    return map[chatSettingKey(phone, biz)] || '';
 }
 
-function setChatDraft(phone, text) {
+function setChatDraft(phone, text, biz) {
     const map = getChatDraftsMap();
-    const key = canonicalPhoneBR(phone);
+    const key = chatSettingKey(phone, biz);
     if (text && text.trim()) {
         map[key] = text;
     } else {
@@ -1728,14 +1749,14 @@ function setChatDraft(phone, text) {
     localStorage.setItem('crm_chat_drafts', JSON.stringify(map));
 }
 
-function clearChatDraft(phone) {
-    setChatDraft(phone, '');
+function clearChatDraft(phone, biz) {
+    setChatDraft(phone, '', biz);
 }
 
 function saveChatDraftFromInput() {
     if (!window.currentActiveChat || !window.currentActiveChat.phone) return;
     const input = document.getElementById('chat-input-text');
-    setChatDraft(window.currentActiveChat.phone, input ? input.value : '');
+    setChatDraft(window.currentActiveChat.phone, input ? input.value : '', window.currentActiveChat.biz);
 }
 
 // A API oficial do WhatsApp Business (Cloud API) usada aqui não envia/recebe mensagens de
@@ -1751,11 +1772,25 @@ function isGroupChat(chat) {
 // ==========================================
 // SEGMENTAÇÃO DE CAIXA DE ENTRADA (HUMANO vs IA vs TODAS)
 // ==========================================
+// IA ligada nesse lead, na conversa aberta?
+function leadIaLigada(lead) {
+    if (!lead || Number(lead.ai_enabled) === 0) return false;
+    const biz = (window.currentActiveChat && window.currentActiveChat.biz) || '';
+    return !biz || lead.nati_biz === biz;
+}
+// Espelha na memória o que o servidor grava ao ligar/desligar a IA numa conversa.
+function leadIaLocal(lead, ligar, biz) {
+    if (ligar) { lead.ai_enabled = 1; if (biz) lead.nati_biz = biz; }
+    else if (biz) lead.nati_biz = null;
+    else lead.ai_enabled = 0;
+}
 function isChatHandledByAI(chat) {
     if (!chat) return false;
     if (isGroupChat(chat)) return false;
-    // Número da equipe (celular em coexistência): a Nati não responde nele.
-    if (waNumeroDaConversa(chat.phone)) return false;
+    // Número onde a Nati não está liberada: é da equipe.
+    const biz = chat.biz || '';
+    const numeroDela = biz ? waNumerosConv.numeros[biz] : null;
+    if (biz && numeroDela && !numeroDela.nati) return false;
 
     let lead = null;
     if (typeof leads !== 'undefined' && Array.isArray(leads)) {
@@ -1763,6 +1798,9 @@ function isChatHandledByAI(chat) {
         const canon = canonicalPhoneBR(phone);
         lead = leads.find(l => canonicalPhoneBR(l.telefone) === canon) || leads.find(l => isSamePhone(l.telefone, phone));
     }
+
+    // Num número da equipe a Nati só atende quem foi liberado nele (lead novo ou "Ligar IA").
+    if (biz && !(lead && lead.nati_biz === biz)) return false;
 
     if (lead) {
         // Se a IA qualificou o lead (lead quente), a IA encerrou o fluxo dela e passou para o humano fechar:
@@ -1836,7 +1874,7 @@ function renderChatFilterChipsForInbox(inbox) {
 
 function updateInboxTabCounts(chats) {
     if (!Array.isArray(chats)) return;
-    const nonArchived = chats.filter(c => !isArchivedChat(c.phone));
+    const nonArchived = chats.filter(c => !isArchivedChat(c.phone, c.biz));
 
     let humanoPendingCount = 0;
     let iaActiveCount = 0;
@@ -1846,7 +1884,7 @@ function updateInboxTabCounts(chats) {
         if (isIA) {
             iaActiveCount++;
         } else {
-            const unread = Number(c.unread_count || 0) > 0 || isMarkedUnreadChat(c.phone);
+            const unread = Number(c.unread_count || 0) > 0 || isMarkedUnreadChat(c.phone, c.biz);
             const dir = c.last_direction || c.direction;
             const isWaiting = dir === 'in';
             if (unread || isWaiting) {
@@ -1887,9 +1925,9 @@ function renderChatActiveHeaderAiStatus(phone) {
         lead = leads.find(l => canonicalPhoneBR(l.telefone) === canon) || leads.find(l => isSamePhone(l.telefone, phone));
     }
 
-    const targetChat = (typeof allChatsList !== 'undefined' && Array.isArray(allChatsList))
-        ? allChatsList.find(c => isSamePhone(c.phone, phone))
-        : { phone };
+    const bizAberta = isSamePhone((window.currentActiveChat || {}).phone, phone) ? window.currentActiveChat.biz || '' : waBizMaisRecente(phone);
+    const targetChat = (typeof allChatsList !== 'undefined' && Array.isArray(allChatsList) && allChatsList.find(c => isMesmaConversa(c, phone, bizAberta)))
+        || { phone, biz: bizAberta };
 
     const isIA = isChatHandledByAI(targetChat);
     const isQualified = lead && (lead.qualificado_em || (lead.tags && String(lead.tags).includes('ia-qualificado')));
@@ -1922,13 +1960,14 @@ async function takeOverChatFromAi(phone) {
     if (typeof leads !== 'undefined' && Array.isArray(leads)) {
         lead = leads.find(l => isSamePhone(l.telefone, phone));
     }
+    const biz = isSamePhone((window.currentActiveChat || {}).phone, phone) ? window.currentActiveChat.biz || '' : waBizMaisRecente(phone);
     if (lead) {
-        lead.ai_enabled = 0;
+        leadIaLocal(lead, false, biz);
         try {
             await fetch(`/api/leads/${lead.id}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ai_enabled: false })
+                body: JSON.stringify({ ai_enabled: false, biz })
             });
         } catch (e) {
             console.error('Erro ao assumir atendimento:', e);
@@ -1952,17 +1991,18 @@ async function handOverChatToAi(phone) {
     // a IA" (tira responsável, volta a coluna pro funil da IA, limpa a
     // qualificação). Só ligar ai_enabled não bastava: com responsável ou fora de
     // Entrada/Contatado a IA continuava sem responder e o botão voltava pra "Humano".
+    const biz = isSamePhone((window.currentActiveChat || {}).phone, phone) ? window.currentActiveChat.biz || '' : waBizMaisRecente(phone);
     if (lead && typeof transferLeadToAi === 'function') {
-        await transferLeadToAi(lead.id);
+        await transferLeadToAi(lead.id, biz);
         return;
     }
     if (lead) {
-        lead.ai_enabled = 1;
+        leadIaLocal(lead, true, biz);
         try {
             await fetch(`/api/leads/${lead.id}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ai_enabled: true })
+                body: JSON.stringify({ ai_enabled: true, biz })
             });
         } catch (e) {
             console.error('Erro ao transferir para IA:', e);
@@ -2070,7 +2110,7 @@ function reapplyChatFilters() {
 function isLeadQuente(lead) {
     if (!lead || !lead.qualificado_em) return false;
     if (['col-agendado', 'col-ganho', 'col-perdido'].includes(lead.column || lead.column_id)) return false;
-    return !(lead.telefone && isArchivedChat(lead.telefone));
+    return !(lead.telefone && isArchivedChat(lead.telefone, waBizMaisRecente(lead.telefone)));
 }
 
 // Minúsculas e sem acento: "fabricio" acha "Fabrício", "conceicao" acha "Conceição".
@@ -2162,17 +2202,18 @@ function filterChatContacts(query) {
         const doServidor = (window._chatBuscaServidor && window._chatBuscaServidor.q === q) ? window._chatBuscaServidor.rows : [];
         doServidor.forEach(r => {
             const trecho = r.busca_trecho ? '🔎 ' + String(r.busca_trecho).replace(/\s+/g, ' ') : null;
-            const i = filtered.findIndex(c => isSamePhone(c.phone, r.phone));
+            const i = filtered.findIndex(c => isMesmaConversa(c, r.phone, r.biz));
             if (i >= 0) {
                 if (trecho && !normalizeChatSearch(filtered[i].message).includes(q)) filtered[i] = { ...filtered[i], message: trecho };
                 return;
             }
-            const naCaixa = baseDaCaixa.find(c => isSamePhone(c.phone, r.phone));
+            const naCaixa = baseDaCaixa.find(c => isMesmaConversa(c, r.phone, r.biz));
             if (naCaixa) { filtered.push(trecho ? { ...naCaixa, message: trecho } : naCaixa); return; }
-            if (allChatsList.some(c => isSamePhone(c.phone, r.phone))) return; // está noutra caixa (Humano/IA)
+            if (allChatsList.some(c => isMesmaConversa(c, r.phone, r.biz))) return; // está noutra caixa (Humano/IA)
             const lead = (typeof leads !== 'undefined' && Array.isArray(leads)) ? leads.find(l => isSamePhone(l.telefone, r.phone)) : null;
             filtered.push({
                 phone: r.phone,
+                biz: r.biz || '',
                 nome: (lead && lead.nome) || r.nome || '',
                 message: trecho || r.message || (r.last_interaction ? '' : 'Sem mensagens ainda'),
                 direction: r.direction || 'in',
@@ -2184,14 +2225,14 @@ function filterChatContacts(query) {
         });
     }
 
-    if (waNumeroFiltro) filtered = filtered.filter(chat => waIdDoNumeroDaConversa(chat.phone) === waNumeroFiltro);
+    if (waNumeroFiltro) filtered = filtered.filter(chat => waIdDoNumeroDaConversa(chat) === waNumeroFiltro);
 
     if (activeChatFilter === 'archived') {
-        filtered = filtered.filter(chat => isArchivedChat(chat.phone));
+        filtered = filtered.filter(chat => isArchivedChat(chat.phone, chat.biz));
     } else {
         // Conversa arquivada some de todos os outros filtros — só aparece
         // de novo entrando explicitamente em "Arquivadas".
-        filtered = filtered.filter(chat => !isArchivedChat(chat.phone));
+        filtered = filtered.filter(chat => !isArchivedChat(chat.phone, chat.biz));
 
         if (activeChatFilter === 'mine') {
             // Conversas cujo lead está atribuído a quem está logado agora —
@@ -2203,7 +2244,7 @@ function filterChatContacts(query) {
                 return !!lead && lead.owner_id === currentUser;
             });
         } else if (activeChatFilter === 'unread') {
-            filtered = filtered.filter(chat => Number(chat.unread_count || 0) > 0 || isMarkedUnreadChat(chat.phone));
+            filtered = filtered.filter(chat => Number(chat.unread_count || 0) > 0 || isMarkedUnreadChat(chat.phone, chat.biz));
         } else if (activeChatFilter === 'awaiting') {
             // O lead mandou a última mensagem e ninguém (atendente ou IA) respondeu
             // ainda — é o lead que está esperando resposta nossa. Mesmo critério da
@@ -2262,13 +2303,13 @@ function filterChatContacts(query) {
         } else if (activeChatFilter === 'groups') {
             filtered = filtered.filter(chat => isGroupChat(chat));
         } else if (activeChatFilter === 'drafts') {
-            filtered = filtered.filter(chat => !!getChatDraft(chat.phone));
+            filtered = filtered.filter(chat => !!getChatDraft(chat.phone, chat.biz));
         }
     }
 
     // Fixadas sempre no topo, dentro da ordenação por atividade recente que já vem da API.
     filtered = [...filtered].sort((a, b) => {
-        const pinnedDiff = (isPinnedChat(b.phone) ? 1 : 0) - (isPinnedChat(a.phone) ? 1 : 0);
+        const pinnedDiff = (isPinnedChat(b.phone, b.biz) ? 1 : 0) - (isPinnedChat(a.phone, a.biz) ? 1 : 0);
         return pinnedDiff;
     });
 
@@ -2281,7 +2322,7 @@ function filterChatContacts(query) {
 // APAGAR CONVERSA(S) DO WHATSAPP
 // ==========================================
 let chatSelectMode = false;
-let selectedChatPhones = new Set();
+let selectedChatPhones = new Set(); // chatKey() de cada conversa marcada
 
 function toggleChatSelectMode() {
     chatSelectMode = !chatSelectMode;
@@ -2303,8 +2344,8 @@ function toggleChatSelectMode() {
 }
 
 let ultimoChatClicado = null;
-function toggleChatSelection(phone, ev) {
-    const visiveis = (window._lastFilteredChats || []).map(c => c.phone);
+function toggleChatSelection(phone, ev) { // phone = chatKey da conversa
+    const visiveis = (window._lastFilteredChats || []).map(chatKeyDe);
     const de = ultimoChatClicado ? visiveis.indexOf(ultimoChatClicado) : -1;
     const ate = visiveis.indexOf(phone);
     if (ev && ev.shiftKey && de >= 0 && ate >= 0 && de !== ate) {
@@ -2326,7 +2367,7 @@ function toggleChatSelection(phone, ev) {
 function updateChatSelectionBar() {
     const n = selectedChatPhones.size;
     const visiveis = window._lastFilteredChats || [];
-    const todas = visiveis.length > 0 && visiveis.every(c => selectedChatPhones.has(c.phone));
+    const todas = visiveis.length > 0 && visiveis.every(c => selectedChatPhones.has(chatKeyDe(c)));
 
     const countEl = document.getElementById('chat-selection-count');
     if (countEl) countEl.textContent = n === 0 ? 'Selecionar todas' : `${n} selecionada${n > 1 ? 's' : ''}`;
@@ -2350,11 +2391,12 @@ async function ligarIaSelecionadas() {
     const phones = Array.from(selectedChatPhones);
     if (!phones.length) return;
     const lista = (typeof leads !== 'undefined' && Array.isArray(leads)) ? leads : [];
-    const alvo = [];
-    phones.forEach(p => {
+    const alvo = [], bizes = {};
+    phones.forEach(key => {
+        const { phone: p, biz } = chatKeyPartes(key);
         const canon = canonicalPhoneBR(p);
         const lead = lista.find(l => canonicalPhoneBR(l.telefone) === canon) || lista.find(l => isSamePhone(l.telefone, p));
-        if (lead && !alvo.includes(lead)) alvo.push(lead);
+        if (lead && !alvo.includes(lead)) { alvo.push(lead); bizes[lead.id] = biz; }
     });
     const semFicha = phones.length - alvo.length;
     if (!alvo.length) {
@@ -2372,7 +2414,7 @@ async function ligarIaSelecionadas() {
         const res = await fetch('/api/leads/handoff-ai-lote', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ lead_ids: alvo.map(l => l.id) })
+            body: JSON.stringify({ lead_ids: alvo.map(l => l.id), bizes })
         });
         const json = await res.json().catch(() => ({}));
         if (!res.ok || !json.success) throw new Error(json.error || 'falha');
@@ -2381,7 +2423,7 @@ async function ligarIaSelecionadas() {
         alvo.forEach(lead => {
             if (!(json.atualizados || []).includes(lead.id)) return;
             lead.owner_id = null;
-            lead.ai_enabled = 1;
+            if (!travadas.has(lead.id)) leadIaLocal(lead, true, bizes[lead.id]);
             lead.qualificado_em = null;
             if (!travadas.has(lead.id) && !['col-entrada', 'col-contatado', 'col-descoberta', 'col-orcado', 'col-negociando'].includes(lead.column_id || lead.column)) {
                 lead.column_id = 'col-contatado'; lead.column = 'col-contatado';
@@ -2415,7 +2457,7 @@ async function archiveSelectedConversations() {
     const phones = Array.from(selectedChatPhones);
     if (phones.length === 0) return;
     const arquivar = activeChatFilter !== 'archived';
-    const keys = phones.map(p => canonicalPhoneBR(p));
+    const keys = phones.map(k => { const c = chatKeyPartes(k); return chatSettingKey(c.phone, c.biz); });
 
     // Otimista: some da lista na hora; o servidor grava em seguida.
     keys.forEach(key => {
@@ -2483,13 +2525,14 @@ function limparQualificadoLocal(phones) {
     if (typeof renderHotLeadsBadge === 'function') renderHotLeadsBadge();
 }
 
-async function deleteConversation(phone, displayName) {
-    if (!await customConfirm(`Apagar toda a conversa com ${displayName}? Essa ação não pode ser desfeita.`, 'Apagar Conversa')) return;
+async function deleteConversation(phone, displayName, biz = '') {
+    const num = biz && waNumerosConv.numeros[biz];
+    if (!await customConfirm(`Apagar toda a conversa com ${displayName}${num ? ` no número ${num.rotulo}` : ''}? Essa ação não pode ser desfeita.`, 'Apagar Conversa')) return;
     try {
-        const res = await fetch(`/api/whatsapp/chat/${encodeURIComponent(phone)}`, { method: 'DELETE' });
+        const res = await fetch(`/api/whatsapp/chat/${encodeURIComponent(phone)}?biz=${encodeURIComponent(biz)}`, { method: 'DELETE' });
         if (!res.ok) throw new Error((await res.json()).error || 'Erro ao apagar conversa');
 
-        if (window.currentActiveChat && window.currentActiveChat.phone === phone) closeActiveChat();
+        if (isConversaAberta(phone, biz)) closeActiveChat();
         limparQualificadoLocal([phone]);
         if (typeof showToast === 'function') showToast('Conversa apagada.', 'success');
         await loadChats();
@@ -2508,12 +2551,12 @@ async function deleteSelectedConversations() {
         const res = await fetch('/api/whatsapp/chats', {
             method: 'DELETE',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ phones })
+            body: JSON.stringify({ conversas: phones.map(chatKeyPartes) })
         });
         if (!res.ok) throw new Error((await res.json()).error || 'Erro ao apagar conversas');
 
-        if (window.currentActiveChat && phones.includes(window.currentActiveChat.phone)) closeActiveChat();
-        limparQualificadoLocal(phones);
+        if (window.currentActiveChat && phones.some(k => { const c = chatKeyPartes(k); return isConversaAberta(c.phone, c.biz); })) closeActiveChat();
+        limparQualificadoLocal(phones.map(k => chatKeyPartes(k).phone));
         if (typeof showToast === 'function') showToast(`${phones.length} conversa(s) apagada(s).`, 'success');
 
         chatSelectMode = false;
@@ -2531,12 +2574,12 @@ async function deleteSelectedConversations() {
 
 function selectAllVisibleChats() {
     const visible = window._lastFilteredChats || [];
-    const allSelected = visible.length > 0 && visible.every(c => selectedChatPhones.has(c.phone));
+    const allSelected = visible.length > 0 && visible.every(c => selectedChatPhones.has(chatKeyDe(c)));
     if (allSelected) {
         // Já estavam todas selecionadas — clicar de novo desmarca todas (toggle).
-        visible.forEach(c => selectedChatPhones.delete(c.phone));
+        visible.forEach(c => selectedChatPhones.delete(chatKeyDe(c)));
     } else {
-        visible.forEach(c => selectedChatPhones.add(c.phone));
+        visible.forEach(c => selectedChatPhones.add(chatKeyDe(c)));
     }
     updateChatSelectionBar();
     reapplyChatFilters();
@@ -2547,17 +2590,17 @@ async function markSelectedConversationsRead() {
     if (phones.length === 0) return;
 
     try {
-        await Promise.all(phones.map(phone =>
+        await Promise.all(phones.map(chatKeyPartes).map(({ phone, biz }) =>
             fetch('/api/whatsapp/mark-read', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ phone })
-            }).then(() => setChatSetting(phone, 'marked_unread', false))
+                body: JSON.stringify({ phone, biz })
+            }).then(() => setChatSetting(phone, 'marked_unread', false, biz))
         ));
 
         if (typeof allChatsList !== 'undefined' && Array.isArray(allChatsList)) {
-            phones.forEach(phone => {
-                const found = allChatsList.find(c => isSamePhone(c.phone, phone));
+            phones.map(chatKeyPartes).forEach(({ phone, biz }) => {
+                const found = allChatsList.find(c => isMesmaConversa(c, phone, biz));
                 if (found) found.unread_count = 0;
             });
         }
@@ -2634,16 +2677,17 @@ function renderContactsList(chats) {
     // Desduplicar: agrupar chats com o mesmo número canônico, mantendo o mais recente
     const seen = new Map();
     chats.forEach(chat => {
-        const key = canonicalPhoneBR(chat.phone);
+        const canon = canonicalPhoneBR(chat.phone);
+        const key = chatKey(canon, chat.biz); // número da clínica diferente = conversa diferente
         if (!seen.has(key)) {
-            seen.set(key, { ...chat, phone: key || chat.phone });
+            seen.set(key, { ...chat, phone: canon || chat.phone });
         } else {
             // Mantém o que tiver last_interaction mais recente
             const existing = seen.get(key);
             const existingTs = existing.last_interaction || existing.timestamp || '';
             const newTs = chat.last_interaction || chat.timestamp || '';
             if (newTs > existingTs) {
-                seen.set(key, { ...chat, phone: key || chat.phone });
+                seen.set(key, { ...chat, phone: canon || chat.phone });
             } else {
                 existing.unread_count = (Number(existing.unread_count) || 0) + (Number(chat.unread_count) || 0);
             }
@@ -2652,7 +2696,7 @@ function renderContactsList(chats) {
     chats = Array.from(seen.values());
     chatListaUltima = chats;
     // A conversa aberta sempre entra no que é desenhado (o destaque não some).
-    const idxAtiva = window.currentActiveChat ? chats.findIndex(c => c.phone === window.currentActiveChat.phone) : -1;
+    const idxAtiva = window.currentActiveChat ? chats.findIndex(c => c.phone === window.currentActiveChat.phone && (c.biz || '') === (window.currentActiveChat.biz || '')) : -1;
     if (idxAtiva >= chatListaLimite) chatListaLimite = Math.ceil((idxAtiva + 1) / CHAT_LISTA_LOTE) * CHAT_LISTA_LOTE;
     chats = chats.slice(0, chatListaLimite);
 
@@ -2663,7 +2707,7 @@ function renderContactsList(chats) {
         // data em quase todos os filtros) — mesmo texto Hoje/Ontem/data do
         // divisor de dia dentro da conversa aberta.
 
-        const isActive = !!(window.currentActiveChat && window.currentActiveChat.phone === chat.phone);
+        const isActive = !!(window.currentActiveChat && window.currentActiveChat.phone === chat.phone && (window.currentActiveChat.biz || '') === (chat.biz || ''));
 
         const timeString = formatChatTime(chat.last_interaction);
         // Colapsa qualquer espaço/quebra de linha em um só — sem isso, um nome
@@ -2733,7 +2777,7 @@ function renderContactsList(chats) {
             }
 
             const windowBadgeHTML = whatsappWindowBadgeHTML(chat.last_inbound_at);
-            const numeroBadgeHTML = waNumeroBadgeHTML(chat.phone);
+            const numeroBadgeHTML = waNumeroBadgeHTML(chat);
             if (stateBadgeHTML || displayTagIds.length > 0 || isBlockedTag || ownerBadgeHTML || windowBadgeHTML || numeroBadgeHTML) {
                 leadTagsHTML = `<div class="chat-row__tags">` +
                     numeroBadgeHTML +
@@ -2761,20 +2805,20 @@ function renderContactsList(chats) {
         const avatarHTML = renderAvatarHTML(displayName, fotoPerfilUrl(chat.phone), null, 49);
 
         const unreadCount = Number(chat.unread_count || 0);
-        const markedUnread = isMarkedUnreadChat(chat.phone);
+        const markedUnread = isMarkedUnreadChat(chat.phone, chat.biz);
         const hasUnread = unreadCount > 0 || markedUnread;
         const unreadBadgeHTML = unreadCount > 0
             ? `<span class="chat-row__unread" title="${unreadCount} mensagem(ns) não lida(s)">${unreadCount > 999 ? '999+' : unreadCount}</span>`
             : (markedUnread ? `<span class="chat-row__unread-dot" title="Marcada como não lida"></span>` : '');
 
-        const pinnedHTML = isPinnedChat(chat.phone)
+        const pinnedHTML = isPinnedChat(chat.phone, chat.biz)
             ? `<i class="fa-solid fa-thumbtack chat-row__pin" title="Conversa fixada"></i>`
             : '';
 
-        const isSelected = chatSelectMode && selectedChatPhones.has(chat.phone);
+        const isSelected = chatSelectMode && selectedChatPhones.has(chatKeyDe(chat));
         const rowClickHandler = chatSelectMode
-            ? `toggleChatSelection('${chat.phone}', event)`
-            : `openChat('${chat.phone}', '${displayName.replace(/'/g, "\\'")}')`;
+            ? `toggleChatSelection('${chatKeyDe(chat)}', event)`
+            : `openChat('${chat.phone}', '${displayName.replace(/'/g, "\\'")}', false, '${chat.biz || ''}')`;
         const checkboxHTML = chatSelectMode
             ? `<i class="fa-solid ${isSelected ? 'fa-circle-check' : 'fa-circle'}" style="font-size: 1.2rem; color: ${isSelected ? 'var(--accent-primary)' : 'var(--text-muted)'}; flex-shrink: 0;"></i>`
             : '';
@@ -2790,10 +2834,10 @@ function renderContactsList(chats) {
             : '';
         // Botão único (seta pra baixo) que aparece no hover e abre o menu de opções — estilo WhatsApp
         const menuBtnHTML = !chatSelectMode
-            ? `<button type="button" onclick="event.stopPropagation(); showChatContextMenu(event, '${chat.phone}', '${displayName.replace(/'/g, "\\'")}')" title="Opções da conversa" class="chat-row-menu-btn"><i class="fa-solid fa-chevron-down"></i></button>`
+            ? `<button type="button" onclick="event.stopPropagation(); showChatContextMenu(event, '${chat.phone}', '${displayName.replace(/'/g, "\\'")}', '${chat.biz || ''}')" title="Opções da conversa" class="chat-row-menu-btn"><i class="fa-solid fa-chevron-down"></i></button>`
             : '';
 
-        const draftText = getChatDraft(chat.phone);
+        const draftText = getChatDraft(chat.phone, chat.biz);
         const previewLineHTML = draftText
             ? `<span class="chat-row__draft">Rascunho:</span><span>${escapeHtml(draftText)}</span>`
             : `${statusIcon}<span>${preview}</span>`;
@@ -2802,10 +2846,10 @@ function renderContactsList(chats) {
         if (isActive) rowClasses.push('is-active');
         if (isSelected) rowClasses.push('is-selected');
         if (hasUnread) rowClasses.push('has-unread');
-        if (isArchivedChat(chat.phone)) rowClasses.push('is-archived');
+        if (isArchivedChat(chat.phone, chat.biz)) rowClasses.push('is-archived');
 
         html += `
-            <div class="${rowClasses.join(' ')}" title="+${chat.phone}" oncontextmenu="showChatContextMenu(event, '${chat.phone}', '${displayName.replace(/'/g, "\\'")}')" onclick="${rowClickHandler}">
+            <div class="${rowClasses.join(' ')}" title="+${chat.phone}" oncontextmenu="showChatContextMenu(event, '${chat.phone}', '${displayName.replace(/'/g, "\\'")}', '${chat.biz || ''}')" onclick="${rowClickHandler}">
                 ${checkboxHTML}
                 ${avatarHTML}
                 <div class="chat-row__body">
@@ -3014,31 +3058,30 @@ function hideChatNotificationDot() {
 // refazer a consulta cara `/api/whatsapp/chats`. Move a conversa pro topo,
 // atualiza a prévia e incrementa não-lidas; se for um número novo, cria a linha.
 // A reconciliação com o servidor acontece no poll de 90s (que bate no cache).
-function patchChatListFromSSE({ phone, preview, ts, leadId }) {
+function patchChatListFromSSE({ phone, preview, ts, leadId, biz = '', dir = 'in' }) {
     if (!phone || !Array.isArray(allChatsList)) return;
-    const isOpen = window.currentActiveChat && typeof isSamePhone === 'function'
-        && isSamePhone(window.currentActiveChat.phone, phone);
+    const isOpen = isConversaAberta(phone, biz);
+    const entrou = dir !== 'out'; // 'out' = a equipe respondeu pelo celular
     let nome = null;
     if (leadId && typeof leads !== 'undefined' && Array.isArray(leads)) {
         const l = leads.find(x => x.id === leadId) || leads.find(x => isSamePhone(x.telefone, phone));
         if (l && l.nome) nome = l.nome;
     }
-    const idx = allChatsList.findIndex(c => typeof isSamePhone === 'function' ? isSamePhone(c.phone, phone) : c.phone === phone);
+    const idx = allChatsList.findIndex(c => isMesmaConversa(c, phone, biz));
     let entry;
     if (idx >= 0) {
         entry = allChatsList.splice(idx, 1)[0];
         entry.message = preview != null ? preview : entry.message;
-        entry.direction = 'in';
-        entry.last_direction = 'in';
+        entry.direction = entry.last_direction = entrou ? 'in' : 'out';
         entry.last_interaction = ts || entry.last_interaction;
         entry.last_timestamp = ts || entry.last_timestamp;
-        entry.last_inbound_at = ts || entry.last_inbound_at;
-        if (!isOpen) entry.unread_count = Number(entry.unread_count || 0) + 1;
+        if (entrou) entry.last_inbound_at = ts || entry.last_inbound_at;
+        if (!isOpen && entrou) entry.unread_count = Number(entry.unread_count || 0) + 1;
         if (nome) entry.nome = nome;
     } else {
-        entry = { phone, message: preview || '', direction: 'in', last_direction: 'in',
-                  last_interaction: ts || '', last_timestamp: ts || '', last_inbound_at: ts || '', status: 'received',
-                  unread_count: isOpen ? 0 : 1, nome: nome || undefined };
+        entry = { phone, biz, message: preview || '', direction: entrou ? 'in' : 'out', last_direction: entrou ? 'in' : 'out',
+                  last_interaction: ts || '', last_timestamp: ts || '', last_inbound_at: entrou ? ts || '' : '', status: entrou ? 'received' : 'sent',
+                  unread_count: isOpen || !entrou ? 0 : 1, nome: nome || undefined };
     }
     allChatsList.unshift(entry);
     hasLoadedChatsOnce = true;
@@ -3052,13 +3095,14 @@ if (typeof window !== 'undefined') window.patchChatListFromSSE = patchChatListFr
 // A conversa aberta é lida direto do banco (a cada 6s); a lateral vem do cache
 // e pode estar atrás. Se a aberta tem mensagem mais nova, corrige a linha dela.
 function syncSidebarWithOpenChat(phone, lastMsg) {
+    const biz = (window.currentActiveChat && window.currentActiveChat.biz) || '';
     if (!lastMsg || !Array.isArray(allChatsList) || !hasLoadedChatsOnce) return;
     const ts = String(lastMsg.timestamp || '');
     if (!ts) return;
-    const idx = allChatsList.findIndex(c => isSamePhone(c.phone, phone));
+    const idx = allChatsList.findIndex(c => isMesmaConversa(c, phone, biz));
     const atual = idx >= 0 ? allChatsList[idx] : null;
     if (atual && String(atual.last_interaction || atual.timestamp || '') >= ts) return;
-    const entry = atual ? allChatsList.splice(idx, 1)[0] : { phone };
+    const entry = atual ? allChatsList.splice(idx, 1)[0] : { phone, biz };
     entry.message = lastMsg.message;
     entry.direction = lastMsg.direction;
     entry.last_direction = lastMsg.direction;
@@ -3457,7 +3501,7 @@ function renderLeadInfoPanel(lead, phone, lastInteraction) {
     const aiToggle = document.getElementById('chat-ai-toggle');
     const aiToggleLabel = document.getElementById('chat-ai-toggle-label');
     if (aiToggle) {
-        const aiEnabled = lead ? Number(lead.ai_enabled) !== 0 : false;
+        const aiEnabled = leadIaLigada(lead);
         aiToggle.checked = aiEnabled;
         aiToggle.disabled = !lead;
         if (aiToggleLabel) {
@@ -3798,7 +3842,12 @@ async function transferLeadTo(leadId, toUsername) {
 }
 
 let _devolvendoParaIa = null;
-async function transferLeadToAi(leadId) {
+async function transferLeadToAi(leadId, biz) {
+    // Do menu, sem número: a conversa aberta.
+    if (biz === undefined) {
+        const l = (typeof leads !== 'undefined' ? leads : []).find(x => x.id === leadId);
+        if (l && window.currentActiveChat && isSamePhone(l.telefone, window.currentActiveChat.phone)) biz = window.currentActiveChat.biz || '';
+    }
     const popup = document.getElementById('transfer-menu-popup');
     if (popup) popup.style.display = 'none';
     // A IA lê a conversa e "digita" antes de responder: pode levar mais de um
@@ -3809,14 +3858,14 @@ async function transferLeadToAi(leadId) {
     }
     _devolvendoParaIa = leadId;
     if (typeof showToast === 'function') showToast('Passando a conversa pra IA… ela lê a conversa e responde em instantes.', 'info');
-    try { await transferLeadToAiAgora(leadId); } finally { _devolvendoParaIa = null; }
+    try { await transferLeadToAiAgora(leadId, biz); } finally { _devolvendoParaIa = null; }
 }
 if (typeof window !== 'undefined') window.transferLeadToAi = transferLeadToAi;
 
-async function transferLeadToAiAgora(leadId) {
+async function transferLeadToAiAgora(leadId, biz) {
 
     try {
-        const res = await fetch(`/api/leads/${leadId}/handoff-ai`, { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+        const res = await fetch(`/api/leads/${leadId}/handoff-ai`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ biz }) });
         const json = await res.json().catch(() => ({}));
 
         if (!res.ok || !json.success) {
@@ -3837,7 +3886,7 @@ async function transferLeadToAiAgora(leadId) {
                 // pra decidir "IA Ativa" x "Humano" — sem isso o botão do topo
                 // continuava em "Humano" depois de transferir.
                 lead.owner_id = null;
-                lead.ai_enabled = 1;
+                if (!json.warning) leadIaLocal(lead, true, biz);
                 lead.qualificado_em = null;
                 if (json.column_id) { lead.column_id = json.column_id; lead.column = json.column_id; }
                 if (typeof lead.tags === 'string') lead.tags = lead.tags.split(',').map(s => s.trim()).filter(t => t && t !== 'ia-qualificado').join(',');
@@ -3938,7 +3987,7 @@ function toggleChatToolsMenu(e) {
     const lead = (typeof findLeadFromActiveChat === 'function') ? findLeadFromActiveChat() : null;
     const isAdmin = typeof loggedUser !== 'undefined' && loggedUser && (loggedUser.role === 'admin' || loggedUser.username === 'admin');
     const panelHidden = !isLeadPanelOpen();
-    const aiOn = lead && Number(lead.ai_enabled) === 1;
+    const aiOn = leadIaLigada(lead);
 
     const item = (icon, label, handler, opts = {}) => `
         <div role="button" tabindex="0" data-act="${handler}"
@@ -5939,6 +5988,7 @@ async function sendCustomChatMessage(msgText, filename = '', caption = '', isVoi
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 to: window.currentActiveChat.phone,
+                biz: window.currentActiveChat.biz || '',
                 message: msgText,
                 filename: filename,
                 caption: caption,
@@ -6214,7 +6264,7 @@ async function loadOlderChatMessages() {
     if (msgsContainer) msgsContainer.prepend(spinner);
 
     try {
-        const res = await fetch(`/api/whatsapp/chat/${phone}?limit=${WA_CHAT_PAGE_SIZE}&before=${encodeURIComponent(before)}`);
+        const res = await fetch(`/api/whatsapp/chat/${phone}?limit=${WA_CHAT_PAGE_SIZE}&biz=${encodeURIComponent(window.currentActiveChat.biz || '')}&before=${encodeURIComponent(before)}`);
         const json = await res.json();
         if (openSeq !== chatOpenSeq) return; // trocou de conversa enquanto carregava
         if (json.success && Array.isArray(json.data)) {
@@ -6248,29 +6298,33 @@ async function loadOlderChatMessages() {
     }
 }
 
-async function openChat(phone, name, silent = false) {
+async function openChat(phone, name, silent = false, biz) {
     // Aberta a partir de uma pesquisa: entra nas "Pesquisas recentes".
     if (!silent) {
         const busca = document.getElementById('chat-search-input');
         if (busca && busca.value.trim()) buscaRecentesGuardar(phone, name);
     }
     // Trocou de conversa com a prévia de anexos aberta: descarta, pra nada ir pro paciente errado.
-    if (previaAnexosAberta() && anexosTelefone && anexosTelefone !== phone) fecharPreviaAnexos();
+    if (previaAnexosAberta() && anexosTelefone && (anexosTelefone !== phone || (!silent && window.currentActiveChat && biz !== undefined && (window.currentActiveChat.biz || '') !== biz))) fecharPreviaAnexos();
     // Normaliza o número: remove não-dígitos e adiciona 55 se não tiver
     let normalizedPhone = String(phone).replace(/\D/g, '');
     if (normalizedPhone.length >= 10 && !normalizedPhone.startsWith('55')) {
         normalizedPhone = '55' + normalizedPhone;
     }
     phone = normalizedPhone;
+    // Sem o número da clínica: atualização fica na conversa aberta; abertura vai pra mais recente.
+    if (biz === undefined || biz === null) {
+        biz = silent && window.currentActiveChat ? window.currentActiveChat.biz || '' : waBizMaisRecente(phone);
+    }
 
     // Atualização silenciosa (poll, SSE, fim de um envio) de uma conversa que já
     // não é a aberta: ignora. Antes ela redefinia currentActiveChat e "reabria" a
     // conversa anterior — ex.: enviar na A, trocar pra B antes do envio terminar.
-    if (silent && !(window.currentActiveChat && isSamePhone(window.currentActiveChat.phone, phone))) return;
+    if (silent && !isConversaAberta(phone, biz)) return;
     if (!silent) chatOpenSeq++;
     const openSeq = chatOpenSeq;
 
-    window.currentActiveChat = { phone, name };
+    window.currentActiveChat = { phone, name, biz };
     // Programadas: na abertura e, durante o polling, no máximo 1x por minuto
     // (a IA pode programar um retorno com a conversa aberta).
     if (!silent || schedLastLoad.phone !== phone || Date.now() - schedLastLoad.at > 60000) loadScheduledMsgs(phone);
@@ -6279,13 +6333,13 @@ async function openChat(phone, name, silent = false) {
         cancelReplyTo();
         window.lastRenderedMessagesSignature = null; // força reconstrução completa numa abertura de verdade
         // Abrir a conversa de verdade limpa a marcação manual de "não lida".
-        if (typeof isMarkedUnreadChat === 'function' && isMarkedUnreadChat(phone)) {
-            setChatSetting(phone, 'marked_unread', false);
+        if (typeof isMarkedUnreadChat === 'function' && isMarkedUnreadChat(phone, biz)) {
+            setChatSetting(phone, 'marked_unread', false, biz);
         }
         // Restaura o rascunho salvo dessa conversa apenas na abertura inicial/manual
         const draftInput = document.getElementById('chat-input-text');
         if (draftInput) {
-            draftInput.value = getChatDraft(phone);
+            draftInput.value = getChatDraft(phone, biz);
             if (typeof autoExpandChatInput === 'function') autoExpandChatInput(draftInput);
         }
     }
@@ -6310,7 +6364,7 @@ async function openChat(phone, name, silent = false) {
     const phoneNumEl = document.getElementById('chat-active-phone-number');
     if (phoneNumEl) phoneNumEl.textContent = "+" + phone;
     else document.getElementById('chat-active-phone').textContent = "+" + phone;
-    waAtualizarNumeroDoChat(phone);
+    waAtualizarNumeroDoChat(biz);
     renderChatActiveHeaderAiStatus(phone);
 
     const targetChat = (typeof allChatsList !== 'undefined' && Array.isArray(allChatsList))
@@ -6326,11 +6380,11 @@ async function openChat(phone, name, silent = false) {
     fetch('/api/whatsapp/mark-read', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone })
+        body: JSON.stringify({ phone, biz })
     }).then(() => {
         if (typeof dismissReplyNotif === 'function') dismissReplyNotif(phone);
         if (typeof allChatsList !== 'undefined' && Array.isArray(allChatsList)) {
-            const found = allChatsList.find(c => isSamePhone(c.phone, phone));
+            const found = allChatsList.find(c => isMesmaConversa(c, phone, biz));
             if (found && Number(found.unread_count || 0) !== 0) {
                 found.unread_count = 0;
                 // Sem isso, a bolinha de não lidas só sumia da lista no próximo
@@ -6404,7 +6458,7 @@ async function openChat(phone, name, silent = false) {
     if(!silent) document.getElementById('chat-active-messages').innerHTML = '<div style="text-align: center; padding: 2rem; color: var(--text-muted);"><span class="amicro-loader"><span></span><span></span><span></span></span> Carregando mensagens...</div>';
     
     try {
-        const res = await fetch(`/api/whatsapp/chat/${phone}?limit=${WA_CHAT_PAGE_SIZE}`);
+        const res = await fetch(`/api/whatsapp/chat/${phone}?limit=${WA_CHAT_PAGE_SIZE}&biz=${encodeURIComponent(biz)}`);
         const json = await res.json();
         // Resposta de uma conversa que o atendente já trocou (ou fechou): descarta.
         if (openSeq !== chatOpenSeq) return;
@@ -6534,7 +6588,7 @@ function renderIaIndicador(phone) {
     const ult = msgs[msgs.length - 1];
     const lead = (typeof leads !== 'undefined' && Array.isArray(leads)) ? leads.find(l => isSamePhone(l.telefone, phone)) : null;
     const ultMs = ult ? Date.parse(String(ult.timestamp).replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(String(ult.timestamp)) ? '' : 'Z')) : 0;
-    const esperandoIa = ult && ult.direction === 'in' && lead && Number(lead.ai_enabled) === 1 && (Date.now() - ultMs) < 2 * 60 * 1000;
+    const esperandoIa = ult && ult.direction === 'in' && leadIaLigada(lead) && (Date.now() - ultMs) < 2 * 60 * 1000;
     if (estado || esperandoIa) {
         iaIndicadorTimer = setTimeout(() => {
             if (window.currentActiveChat && isSamePhone(window.currentActiveChat.phone, phone) && !document.hidden) {
@@ -6825,6 +6879,7 @@ async function sendTemplateMessage() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 to: window.currentActiveChat.phone,
+                biz: window.currentActiveChat.biz || '',
                 isTemplate: true,
                 templateName: templateName,
                 languageCode: languageCode,
@@ -6837,7 +6892,11 @@ async function sendTemplateMessage() {
 
         if (json.success) {
             if (modal) modal.classList.remove('active');
-            openChat(window.currentActiveChat.phone, window.currentActiveChat.name, true);
+            // Os modelos são da conta do número principal: de outro número, o envio cai na conversa do principal.
+            if (json.biz !== undefined && json.biz !== (window.currentActiveChat.biz || '')) {
+                showToast('O modelo saiu pelo número principal. Abri a conversa dele.', 'info');
+                openChat(window.currentActiveChat.phone, window.currentActiveChat.name, false, json.biz);
+            } else openChat(window.currentActiveChat.phone, window.currentActiveChat.name, true);
         } else {
             alert('Erro ao enviar template: ' + (json.error || 'Desconhecido'));
         }
@@ -6892,7 +6951,7 @@ async function sendActiveChatMessage() {
     
     input.value = '';
     input.style.height = '44px';
-    clearChatDraft(window.currentActiveChat.phone);
+    clearChatDraft(window.currentActiveChat.phone, window.currentActiveChat.biz);
     if (typeof allChatsList !== 'undefined' && Array.isArray(allChatsList)) {
         filterChatContacts(document.getElementById('chat-search-input') ? document.getElementById('chat-search-input').value : '');
     }
@@ -6927,7 +6986,7 @@ async function sendActiveChatMessage() {
         let lead = leads.find(l => isSamePhone(l.telefone, phone));
 
         if (lead) {
-            lead.ai_enabled = 0;
+            leadIaLocal(lead, false, window.currentActiveChat.biz);
             renderChatActiveHeaderAiStatus(phone);
             if (!lead.column || lead.column === 'col-entrada') {
                 lead.column = 'col-contatado';
@@ -6962,6 +7021,7 @@ async function sendActiveChatMessage() {
     }
 
     const targetPhone = window.currentActiveChat.phone;
+    const targetBiz = window.currentActiveChat.biz || '';
     try {
         const quotedId = window.pendingReplyTo ? window.pendingReplyTo.id : undefined;
         cancelReplyTo();
@@ -6969,7 +7029,7 @@ async function sendActiveChatMessage() {
         const doSend = (force) => fetch('/api/whatsapp/send', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ to: targetPhone, message: msg, isTemplate: false, quoted_id: quotedId, force })
+            body: JSON.stringify({ to: targetPhone, biz: targetBiz, message: msg, isTemplate: false, quoted_id: quotedId, force })
         });
 
         let res = await doSend(false);
@@ -7816,6 +7876,7 @@ async function saveScheduledMsg() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 phone: chat.phone,
+                biz: chat.biz || '',
                 texto,
                 send_at: new Date(quando).toISOString(),
                 template_name: document.getElementById('sched-template').value,
@@ -8014,7 +8075,7 @@ async function sendPixCharge() {
         const res = await fetch('/api/whatsapp/send-pix', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ to: window.currentActiveChat.phone, valor: v, item: document.getElementById('pixm-item').value.trim() })
+            body: JSON.stringify({ to: window.currentActiveChat.phone, biz: window.currentActiveChat.biz || '', valor: v, item: document.getElementById('pixm-item').value.trim() })
         });
         const j = await res.json();
         if (!res.ok || !j.success) throw new Error(j.error || 'Não consegui enviar o Pix.');
@@ -8189,7 +8250,7 @@ async function waCarregarNumerosConversas(forcar = false) {
             waRenderFiltroNumeros();
             reapplyChatFilters();
         }
-        if (window.currentActiveChat && window.currentActiveChat.phone) waAtualizarNumeroDoChat(window.currentActiveChat.phone);
+        if (window.currentActiveChat && window.currentActiveChat.phone) waAtualizarNumeroDoChat(window.currentActiveChat.biz);
     } catch (e) { /* etiqueta é só informativa */ }
     finally { waNumerosConv.carregando = false; }
 }
@@ -8211,15 +8272,15 @@ function waFiltrarNumero(id) {
     waRenderFiltroNumeros();
     reapplyChatFilters();
 }
-// Conversa sem marca é do número principal.
-function waIdDoNumeroDaConversa(phone) {
-    const n = waNumeroDaConversa(phone);
-    const achado = Object.entries(waNumerosConv.numeros).find(([, v]) => n ? v === n : v.padrao);
-    return achado ? achado[0] : '';
+function waIdDoNumeroDaConversa(chat) {
+    if (chat.biz) return chat.biz;
+    const padrao = Object.entries(waNumerosConv.numeros).find(([, v]) => v.padrao);
+    return padrao ? padrao[0] : '';
 }
-function waNumeroDaConversa(phone) {
+// Número da última mensagem do contato, pra quem não está na lista ('' = principal).
+function waNumeroMarcado(phone) {
     const d = String(phone || '').replace(/\D/g, '');
-    if (!d) return null;
+    if (!d) return '';
     let id = waNumerosConv.mapa[d];
     if (!id && d.startsWith('55')) {
         // com/sem o 9º dígito
@@ -8227,17 +8288,17 @@ function waNumeroDaConversa(phone) {
         const com9 = d.length === 12 ? d.slice(0, 4) + '9' + d.slice(4) : null;
         id = (sem9 && waNumerosConv.mapa[sem9]) || (com9 && waNumerosConv.mapa[com9]) || null;
     }
-    return id ? waNumerosConv.numeros[id] || null : null;
+    return id || '';
 }
-function waNumeroBadgeHTML(phone) {
-    const n = waNumeroDaConversa(phone);
+function waNumeroBadgeHTML(chat) {
+    const n = chat.biz ? waNumerosConv.numeros[chat.biz] : null;
     if (!n) return '';
     return `<span class="chat-chip wa-numero-chip" title="Conversa no número ${escapeHtml(n.display_phone || '')}"><i class="fa-solid fa-mobile-screen"></i> ${escapeHtml(n.rotulo)}</span>`;
 }
-function waAtualizarNumeroDoChat(phone) {
+function waAtualizarNumeroDoChat(biz) {
     const el = document.getElementById('chat-active-numero');
     if (!el) return;
-    const n = waNumeroDaConversa(phone);
+    const n = biz ? waNumerosConv.numeros[biz] : null;
     if (!n) { el.style.display = 'none'; el.textContent = ''; return; }
     el.style.display = '';
     el.innerHTML = `<i class="fa-solid fa-mobile-screen"></i> pelo número ${escapeHtml(n.rotulo)}`;
@@ -8279,7 +8340,11 @@ function waNumeroCartaoHTML(n) {
     if (n.padrao) tags.push('<span class="wa-numeros__tag">Principal</span>');
     if (Number(n.coexistencia) === 1 || m.is_on_biz_app) tags.push('<span class="wa-numeros__tag wa-numeros__tag--cel">Também no celular</span>');
     tags.push(desconectado ? '<span class="wa-numeros__tag wa-numeros__tag--erro">Desconectado</span>' : '<span class="wa-numeros__tag wa-numeros__tag--ok">Conectado</span>');
-    const quemResponde = n.padrao ? 'A Nati e a equipe respondem.' : 'Só a equipe responde. A Nati e as mensagens automáticas ficam desligadas aqui.';
+    const natiAqui = Number(n.nati) === 1;
+    const quemResponde = n.padrao ? 'A Nati e a equipe respondem.'
+        : natiAqui ? 'A Nati responde os leads novos; quem já era atendido fica com a equipe. Se alguém da equipe responder, ela sai da conversa. Follow-up e fluxos automáticos ficam desligados aqui.'
+        : 'Só a equipe responde. A Nati e as mensagens automáticas ficam desligadas aqui.';
+    const podeMudarNati = !n.padrao && waNumerosCfg && waNumerosCfg.podeConectar;
     const sync = n.sync_estado && WA_SYNC_TEXTO[n.sync_estado]
         ? `<div class="wa-numeros__sync">${WA_SYNC_TEXTO[n.sync_estado]}${n.sync_estado === 'historico_recebendo' && n.historico_progresso != null ? ` (${n.historico_progresso}%)` : ''}${n.sync_erro ? `<br><small>${escapeHtml(n.sync_erro)}</small>` : ''}${n.sync_estado === 'erro_sync' && waNumerosCfg && waNumerosCfg.podeConectar ? ` <button type="button" class="wa-numeros__link" onclick="waPedirHistorico('${n.phone_number_id}')">Tentar de novo</button>` : ''}</div>`
         : '';
@@ -8292,7 +8357,7 @@ function waNumeroCartaoHTML(n) {
             </div>
             <div class="wa-numeros__tags">${tags.join('')}</div>
         </div>
-        <div class="wa-numeros__nome-verif">${quemResponde}</div>
+        <div class="wa-numeros__nome-verif">${quemResponde}${podeMudarNati ? ` <button type="button" class="wa-numeros__link" onclick="waLigarNati('${id}', ${!natiAqui})">${natiAqui ? 'Desligar a Nati aqui' : 'Ligar a Nati aqui'}</button>` : ''}</div>
         ${waNumerosCfg && waNumerosCfg.podeConectar ? `<div class="wa-numeros__apelido">
             <input type="text" id="wa-num-nome-${id}" maxlength="40" placeholder="Apelido no CRM (ex.: Recepção)" value="${escapeHtml(n.nome || '')}">
             <button type="button" onclick="waSalvarApelido('${id}')">Salvar</button>
@@ -8307,6 +8372,21 @@ async function waSalvarApelido(id) {
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'erro');
         if (typeof showToast === 'function') showToast('Apelido salvo.', 'success');
         waCarregarNumerosConversas(true);
+    } catch (e) { if (typeof showToast === 'function') showToast(e.message || 'Não deu para salvar.', 'danger'); }
+}
+async function waLigarNati(id, ligar) {
+    const n = ((waNumerosCfg && waNumerosCfg.numeros) || []).find(x => x.phone_number_id === id) || {};
+    if (ligar) {
+        const semHistorico = n.sync_estado !== 'historico_completo';
+        const ok = await customConfirm('A Nati vai responder quem escrever para esse número. Ela não entra em conversa que a equipe já atende pelo celular.'
+            + (semHistorico ? ' Atenção: o histórico do celular ainda não chegou inteiro, então ela pode se apresentar a quem a equipe já conhece.' : ''), 'Ligar a Nati nesse número');
+        if (!ok) return;
+    }
+    try {
+        const r = await fetch('/api/whatsapp/numeros/' + encodeURIComponent(id), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nati: ligar }) });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'erro');
+        if (typeof showToast === 'function') showToast(ligar ? 'Nati ligada nesse número.' : 'Nati desligada nesse número.', 'success');
+        waCarregarNumeros();
     } catch (e) { if (typeof showToast === 'function') showToast(e.message || 'Não deu para salvar.', 'danger'); }
 }
 async function waPedirHistorico(id) {
@@ -8627,7 +8707,7 @@ async function sendEnquete() {
         const res = await fetch('/api/whatsapp/send-enquete', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ to: window.currentActiveChat.phone, pergunta, opcoes })
+            body: JSON.stringify({ to: window.currentActiveChat.phone, biz: window.currentActiveChat.biz || '', pergunta, opcoes })
         });
         const j = await res.json();
         if (!res.ok || !j.success) throw new Error(j.error || 'Não consegui enviar a enquete.');
@@ -8697,6 +8777,7 @@ async function sendEvento() {
     if (!window.currentActiveChat) return;
     const corpo = {
         to: window.currentActiveChat.phone,
+                biz: window.currentActiveChat.biz || '',
         titulo: document.getElementById('evt-titulo').value.trim(),
         data: document.getElementById('evt-data').value,
         hora: document.getElementById('evt-hora').value,
