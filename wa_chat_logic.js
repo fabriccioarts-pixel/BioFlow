@@ -1754,8 +1754,9 @@ function isGroupChat(chat) {
 function isChatHandledByAI(chat) {
     if (!chat) return false;
     if (isGroupChat(chat)) return false;
-    // Número da equipe (celular em coexistência): a Nati não responde nele.
-    if (waNumeroDaConversa(chat.phone)) return false;
+    // Número onde a Nati não está liberada: é da equipe.
+    const numeroDela = waNumeroDaConversa(chat.phone);
+    if (numeroDela && !numeroDela.nati) return false;
 
     let lead = null;
     if (typeof leads !== 'undefined' && Array.isArray(leads)) {
@@ -8279,7 +8280,11 @@ function waNumeroCartaoHTML(n) {
     if (n.padrao) tags.push('<span class="wa-numeros__tag">Principal</span>');
     if (Number(n.coexistencia) === 1 || m.is_on_biz_app) tags.push('<span class="wa-numeros__tag wa-numeros__tag--cel">Também no celular</span>');
     tags.push(desconectado ? '<span class="wa-numeros__tag wa-numeros__tag--erro">Desconectado</span>' : '<span class="wa-numeros__tag wa-numeros__tag--ok">Conectado</span>');
-    const quemResponde = n.padrao ? 'A Nati e a equipe respondem.' : 'Só a equipe responde. A Nati e as mensagens automáticas ficam desligadas aqui.';
+    const natiAqui = Number(n.nati) === 1;
+    const quemResponde = n.padrao ? 'A Nati e a equipe respondem.'
+        : natiAqui ? 'A Nati e a equipe respondem. Se alguém responder pelo celular, ela sai da conversa. Follow-up e fluxos automáticos ficam desligados aqui.'
+        : 'Só a equipe responde. A Nati e as mensagens automáticas ficam desligadas aqui.';
+    const podeMudarNati = !n.padrao && waNumerosCfg && waNumerosCfg.podeConectar;
     const sync = n.sync_estado && WA_SYNC_TEXTO[n.sync_estado]
         ? `<div class="wa-numeros__sync">${WA_SYNC_TEXTO[n.sync_estado]}${n.sync_estado === 'historico_recebendo' && n.historico_progresso != null ? ` (${n.historico_progresso}%)` : ''}${n.sync_erro ? `<br><small>${escapeHtml(n.sync_erro)}</small>` : ''}${n.sync_estado === 'erro_sync' && waNumerosCfg && waNumerosCfg.podeConectar ? ` <button type="button" class="wa-numeros__link" onclick="waPedirHistorico('${n.phone_number_id}')">Tentar de novo</button>` : ''}</div>`
         : '';
@@ -8292,7 +8297,7 @@ function waNumeroCartaoHTML(n) {
             </div>
             <div class="wa-numeros__tags">${tags.join('')}</div>
         </div>
-        <div class="wa-numeros__nome-verif">${quemResponde}</div>
+        <div class="wa-numeros__nome-verif">${quemResponde}${podeMudarNati ? ` <button type="button" class="wa-numeros__link" onclick="waLigarNati('${id}', ${!natiAqui})">${natiAqui ? 'Desligar a Nati aqui' : 'Ligar a Nati aqui'}</button>` : ''}</div>
         ${waNumerosCfg && waNumerosCfg.podeConectar ? `<div class="wa-numeros__apelido">
             <input type="text" id="wa-num-nome-${id}" maxlength="40" placeholder="Apelido no CRM (ex.: Recepção)" value="${escapeHtml(n.nome || '')}">
             <button type="button" onclick="waSalvarApelido('${id}')">Salvar</button>
@@ -8307,6 +8312,21 @@ async function waSalvarApelido(id) {
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'erro');
         if (typeof showToast === 'function') showToast('Apelido salvo.', 'success');
         waCarregarNumerosConversas(true);
+    } catch (e) { if (typeof showToast === 'function') showToast(e.message || 'Não deu para salvar.', 'danger'); }
+}
+async function waLigarNati(id, ligar) {
+    const n = ((waNumerosCfg && waNumerosCfg.numeros) || []).find(x => x.phone_number_id === id) || {};
+    if (ligar) {
+        const semHistorico = n.sync_estado !== 'historico_completo';
+        const ok = await customConfirm('A Nati vai responder quem escrever para esse número. Ela não entra em conversa que a equipe já atende pelo celular.'
+            + (semHistorico ? ' Atenção: o histórico do celular ainda não chegou inteiro, então ela pode se apresentar a quem a equipe já conhece.' : ''), 'Ligar a Nati nesse número');
+        if (!ok) return;
+    }
+    try {
+        const r = await fetch('/api/whatsapp/numeros/' + encodeURIComponent(id), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nati: ligar }) });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'erro');
+        if (typeof showToast === 'function') showToast(ligar ? 'Nati ligada nesse número.' : 'Nati desligada nesse número.', 'success');
+        waCarregarNumeros();
     } catch (e) { if (typeof showToast === 'function') showToast(e.message || 'Não deu para salvar.', 'danger'); }
 }
 async function waPedirHistorico(id) {

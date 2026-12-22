@@ -163,8 +163,8 @@ export function emLotes(linhas, colunas, maxParams = 100) {
 
 // Etiqueta curta do número pra mostrar no CRM: o nome dado pela equipe ou o
 // final do telefone.
-// Decisão da clínica (22/12/2026): a Nati, os fluxos e o follow-up automático só
-// atuam no número principal. Nos outros (celular da equipe), só gente responde.
+// Decisão da clínica (22/12/2026): fluxos e follow-up automático só atuam no número
+// principal. A Nati também, a menos que seja liberada no número (wa_numeros.nati).
 export function numeroSoDaEquipe(bizPhoneId, padrao) {
     const b = String(bizPhoneId || '').trim(), p = String(padrao || '').trim();
     return !!b && !!p && b !== p;

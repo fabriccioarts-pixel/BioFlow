@@ -631,6 +631,10 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                         'INSERT INTO leads (id, nome, telefone, origem, born, owner_id, column_id, fb_click_id, email, notas, ctwa_clid, ad_referral) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                         [newLeadId, profileName, normalizePhoneBR(from), origemLead, '', '', 'col-entrada', '', '', notasAdicionais, ctwaClid, adRefJson]
                     );
+                    // Já conversava com a equipe pelo celular: a Nati não entra no meio.
+                    if (numeroSoDaEquipe(bizPhoneIdIn, waNumeroPadrao())) {
+                        try { if (await equipeAtendePeloCelular(from)) await natiSaiDaConversa(from); } catch (e) { console.error('lead do celular:', e.message); }
+                    }
                     console.log(`Novo lead criado a partir do WhatsApp: ${profileName} (${from}) - Origem: ${origemLead}`);
 
                     // O CAPI Lead (LeadSubmitted) não dispara mais aqui, no primeiro
@@ -1038,6 +1042,8 @@ function waNumerosTabelas() {
                 phone_number_id TEXT PRIMARY KEY, display_phone TEXT, verified_name TEXT, nome TEXT, waba_id TEXT,
                 coexistencia INTEGER DEFAULT 0, status TEXT DEFAULT 'conectado', sync_estado TEXT, sync_erro TEXT,
                 historico_progresso INTEGER, conectado_em DATETIME, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)`);
+            // Nati liberada nesse número (além do principal, onde ela sempre atende).
+            await queryD1('ALTER TABLE wa_numeros ADD COLUMN nati INTEGER DEFAULT 0').catch(() => {});
             await queryD1(`CREATE TABLE IF NOT EXISTS wa_conversa_numero (
                 phone TEXT PRIMARY KEY, biz_phone_id TEXT NOT NULL, ultima_msg DATETIME, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)`);
             await queryD1(`CREATE TABLE IF NOT EXISTS wa_contatos_celular (
@@ -1174,14 +1180,38 @@ async function telefonesSoDaEquipe(phones) {
     const r = await queryD1(`SELECT phone, biz_phone_id FROM wa_conversa_numero WHERE phone IN (${v.map(() => '?').join(',')}) ORDER BY ultima_msg DESC`, v);
     return new Set((r || []).filter(x => numeroSoDaEquipe(x.biz_phone_id, waNumeroPadrao())).map(x => x.phone));
 }
-async function conversaSoDaEquipe(phone) {
+async function waNumeroDaEquipe(phone) {
     try {
         const v = phoneVariants(waSoDigitos(phone)).map(waSoDigitos);
         await waNumerosTabelas();
         // Com e sem o 9º dígito: vale a linha mais recente.
-        const r = await queryD1(`SELECT biz_phone_id FROM wa_conversa_numero WHERE phone IN (${v.map(() => '?').join(',')}) ORDER BY ultima_msg DESC LIMIT 1`, v);
-        return numeroSoDaEquipe(r && r[0] && r[0].biz_phone_id, waNumeroPadrao());
-    } catch (e) { console.error('conversaSoDaEquipe:', e.message); return false; }
+        const r = await queryD1(`SELECT c.biz_phone_id, n.nati FROM wa_conversa_numero c LEFT JOIN wa_numeros n ON n.phone_number_id = c.biz_phone_id
+            WHERE c.phone IN (${v.map(() => '?').join(',')}) ORDER BY c.ultima_msg DESC LIMIT 1`, v);
+        const l = (r && r[0]) || {};
+        return { equipe: numeroSoDaEquipe(l.biz_phone_id, waNumeroPadrao()), nati: Number(l.nati) === 1 };
+    } catch (e) { console.error('waNumeroDaEquipe:', e.message); return { equipe: false, nati: false }; }
+}
+// A Nati não responde nessa conversa.
+async function conversaSoDaEquipe(phone) {
+    const n = await waNumeroDaEquipe(phone);
+    return n.equipe && !n.nati;
+}
+// Fluxos e follow-up automático só rodam no número principal, mesmo com a Nati
+// liberada em outro: o histórico do celular traz centenas de conversas antigas.
+async function conversaForaDaAutomacao(phone) {
+    return (await waNumeroDaEquipe(phone)).equipe;
+}
+// Alguém da equipe respondeu pelo celular: a Nati sai da conversa, igual a quando
+// a equipe responde pelo CRM. "Ligar IA" traz ela de volta.
+const DIAS_EQUIPE_NO_CELULAR = 30;
+async function natiSaiDaConversa(phone) {
+    const v = phoneVariants(phone);
+    await queryD1(`UPDATE leads SET ai_enabled = 0 WHERE telefone IN (${v.map(() => '?').join(',')}) AND ai_enabled = 1`, v);
+}
+async function equipeAtendePeloCelular(phone) {
+    const v = phoneVariants(phone);
+    const r = await queryD1(`SELECT 1 AS x FROM wa_messages WHERE phone IN (${v.map(() => '?').join(',')}) AND sent_by = 'celular' AND timestamp >= datetime('now', '-${DIAS_EQUIPE_NO_CELULAR} days') LIMIT 1`, v);
+    return !!(r && r.length);
 }
 
 // Número que já estava no CRM (META_WA_PHONE_ID) entra na tabela na 1ª vez.
@@ -1249,6 +1279,7 @@ async function waProcessarCoexistencia(change) {
         for (const l of linhas) {
             await waChatsCacheTouch(l.phone, l.message, 'out', l.timestamp);
             await waMarcarConversa(l.phone, l.biz_phone_id, l.timestamp);
+            await natiSaiDaConversa(l.phone).catch(e => console.error('eco: Nati não saiu da conversa:', e.message));
             try {
                 const v = phoneVariants(l.phone);
                 const ph = v.map(() => '?').join(', ');
@@ -1279,7 +1310,10 @@ async function waProcessarCoexistencia(change) {
                     const v = phoneVariants(l.phone);
                     const outro = await queryD1(`SELECT MAX(timestamp) AS t FROM wa_messages WHERE phone IN (${v.map(() => '?').join(',')}) AND (biz_phone_id IS NULL OR biz_phone_id != ?)`, [...v, l.biz_phone_id]);
                     const tOutro = outro && outro[0] && outro[0].t;
-                    if (!tOutro || String(tOutro) <= l.timestamp) await waMarcarConversa(l.phone, l.biz_phone_id, l.timestamp);
+                    if (!tOutro || String(tOutro) <= l.timestamp) {
+                        await waMarcarConversa(l.phone, l.biz_phone_id, l.timestamp);
+                        if (await equipeAtendePeloCelular(l.phone)) await natiSaiDaConversa(l.phone);
+                    }
                 } catch (e) {}
             }));
         }
@@ -1359,13 +1393,13 @@ app.get('/api/whatsapp/numeros/conversas', async (req, res) => {
     try {
         await waNumerosTabelas();
         const padrao = waNumeroPadrao();
-        const nums = await queryD1('SELECT phone_number_id, display_phone, nome FROM wa_numeros') || [];
+        const nums = await queryD1('SELECT phone_number_id, display_phone, nome, nati FROM wa_numeros') || [];
         if (nums.length < 2) return res.json({ mapa: {}, numeros: {} });
         const rows = await queryD1('SELECT phone, biz_phone_id FROM wa_conversa_numero WHERE biz_phone_id != ?', [padrao]) || [];
         const mapa = {};
         for (const r of rows) mapa[r.phone] = r.biz_phone_id;
         const numeros = {};
-        for (const n of nums) numeros[n.phone_number_id] = { rotulo: rotuloDoNumero(n), display_phone: n.display_phone, padrao: n.phone_number_id === padrao };
+        for (const n of nums) numeros[n.phone_number_id] = { rotulo: rotuloDoNumero(n), display_phone: n.display_phone, padrao: n.phone_number_id === padrao, nati: n.phone_number_id === padrao || Number(n.nati) === 1 };
         res.json({ mapa, numeros });
     } catch (e) { console.error(e); res.status(500).json({ error: 'Erro ao ler os números das conversas.' }); }
 });
@@ -1375,6 +1409,10 @@ app.patch('/api/whatsapp/numeros/:id', async (req, res) => {
     const nome = String((req.body && req.body.nome) || '').trim().slice(0, 40);
     try {
         await waNumerosTabelas();
+        if (req.body && typeof req.body.nati === 'boolean') {
+            await queryD1('UPDATE wa_numeros SET nati = ?, updated_at = CURRENT_TIMESTAMP WHERE phone_number_id = ?', [req.body.nati ? 1 : 0, req.params.id]);
+            return res.json({ ok: true, nati: req.body.nati });
+        }
         await queryD1('UPDATE wa_numeros SET nome = ?, updated_at = CURRENT_TIMESTAMP WHERE phone_number_id = ?', [nome || null, req.params.id]);
         res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: 'Erro ao salvar o nome.' }); }
@@ -14645,7 +14683,7 @@ async function flowFindTrigger(lead, phone, msgBody) {
 
 // Chamado pelo webhook. Retorna true se um fluxo assumiu a mensagem (a IA não responde).
 async function flowDispatchInbound(leadId, phone, msgBody) {
-    if (await conversaSoDaEquipe(phone)) return false;
+    if (await conversaForaDaAutomacao(phone)) return false;
     const variants = phoneVariants(phone);
     const ph = variants.map(() => '?').join(', ');
 
@@ -14825,7 +14863,7 @@ app.all('/api/flow-tick', async (req, res) => {
         let processed = 0;
         for (const run of (due || [])) {
             // A conversa foi pro número da equipe enquanto o fluxo esperava: encerra.
-            if (await conversaSoDaEquipe(run.phone)) { await queryD1("UPDATE crm_flow_runs SET status = 'done' WHERE id = ?", [run.id]); continue; }
+            if (await conversaForaDaAutomacao(run.phone)) { await queryD1("UPDATE crm_flow_runs SET status = 'done' WHERE id = ?", [run.id]); continue; }
             const fr = await queryD1('SELECT * FROM crm_flows WHERE id = ?', [run.flow_id]);
             if (!fr || !fr[0]) { await queryD1("UPDATE crm_flow_runs SET status = 'failed' WHERE id = ?", [run.id]); continue; }
             let graph; try { graph = JSON.parse(fr[0].graph_json || '{}'); } catch (e) { continue; }
@@ -15601,7 +15639,7 @@ async function followupTick() {
             if (termCols.includes(lead.column_id) || (run.origem === 'global' && !cfg.ativo)) { await queryD1("UPDATE crm_followup_runs SET status = 'parado', updated_at = CURRENT_TIMESTAMP WHERE id = ?", [run.id]); processed++; continue; }
 
             // Conversa no número da equipe: só segue o follow-up que alguém iniciou à mão.
-            if (run.origem === 'global' && await conversaSoDaEquipe(run.phone || lead.telefone)) { await queryD1("UPDATE crm_followup_runs SET status = 'parado', updated_at = CURRENT_TIMESTAMP WHERE id = ?", [run.id]); processed++; continue; }
+            if (run.origem === 'global' && await conversaForaDaAutomacao(run.phone || lead.telefone)) { await queryD1("UPDATE crm_followup_runs SET status = 'parado', updated_at = CURRENT_TIMESTAMP WHERE id = ?", [run.id]); processed++; continue; }
 
             const steps = Array.isArray(cfg.steps) ? cfg.steps : [];
             if (run.step_idx >= steps.length) {
