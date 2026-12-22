@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
     <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.min.js"></script>
     
-    <link rel="stylesheet" href="style.css?v=28">
+    <link rel="stylesheet" href="style.css?v=29">
     <script src="theme.js?v=8"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -255,7 +255,7 @@
                         <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Configurações</div></span>
                     </button>
                     <button class="sb-flyout-item" onclick="window.location.href='index.html'" id="sb-tool-ai-agent" title="Configurar o agente de IA do WhatsApp" style="display: none;">
-                        <span class="sb-flyout-item-icon"><span class="lqa" data-liquid aria-hidden="true"></span></span>
+                        <span class="sb-flyout-item-icon"><span class="nati-rosto" aria-hidden="true"></span></span>
                         <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Agente de IA</div></span>
                     </button>
                 </div>
@@ -1749,13 +1749,5 @@
         }
     </script>
 
-    <!-- Preenchimento "liquid gradient" nos avatares .lqa (ex.: botão "Agente de IA") -->
-    <script type="module">
-        import { initLiquid, LIQUID_BLUE } from './liquid-gradient.js';
-        document.querySelectorAll('.lqa[data-liquid]').forEach((el) => {
-            try { initLiquid(el, { colors: LIQUID_BLUE }); }
-            catch (e) { console.warn('liquid-gradient indisponível:', e); }
-        });
-    </script>
 </body>
 </html>

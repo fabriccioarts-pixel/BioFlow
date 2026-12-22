@@ -13,7 +13,7 @@
 
     <!-- Air Datepicker -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/air-datepicker@3/air-datepicker.css">
-    <link rel="stylesheet" href="style.css?v=124">
+    <link rel="stylesheet" href="style.css?v=125">
     <script src="theme.js?v=8"></script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/png" href="favicon.png">
@@ -567,7 +567,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
                         <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Configurações</div></span>
                     </button>
                     <button class="sb-flyout-item" onclick="openWhatsappAiSettingsModal()" id="sb-tool-ai-agent" title="Configurar o agente de IA do WhatsApp" style="display: none;">
-                        <span class="sb-flyout-item-icon"><span class="lqa" data-liquid aria-hidden="true"></span></span>
+                        <span class="sb-flyout-item-icon"><span class="nati-rosto" aria-hidden="true"></span></span>
                         <span class="sb-flyout-item-text"><div class="sb-flyout-item-title">Agente de IA</div></span>
                     </button>
                 </div>
@@ -649,7 +649,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
 
         <button class="sb-icon-btn" id="ai-agent-toggle-btn" onclick="switchTab('agente')" title="Agente de IA: vendas, follow-up, campanhas e organização do funil"
             style="flex-shrink: 0;">
-            <span class="lqa" data-liquid aria-hidden="true"></span>
+            <span class="nati-rosto" aria-hidden="true"></span>
         </button>
 
         <button class="sb-icon-btn" id="theme-toggle" onclick="toggleTheme()" title="Alternar modo claro/escuro"
@@ -1875,7 +1875,7 @@ fetch('https://SEU_DOMINIO_DO_CRM/api/leads', {
     <div class="modal-overlay" id="modalWhatsappAiSettings">
         <div class="modal aix-modal">
             <div class="aix-head">
-                <span class="aix-head-icon lqa" data-liquid aria-hidden="true"></span>
+                <span class="aix-head-icon nati-rosto" aria-hidden="true"></span>
                 <div>
                     <h2>Agente de IA</h2>
                     <p class="aix-sub">Controla, para todo o sistema, se a IA responde automaticamente as novas mensagens
@@ -6662,14 +6662,6 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 </script>
 
-<!-- Preenchimento "liquid gradient" (uilayouts) nos avatares .lqa -->
-<script type="module">
-    import { initLiquid, LIQUID_ROSA } from './liquid-gradient.js';
-    document.querySelectorAll('.lqa[data-liquid]').forEach((el) => {
-        try { initLiquid(el, { colors: LIQUID_ROSA }); }
-        catch (e) { console.warn('liquid-gradient indisponível:', e); }
-    });
-</script>
     <!-- Personalização (só admin) — conteúdo montado por personalizacao.js -->
     <aside id="prs-drawer" class="prs-drawer" aria-label="Personalização"></aside>
 </body>
