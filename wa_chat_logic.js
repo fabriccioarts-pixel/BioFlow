@@ -8229,7 +8229,7 @@ async function waCarregarNumeros() {
         lista.innerHTML = (j.numeros || []).map(waNumeroCartaoHTML).join('') || '<div class="wa-numeros__vazio">Nenhum número cadastrado.</div>';
         if (area) area.innerHTML = j.podeConectar
             ? `<button type="button" class="wa-numeros__conectar" onclick="waConectarNumero()"><i class="fa-brands fa-whatsapp"></i> Conectar número do WhatsApp</button>
-               <div class="wa-numeros__ajuda">Tenha em mãos o celular com o número no app <strong>WhatsApp Business</strong> (versão 2.24.17 ou mais nova). Na janela da Meta, escolha a conta <strong>Natuclinic</strong> e aceite compartilhar o histórico.</div>`
+               <div class="wa-numeros__ajuda">Tenha em mãos o celular com o número no app <strong>WhatsApp Business</strong> (versão 2.24.17 ou mais nova). Na janela da Meta, escolha a <strong>empresa dona do número</strong> e aceite compartilhar o histórico.</div>`
             : `<div class="wa-numeros__ajuda">Só administradores podem conectar números.</div>`;
         waCarregarNumerosConversas(true);
     } catch (e) {

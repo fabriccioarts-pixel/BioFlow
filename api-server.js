@@ -41,6 +41,7 @@ import { SQL_CRIAR_SESSOES, SQL_INDICE_SESSOES, SQL_CRIAR_TENTATIVAS, ROTAS_DURA
 import { SQL_CRIAR_TRANSCRICOES, PROMPT_TRANSCRICAO, origemDoAudio, textoDaResposta, linhasDeContatos } from './transcricao.js';
 import { montarPedidoEnquete, textoEnqueteHistorico, montarPedidoEvento, textoEventoHistorico } from './wa-interativo.js';
 import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero, numeroSoDaEquipe } from './wa-numeros.js';
+import { cifrarToken, decifrarToken } from './wa-token.js';
 import { separarEsperando, motivoIgnorarEsperando } from './conversas-esperando.js';
 import { montarTravas } from './funil-travas.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade, regiaoIncompativel, mesmaRegiaoDoCorpo } from './media-match.js';
@@ -857,10 +858,9 @@ async function lerFigurinhaGuardada(mediaId) {
 // Baixa da Meta e guarda (usado quando a figurinha chega pelo webhook).
 async function guardarFigurinhaDaMeta(mediaId) {
     try {
-        const token = process.env.META_WA_ACCESS_TOKEN;
-        if (!token || !mediaId) return;
-        const info = await (await fetch(`https://graph.facebook.com/v20.0/${mediaId}`, { headers: { 'Authorization': `Bearer ${token}` } })).json();
-        if (!info.url || !pareceFigurinha(info.mime_type, Number(info.file_size) || 1)) return;
+        if (!process.env.META_WA_ACCESS_TOKEN || !mediaId) return;
+        const { info, token } = await waInfoDaMidia(mediaId);
+        if (!info || !pareceFigurinha(info.mime_type, Number(info.file_size) || 1)) return;
         const r = await fetch(info.url, { headers: { 'Authorization': `Bearer ${token}` } });
         if (!r.ok) return;
         await guardarFigurinha(mediaId, Buffer.from(await r.arrayBuffer()), info.mime_type);
@@ -868,8 +868,7 @@ async function guardarFigurinhaDaMeta(mediaId) {
 }
 
 app.get('/api/whatsapp/media/:mediaFile', async (req, res) => {
-    const token = process.env.META_WA_ACCESS_TOKEN;
-    if (!token) {
+    if (!process.env.META_WA_ACCESS_TOKEN) {
         return res.status(500).send("META_WA_ACCESS_TOKEN não configurada.");
     }
 
@@ -891,15 +890,10 @@ app.get('/api/whatsapp/media/:mediaFile', async (req, res) => {
     }
 
     try {
-        const infoRes = await fetch(`https://graph.facebook.com/v20.0/${mediaId}`, {
-            headers: { 'Authorization': `Bearer ${token}` }
-        });
-
-        if (!infoRes.ok) {
-            return res.status(infoRes.status).send("Erro ao buscar informações da mídia na Meta.");
+        const { info: mediaInfo, token, status } = await waInfoDaMidia(mediaId);
+        if (!mediaInfo) {
+            return res.status(status).send("Erro ao buscar informações da mídia na Meta.");
         }
-
-        const mediaInfo = await infoRes.json();
         const downloadUrl = mediaInfo.url;
         if (!downloadUrl) {
             return res.status(404).send("URL de download da mídia não encontrada.");
@@ -996,7 +990,7 @@ async function convertToOggOpus(buffer, inputExt = 'webm') {
 
 async function uploadMediaToMeta(buffer, mimeType, fileName, phoneId = null) {
     const phone_id = phoneId || process.env.META_WA_PHONE_ID;
-    const token = process.env.META_WA_ACCESS_TOKEN;
+    const token = await waTokenDoNumero(phone_id);
     
     const formData = new FormData();
     formData.append('messaging_product', 'whatsapp');
@@ -1048,6 +1042,9 @@ function waNumerosTabelas() {
                 phone TEXT PRIMARY KEY, biz_phone_id TEXT NOT NULL, ultima_msg DATETIME, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)`);
             await queryD1(`CREATE TABLE IF NOT EXISTS wa_contatos_celular (
                 phone TEXT PRIMARY KEY, nome TEXT, removido INTEGER DEFAULT 0, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)`);
+            // Separada de wa_numeros de propósito: a tela lê wa_numeros inteira.
+            await queryD1(`CREATE TABLE IF NOT EXISTS wa_numero_token (
+                phone_number_id TEXT PRIMARY KEY, token_cifrado TEXT NOT NULL, expira_em DATETIME, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)`);
         })().catch(e => { waNumTabelasP = null; throw e; });
     }
     return waNumTabelasP;
@@ -1061,6 +1058,71 @@ async function waGraph(caminho, { method = 'GET', token = null, body = null, ver
     const j = await r.json().catch(() => ({}));
     if (!r.ok || j.error) throw new Error((j.error && (j.error.error_user_msg || j.error.message)) || `Meta respondeu ${r.status}`);
     return j;
+}
+
+// Acesso (token) de cada número. O principal, e os que estão na mesma empresa da
+// Meta, usam o META_WA_ACCESS_TOKEN; número de outra empresa tem o seu, guardado
+// cifrado em wa_numero_token na hora de conectar.
+let waTokensCache = null, waTokensLendo = null; // { t, mapa: phone_number_id -> token }
+async function waTokensProprios() {
+    if (waTokensCache && Date.now() - waTokensCache.t < 60000) return waTokensCache.mapa;
+    if (!waTokensLendo) waTokensLendo = (async () => {
+        const mapa = new Map();
+        await waNumerosTabelas();
+        for (const l of (await queryD1('SELECT phone_number_id, token_cifrado FROM wa_numero_token')) || []) {
+            try { mapa.set(String(l.phone_number_id), decifrarToken(l.token_cifrado, process.env.META_APP_SECRET, l.phone_number_id)); }
+            catch (e) { console.error(`Acesso do número ${l.phone_number_id} não abriu (reconecte o número):`, e.message); }
+        }
+        waTokensCache = { t: Date.now(), mapa };
+        return mapa;
+    })().finally(() => { waTokensLendo = null; });
+    try { return await waTokensLendo; }
+    catch (e) { console.error('waTokensProprios:', e.message); return waTokensCache ? waTokensCache.mapa : new Map(); }
+}
+async function waTokenDoNumero(phoneId) {
+    const id = String(phoneId || '');
+    if (!id || id === waNumeroPadrao()) return process.env.META_WA_ACCESS_TOKEN;
+    return (await waTokensProprios()).get(id) || process.env.META_WA_ACCESS_TOKEN;
+}
+async function waGuardarToken(phoneId, token, expiraEmSeg) {
+    await waNumerosTabelas();
+    const expira = Number(expiraEmSeg) > 0 ? new Date(Date.now() + Number(expiraEmSeg) * 1000).toISOString().slice(0, 19).replace('T', ' ') : null;
+    await queryD1(`INSERT INTO wa_numero_token (phone_number_id, token_cifrado, expira_em, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(phone_number_id) DO UPDATE SET token_cifrado = excluded.token_cifrado, expira_em = excluded.expira_em, updated_at = CURRENT_TIMESTAMP`,
+        [String(phoneId), cifrarToken(token, process.env.META_APP_SECRET, phoneId), expira]);
+    waTokensCache = null;
+}
+
+// Dados de uma mídia da Meta. O id não diz de qual número é: tenta o acesso
+// principal e, se ele não enxergar, o dos números de outra empresa.
+async function waInfoDaMidia(mediaId, { signal } = {}) {
+    let status = 500;
+    const tentar = async (token) => {
+        const r = await fetch(`https://graph.facebook.com/v20.0/${mediaId}`, { headers: { Authorization: `Bearer ${token}` }, signal });
+        if (!r.ok) { if (status === 500) status = r.status; return null; }
+        const info = await r.json();
+        return info && info.url ? { info, token } : null;
+    };
+    const achou = await tentar(process.env.META_WA_ACCESS_TOKEN);
+    if (achou) return achou;
+    for (const token of new Set((await waTokensProprios()).values())) {
+        const a = await tentar(token);
+        if (a) return a;
+    }
+    return { info: null, token: null, status };
+}
+
+// Os modelos (templates) aprovados são da conta do número principal. Conversa
+// num número de outra conta do WhatsApp: o modelo sai pelo principal.
+async function waNumeroParaTemplate(to) {
+    const id = await waNumeroPara(to), padrao = waNumeroPadrao();
+    if (id === padrao) return id;
+    try {
+        const r = await queryD1('SELECT waba_id FROM wa_numeros WHERE phone_number_id = ?', [id]);
+        const waba = r && r[0] && r[0].waba_id;
+        if (waba && process.env.META_WABA_ID && String(waba) !== String(process.env.META_WABA_ID).trim()) return padrao;
+    } catch (e) { console.error('waNumeroParaTemplate:', e.message); }
+    return id;
 }
 
 // Número por onde responder essa conversa. Cache curto (60 s) pra não consultar
@@ -1159,8 +1221,8 @@ async function waGravarLinhas(linhas, { sobrescreverPlaceholder = false } = {}) 
 
 // Pede à Meta o histórico (6 meses) e os contatos do celular. A Meta só aceita
 // UMA vez por conexão e em até 24 h — por isso é chamado logo ao conectar.
-async function waSincronizarCelular(phoneId) {
-    const token = process.env.META_WA_ACCESS_TOKEN;
+async function waSincronizarCelular(phoneId, tokenDaConta = null) {
+    const token = tokenDaConta || await waTokenDoNumero(phoneId);
     const erros = [];
     for (const tipo of ['smb_app_state_sync', 'history']) {
         try {
@@ -1276,11 +1338,10 @@ app.get('/api/whatsapp/numeros', async (req, res) => {
         await waGarantirPadrao();
         const rows = await queryD1('SELECT * FROM wa_numeros ORDER BY conectado_em ASC') || [];
         const padrao = waNumeroPadrao();
-        const token = process.env.META_WA_ACCESS_TOKEN;
         const numeros = await Promise.all(rows.map(async (n) => {
             let meta = null;
             if (req.query.vivo) {
-                try { meta = await waGraph(`${n.phone_number_id}?fields=display_phone_number,verified_name,is_on_biz_app,platform_type,status,quality_rating`, { token }); }
+                try { meta = await waGraph(`${n.phone_number_id}?fields=display_phone_number,verified_name,is_on_biz_app,platform_type,status,quality_rating`, { token: await waTokenDoNumero(n.phone_number_id) }); }
                 catch (e) { meta = { erro: e.message }; }
             }
             return { ...n, padrao: n.phone_number_id === padrao, rotulo: rotuloDoNumero(n), meta };
@@ -1344,11 +1405,13 @@ app.post('/api/whatsapp/numeros/conectar', async (req, res) => {
         await waNumerosTabelas();
         await waGarantirPadrao();
 
-        // 1. Código da janela -> token da empresa (só usado aqui, não é guardado).
-        let bizToken = null;
+        // 1. Código da janela -> token da empresa. Só é guardado (cifrado) se o
+        // número for de outra empresa, que o acesso principal não alcança.
+        let bizToken = null, bizExpira = 0;
         try {
             const j = await waGraph(`oauth/access_token?client_id=${encodeURIComponent(appId)}&client_secret=${encodeURIComponent(process.env.META_APP_SECRET || '')}&code=${encodeURIComponent(code)}`);
             bizToken = j.access_token || null;
+            bizExpira = Number(j.expires_in) || 0;
         } catch (e) { avisos.push('Troca do código: ' + e.message); }
 
         // 2. O usuário do sistema do CRM precisa enxergar a conta do WhatsApp.
@@ -1358,19 +1421,26 @@ app.post('/api/whatsapp/numeros/conectar', async (req, res) => {
             try {
                 const me = await waGraph('me?fields=id', { token: sysToken });
                 await waGraph(`${waba_id}/assigned_users?user=${me.id}&tasks=${encodeURIComponent(JSON.stringify(['MANAGE']))}`, { method: 'POST', token: bizToken });
+                await waGraph(`${waba_id}?fields=id`, { token: sysToken });
                 acesso = true;
-            } catch (e) { avisos.push('Acesso à conta: ' + e.message); }
+            } catch (e) { console.log('Conectar número: conta de outra empresa, usando o acesso dela:', e.message); }
+        }
+        // Conta de outra empresa: tudo dela passa a usar o acesso que ela acabou de dar.
+        let tokenConta = sysToken;
+        if (!acesso && bizToken) {
+            try { await waGraph(`${waba_id}?fields=id`, { token: bizToken }); tokenConta = bizToken; acesso = true; }
+            catch (e) { avisos.push('Acesso à conta: ' + e.message); }
         }
         if (!acesso) {
-            return res.status(400).json({ error: 'O CRM não conseguiu acesso à conta do WhatsApp escolhida. Na janela da Meta, escolha a conta "Natuclinic".', avisos });
+            return res.status(400).json({ error: 'O CRM não conseguiu acesso à conta do WhatsApp escolhida. ' + (avisos.join(' | ') || 'Tente conectar de novo.') + '', avisos });
         }
 
         // 3. Webhooks dessa conta vêm pro CRM.
-        try { await waGraph(`${waba_id}/subscribed_apps`, { method: 'POST', token: sysToken }); }
+        try { await waGraph(`${waba_id}/subscribed_apps`, { method: 'POST', token: tokenConta }); }
         catch (e) { avisos.push('Webhooks: ' + e.message); }
 
         // 4. Acha o número conectado.
-        const nums = await waGraph(`${waba_id}/phone_numbers?fields=id,display_phone_number,verified_name,is_on_biz_app,platform_type,status`, { token: sysToken });
+        const nums = await waGraph(`${waba_id}/phone_numbers?fields=id,display_phone_number,verified_name,is_on_biz_app,platform_type,status`, { token: tokenConta });
         const lista = nums.data || [];
         const alvo = (phone_number_id && lista.find(n => n.id === String(phone_number_id)))
             || lista.find(n => n.is_on_biz_app && n.id !== waNumeroPadrao());
@@ -1381,10 +1451,17 @@ app.post('/api/whatsapp/numeros/conectar', async (req, res) => {
             ON CONFLICT(phone_number_id) DO UPDATE SET display_phone = excluded.display_phone, verified_name = excluded.verified_name,
                 waba_id = excluded.waba_id, coexistencia = excluded.coexistencia, status = 'conectado', conectado_em = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP`,
             [alvo.id, alvo.display_phone_number || null, alvo.verified_name || null, String(waba_id), alvo.is_on_biz_app ? 1 : 0]);
+        // Falha aqui não pode impedir o pedido do histórico, que só vale nas primeiras 24 h.
+        try {
+            if (tokenConta !== sysToken) {
+                await waGuardarToken(alvo.id, tokenConta, bizExpira);
+                if (bizExpira) avisos.push(`O acesso a esse número vence em ${Math.round(bizExpira / 86400)} dias; depois será preciso conectar de novo.`);
+            } else { await queryD1('DELETE FROM wa_numero_token WHERE phone_number_id = ?', [alvo.id]); waTokensCache = null; }
+        } catch (e) { console.error('Conectar número: acesso não guardado:', e.message); avisos.push('O acesso ao número não foi guardado: conecte de novo.'); }
         waNumeroCache.clear();
 
         // 5. Histórico e contatos do celular (só dá uma vez, em até 24 h).
-        const sync = alvo.is_on_biz_app ? await waSincronizarCelular(alvo.id) : null;
+        const sync = alvo.is_on_biz_app ? await waSincronizarCelular(alvo.id, tokenConta) : null;
         if (!alvo.is_on_biz_app) avisos.push('Esse número não está no app WhatsApp Business (não é coexistência): não há histórico do celular para importar.');
 
         res.json({ ok: true, numero: { phone_number_id: alvo.id, display_phone: alvo.display_phone_number, verified_name: alvo.verified_name, coexistencia: !!alvo.is_on_biz_app }, sync, avisos });
@@ -1465,8 +1542,8 @@ app.post('/api/whatsapp/send', async (req, res) => {
         return res.status(400).json({ error: "Número de destino (to) é obrigatório." });
     }
 
-    const phone_id = await waNumeroPara(to);
-    const token = process.env.META_WA_ACCESS_TOKEN;
+    const phone_id = isTemplate ? await waNumeroParaTemplate(to) : await waNumeroPara(to);
+    const token = await waTokenDoNumero(phone_id);
 
     if (!phone_id || !token) {
         return res.status(500).json({ error: "Credenciais do WhatsApp não configuradas no servidor." });
@@ -1557,6 +1634,17 @@ app.post('/api/whatsapp/send', async (req, res) => {
                         mediaId = await uploadMediaToMeta(g.buffer, g.mime, 'figurinha.webp', phone_id);
                         mediaExt = 'webp';
                         await guardarFigurinha(mediaId, g.buffer, g.mime);
+                    }
+                }
+                // Arquivo que chegou num número de outra empresa da Meta: o id não vale
+                // pro número que está enviando, então baixa e sobe de novo.
+                if ((await waTokensProprios()).size) {
+                    const m = await waInfoDaMidia(mediaId);
+                    if (m.info && m.token !== token) {
+                        const bin = await fetch(m.info.url, { headers: { Authorization: `Bearer ${m.token}` } });
+                        if (!bin.ok) throw new Error('Não consegui baixar o arquivo para encaminhar.');
+                        const tipo = String(m.info.mime_type || 'application/octet-stream').split(';')[0].trim();
+                        mediaId = await uploadMediaToMeta(Buffer.from(await bin.arrayBuffer()), tipo, fileName || 'arquivo', phone_id);
                     }
                 }
                 console.log(`Encaminhando mídia existente (${mediaType}) com ID: ${mediaId}`);
@@ -1817,7 +1905,7 @@ async function sendWhatsappTextInternal(to, text, sentBy = 'ia') {
     // Texto da IA: **negrito** do Markdown vira *negrito* do WhatsApp.
     if (sentBy === 'ia') text = formatoWhatsapp(text);
     const phone_id = await waNumeroPara(to);
-    const token = process.env.META_WA_ACCESS_TOKEN;
+    const token = await waTokenDoNumero(phone_id);
     if (!phone_id || !token) throw new Error('Credenciais do WhatsApp não configuradas no servidor.');
 
     const sendRes = await postMetaMessage(phone_id, token, { messaging_product: 'whatsapp', to, type: 'text', text: { body: text } });
@@ -1862,7 +1950,7 @@ function textoPixParaHistorico({ valor, item, nome, tipo, chave, codigo }) {
 // código sozinho numa mensagem pra o paciente segurar e copiar.
 async function sendWhatsappPixInternal(to, { valor, item }, sentBy) {
     const phone_id = await waNumeroPara(to);
-    const token = process.env.META_WA_ACCESS_TOKEN;
+    const token = await waTokenDoNumero(phone_id);
     if (!phone_id || !token) throw new Error('Credenciais do WhatsApp não configuradas no servidor.');
     const cfg = await getPixConfig();
     if (!cfg) throw new Error('Cadastre a chave Pix da clínica antes de cobrar.');
@@ -1912,7 +2000,7 @@ async function sendWhatsappPixInternal(to, { valor, item }, sentBy) {
 // pra mídia, só que sem passar pela rota HTTP (chamada direto do servidor).
 async function sendWhatsappMediaLibraryInternal(to, mediaLibId, caption, sentBy = 'ia') {
     const phone_id = await waNumeroPara(to);
-    const token = process.env.META_WA_ACCESS_TOKEN;
+    const token = await waTokenDoNumero(phone_id);
     if (!phone_id || !token) throw new Error('Credenciais do WhatsApp não configuradas no servidor.');
 
     const rows = await queryD1('SELECT nome, mime, data_base64, legenda_padrao FROM crm_media WHERE id = ?', [mediaLibId]);
@@ -2031,8 +2119,8 @@ function renderTemplateForHistory(templateName, meta, templateParams) {
 // máximo UMA variável de corpo, com opts.nome (mesma convenção do disparo em
 // massa). Template com 2+ variáveis não é suportado por aqui.
 async function sendWhatsappTemplateInternal(to, templateName, opts = {}) {
-    const phone_id = await waNumeroPara(to);
-    const token = process.env.META_WA_ACCESS_TOKEN;
+    const phone_id = await waNumeroParaTemplate(to);
+    const token = await waTokenDoNumero(phone_id);
     if (!phone_id || !token) throw new Error('Credenciais do WhatsApp não configuradas no servidor.');
 
     const name = String(templateName || '').trim();
@@ -2094,7 +2182,7 @@ async function sendWhatsappTemplateInternal(to, templateName, opts = {}) {
 // Meta expira, então quem chama passa o buffer pronto (ex.: crm_voice_library).
 async function sendWhatsappAudioInternal(to, buffer, fileName = 'audio.ogg', sentBy = 'fluxo') {
     const phone_id = await waNumeroPara(to);
-    const token = process.env.META_WA_ACCESS_TOKEN;
+    const token = await waTokenDoNumero(phone_id);
     if (!phone_id || !token) throw new Error('Credenciais do WhatsApp não configuradas no servidor.');
 
     const mediaId = await uploadMediaToMeta(buffer, 'audio/ogg', fileName, phone_id);
@@ -2357,14 +2445,11 @@ const AI_IMG_MAX_BYTES = 5 * 1024 * 1024;
 
 // Baixa uma mídia da Meta e devolve { mimeType, data(base64) } — ou null.
 async function fetchMetaMediaBase64(mediaId, fallbackMime = 'image/jpeg') {
-    const token = process.env.META_WA_ACCESS_TOKEN;
-    if (!token || !mediaId) return null;
+    if (!process.env.META_WA_ACCESS_TOKEN || !mediaId) return null;
     const ac = new AbortController();
     const to = setTimeout(() => ac.abort(), 6000);
     try {
-        const info = await fetch(`https://graph.facebook.com/v20.0/${mediaId}`, {
-            headers: { Authorization: `Bearer ${token}` }, signal: ac.signal
-        }).then(r => (r.ok ? r.json() : null));
+        const { info, token } = await waInfoDaMidia(mediaId, { signal: ac.signal });
         if (!info || !info.url) return null;
         if (info.file_size && info.file_size > AI_IMG_MAX_BYTES) return null;
         const bin = await fetch(info.url, { headers: { Authorization: `Bearer ${token}` }, signal: ac.signal });
@@ -4442,13 +4527,13 @@ async function getWhatsappAiTiming() {
 // próxima mensagem — reenviar antes de cada pausa.
 async function sendTypingIndicator(incomingWamid) {
     let phone_id = process.env.META_WA_PHONE_ID;
-    const token = process.env.META_WA_ACCESS_TOKEN;
-    if (!phone_id || !token || !incomingWamid) return;
+    if (!phone_id || !process.env.META_WA_ACCESS_TOKEN || !incomingWamid) return;
     try {
         const r = await queryD1('SELECT biz_phone_id FROM wa_messages WHERE id = ?', [incomingWamid]);
         if (r && r[0] && r[0].biz_phone_id) phone_id = r[0].biz_phone_id;
     } catch (e) {}
     try {
+        const token = await waTokenDoNumero(phone_id);
         await fetch(`https://graph.facebook.com/v20.0/${phone_id}/messages`, {
             method: 'POST',
             headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -5141,13 +5226,13 @@ app.post('/api/whatsapp/delete-message', async (req, res) => {
     }
 
     let phone_id = process.env.META_WA_PHONE_ID;
-    const token = process.env.META_WA_ACCESS_TOKEN;
+    let token = process.env.META_WA_ACCESS_TOKEN;
 
     try {
         // 1. Busca a mensagem no banco para verificar se foi enviada (direction = out)
         const rows = await queryD1('SELECT direction, phone FROM wa_messages WHERE id = ?', [message_id]);
         const msg = rows[0];
-        if (msg && msg.phone) phone_id = await waNumeroPara(msg.phone);
+        if (msg && msg.phone) { phone_id = await waNumeroPara(msg.phone); token = await waTokenDoNumero(phone_id); }
 
         if (msg && msg.direction === 'out' && phone_id && token) {
             try {
@@ -6096,7 +6181,7 @@ app.post('/api/whatsapp/send-pix', async (req, res) => {
 // Enquete (botões ou lista) e Evento (cartão com "Adicionar à agenda"), do menu + do chat.
 async function sendWhatsappInterativoInternal(to, pedido, historico, sentBy) {
     const phone_id = await waNumeroPara(to);
-    const token = process.env.META_WA_ACCESS_TOKEN;
+    const token = await waTokenDoNumero(phone_id);
     if (!phone_id || !token) throw new Error('Credenciais do WhatsApp não configuradas no servidor.');
     const sendRes = await postMetaMessage(phone_id, token, pedido);
     const resultJson = sendRes.resultJson;
