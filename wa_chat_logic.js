@@ -1754,6 +1754,8 @@ function isGroupChat(chat) {
 function isChatHandledByAI(chat) {
     if (!chat) return false;
     if (isGroupChat(chat)) return false;
+    // Número da equipe (celular em coexistência): a Nati não responde nele.
+    if (waNumeroDaConversa(chat.phone)) return false;
 
     let lead = null;
     if (typeof leads !== 'undefined' && Array.isArray(leads)) {
@@ -2182,6 +2184,8 @@ function filterChatContacts(query) {
         });
     }
 
+    if (waNumeroFiltro) filtered = filtered.filter(chat => waIdDoNumeroDaConversa(chat.phone) === waNumeroFiltro);
+
     if (activeChatFilter === 'archived') {
         filtered = filtered.filter(chat => isArchivedChat(chat.phone));
     } else {
@@ -2590,7 +2594,7 @@ function renderContactsList(chats) {
     if (!container) return;
     chatListaVigiarRolagem(container);
     // Trocou de filtro, caixa ou busca: volta pro primeiro lote.
-    const chaveFiltro = [typeof activeChatInbox !== 'undefined' ? activeChatInbox : '', typeof activeChatFilter !== 'undefined' ? activeChatFilter : '', (document.getElementById('chat-search-input') || {}).value || ''].join('|');
+    const chaveFiltro = [waNumeroFiltro, typeof activeChatInbox !== 'undefined' ? activeChatInbox : '', typeof activeChatFilter !== 'undefined' ? activeChatFilter : '', (document.getElementById('chat-search-input') || {}).value || ''].join('|');
     if (chaveFiltro !== chatListaChaveFiltro) { chatListaChaveFiltro = chaveFiltro; chatListaLimite = CHAT_LISTA_LOTE; }
 
     if (!chats || chats.length === 0) {
@@ -2622,6 +2626,7 @@ function renderContactsList(chats) {
             };
             msg = emptyMessages[activeChatFilter] || 'Nenhuma conversa encontrada.';
         }
+        if (waNumeroFiltro && activeChatFilter === 'todos') msg = 'Nenhuma conversa deste número nesta aba.';
         container.innerHTML = `<div style="padding: 2.5rem 1.5rem; text-align: center; color: var(--text-muted); font-size: 0.9rem;">${msg}</div>`;
         return;
     }
@@ -3108,6 +3113,8 @@ async function loadChats(silent = false) {
 
             allChatsList = newChats;
             hasLoadedChatsOnce = true;
+            // Conversa nova pode ser de outro número: atualiza as etiquetas.
+            if (Object.keys(waNumerosConv.numeros).length > 1) waCarregarNumerosConversas(Date.now() - waNumerosConv.carregadoEm > 15000);
             reapplyChatFilters();
             // Os cards do Kanban mostram "esperando resposta" e a última mensagem,
             // que vêm desta lista: com o Kanban na tela, redesenha (agrupado, pra
@@ -8163,6 +8170,7 @@ async function figurinhaDeArquivo(input) {
 // Etiqueta do número na lista e no cabeçalho (só aparece com 2+ números) e a
 // aba "Números" das configurações, com o botão que abre o cadastro da Meta.
 // ============================================================================
+let waNumeroFiltro = ''; // phone_number_id escolhido nos botões; vazio = todos
 let waNumerosConv = { mapa: {}, numeros: {}, carregadoEm: 0, carregando: false };
 async function waCarregarNumerosConversas(forcar = false) {
     if (waNumerosConv.carregando || (!forcar && Date.now() - waNumerosConv.carregadoEm < 5 * 60 * 1000)) return;
@@ -8171,15 +8179,43 @@ async function waCarregarNumerosConversas(forcar = false) {
         const r = await fetch('/api/whatsapp/numeros/conversas');
         if (!r.ok) return;
         const j = await r.json();
-        const antes = Object.keys(waNumerosConv.mapa).length;
+        const foto = () => JSON.stringify([waNumerosConv.mapa, waNumerosConv.numeros]);
+        const antes = foto();
         waNumerosConv.mapa = {};
         for (const [p, id] of Object.entries(j.mapa || {})) waNumerosConv.mapa[String(p).replace(/\D/g, '')] = id;
         waNumerosConv.numeros = j.numeros || {};
         waNumerosConv.carregadoEm = Date.now();
-        if (Object.keys(waNumerosConv.mapa).length !== antes && typeof reapplyChatFilters === 'function') reapplyChatFilters();
+        if (foto() !== antes) {
+            waRenderFiltroNumeros();
+            reapplyChatFilters();
+        }
         if (window.currentActiveChat && window.currentActiveChat.phone) waAtualizarNumeroDoChat(window.currentActiveChat.phone);
     } catch (e) { /* etiqueta é só informativa */ }
     finally { waNumerosConv.carregando = false; }
+}
+// Botões "Todos os números / Principal / 1867" (só com 2+ números conectados).
+function waRenderFiltroNumeros() {
+    const el = document.getElementById('chat-numero-chips');
+    if (!el) return;
+    const nums = Object.entries(waNumerosConv.numeros);
+    if (!waNumerosConv.numeros[waNumeroFiltro]) waNumeroFiltro = '';
+    el.hidden = nums.length < 2;
+    if (el.hidden) { el.innerHTML = ''; return; }
+    nums.sort((a, b) => (b[1].padrao ? 1 : 0) - (a[1].padrao ? 1 : 0));
+    const botao = (id, texto, dica) => `<button type="button" class="chat-filter-chip ${waNumeroFiltro === id ? 'active' : ''}" aria-pressed="${waNumeroFiltro === id}" data-numero="${escapeHtml(id)}" title="${escapeHtml(dica)}" onclick="waFiltrarNumero(this.dataset.numero)">${escapeHtml(texto)}</button>`;
+    el.innerHTML = botao('', 'Todos os números', 'Conversas de todos os números')
+        + nums.map(([id, n]) => botao(id, n.padrao ? 'Principal' : String(n.rotulo).replace(/^…/, ''), n.display_phone || '')).join('');
+}
+function waFiltrarNumero(id) {
+    waNumeroFiltro = id || '';
+    waRenderFiltroNumeros();
+    reapplyChatFilters();
+}
+// Conversa sem marca é do número principal.
+function waIdDoNumeroDaConversa(phone) {
+    const n = waNumeroDaConversa(phone);
+    const achado = Object.entries(waNumerosConv.numeros).find(([, v]) => n ? v === n : v.padrao);
+    return achado ? achado[0] : '';
 }
 function waNumeroDaConversa(phone) {
     const d = String(phone || '').replace(/\D/g, '');
