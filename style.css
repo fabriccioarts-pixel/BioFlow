@@ -12577,6 +12577,9 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 
 
 /* Pesquisas recentes (abre ao clicar na pesquisa vazia, no lugar da lista) */
+#chat-numero-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.65rem; }
+#chat-numero-chips[hidden] { display: none; }
+#chat-sidebar.busca-recentes-aberta #chat-numero-chips,
 #chat-sidebar.busca-recentes-aberta #chat-filter-chips,
 #chat-sidebar.busca-recentes-aberta #hot-leads-badge,
 #chat-sidebar.busca-recentes-aberta #chat-contacts-list { display: none !important; }
@@ -12794,7 +12797,7 @@ a.wa-int-btn:hover { background: color-mix(in srgb, currentColor 6%, transparent
 }
 
 /* Linhas de números: sem pontilhado, separador fino; o destaque vira número grande */
-#view-hoje .hoje-razao { gap: 0; }
+#view-hoje .hoje-razao { gap: 0; grid-template-columns: minmax(0, 1fr); }
 #view-hoje .hoje-linha { justify-content: space-between; padding: 0.62rem 0; border-top: 1px solid color-mix(in srgb, var(--text-main) 6%, transparent); font-size: 0.9rem; }
 #view-hoje .hoje-linha::before { content: none; }
 #view-hoje .hoje-linha dd { order: 2; }
