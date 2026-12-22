@@ -15,6 +15,7 @@ import path from 'path';
 import { Readable } from 'stream';
 import webpush from 'web-push';
 import { WHATSAPP_AI_NAO_REPETIR_RULE, perguntaPendenteRule } from './ia-anti-repeticao.js';
+import { criarChamadaNati, conferirReserva, pedidoDeCorrecao } from './ia-reserva.js';
 import { retomadaDaConversa, marcarRetomadaNoHistorico, retomadaRule } from './ia-retomada.js';
 import { followupIaRule, limparTextoFollowup, rascunhoAindaValido, baloesDoFollowup, SEM_FOLLOWUP, FOLLOWUP_IA_PEDIDO, FOLLOWUP_IA_MODOS } from './followup-ia.js';
 import { WHATSAPP_AI_FATOS_RULE } from './ia-fatos.js';
@@ -3525,16 +3526,14 @@ async function callGeminiForWhatsappReply(phone) {
         ...(agendarAtivo ? [AGENDAR_TOOL_DECLARATION, PROTOCOLO_TOOL_DECLARATION] : [])
     ] }];
 
+    // Modelo principal e, se ele falhar ou demorar, o reserva (ver ia-reserva.js).
+    const chamarNati = criarChamadaNati({ apiKey });
+    let veioDoReserva = false, corrigiu = false;
     const call = async (b) => {
-        const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
-            body: JSON.stringify(b)
-        });
-        const j = await r.json();
-        await registrarUsoGemini('nati', j);
-        if (!r.ok) throw new Error(j.error ? j.error.message : 'Erro desconhecido na API do Gemini');
-        return j;
+        const { json, reserva } = await chamarNati(b);
+        veioDoReserva = reserva;
+        await registrarUsoGemini(reserva ? 'nati-reserva' : 'nati', json);
+        return json;
     };
 
     // Roda UMA ferramenta e devolve o que o modelo recebe de volta.
@@ -3651,6 +3650,19 @@ async function callGeminiForWhatsappReply(phone) {
         if (!fnParts.length || rodada >= AI_MAX_TOOL_ROUNDS) {
             const text = parts.map(p => p.text || '').join('').trim()
                 || (agendou ? `Prontinho, ficou agendado: ${agendou.dia} às ${agendou.hora}, na unidade de Taguatinga 😊` : '');
+            // O reserva inventa preço e promessa: confere, manda refazer uma vez e, se
+            // o valor continuar sem origem, não envia (ver ia-reserva.js).
+            if (veioDoReserva && text) {
+                const { grave, avisos } = conferirReserva(text, conversa);
+                if (avisos.length && !corrigiu) {
+                    corrigiu = true;
+                    console.warn(`IA: resposta do reserva refeita pra ${phone}: ${avisos.join(' ').slice(0, 120)}`);
+                    rodada = -1; // a correção pode precisar das ferramentas de novo
+                    conversa = [...conversa, { role: 'model', parts: parts.filter(p => p.text) }, pedidoDeCorrecao(avisos)];
+                    continue;
+                }
+                if (grave) throw new Error('reserva insistiu em valor sem origem, resposta não enviada');
+            }
             return { text: normalizeAiReply(text), mediaId, pixPedido, protocoloTaxa };
         }
         const respostas = [];
