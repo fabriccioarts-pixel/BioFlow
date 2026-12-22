@@ -6,8 +6,9 @@
 //   (ou uma foto de antes e depois), logo em seguida o valor.
 // - Procedimento com valor na tabela até R$ 1.000: informa o valor dele.
 // - Acima de R$ 1.000, ou sem valor na tabela: se for estético, informa a
-//   consulta de avaliação com a consultora (R$ 150, abatidos do procedimento se
-//   fechar no mesmo dia) e não cita o valor do procedimento.
+//   consulta de avaliação com a consultora e não cita o valor do procedimento.
+//   Desde 22/12/2026: R$ 100, metade no agendamento e metade na clínica, e o valor
+//   todo é abatido do procedimento quando ele for realizado (sem exigir o mesmo dia).
 // - O interruptor "ativo" da página Procedimentos virou a exceção: libera o
 //   valor de um procedimento acima do teto.
 // - Em vez de sugerir dias, a IA pergunta só o período (manhã ou tarde) e, com
@@ -15,10 +16,12 @@
 
 export const VALOR_TETO_INFORMAR = 1000;
 export const CONSULTA_AVALIACAO = {
-    valor: 150,
+    valor: 100,
+    sinal: 50, // 50% no agendamento; o restante é pago na clínica, no dia
     profissional: 'Débora ou a Dra. Cristielly',
     area: 'estética',
-    abatimento: 'o valor da consulta é abatido do procedimento se a paciente fechar no mesmo dia'
+    pagamento: '50% (R$ 50,00) no agendamento, pra reservar o horário, e os outros 50% (R$ 50,00) na clínica, no dia da consulta',
+    abatimento: 'todo o valor da consulta (R$ 100,00) é abatido do procedimento quando ele for realizado'
 };
 
 export function formatarReais(v) {
@@ -29,6 +32,7 @@ export function formatarReais(v) {
 const consultaParaIa = () => ({
     valor: formatarReais(CONSULTA_AVALIACAO.valor),
     com: CONSULTA_AVALIACAO.profissional,
+    pagamento: CONSULTA_AVALIACAO.pagamento,
     abatimento: CONSULTA_AVALIACAO.abatimento,
     vale_para: 'somente procedimentos estéticos'
 });
@@ -63,7 +67,7 @@ export function respostaPrecoParaIa(busca) {
             procedimento: p.nome,
             valor_autorizado: false,
             consulta_avaliacao: consultaParaIa(),
-            aviso: 'O valor deste procedimento NÃO é informado por WhatsApp: ele é definido na avaliação. NÃO cite nem estime o valor do procedimento. Se for um procedimento estético, informe o valor da consulta de avaliação (consulta_avaliacao) e que ele é abatido se fechar no mesmo dia.'
+            aviso: 'O valor deste procedimento NÃO é informado por WhatsApp: ele é definido na avaliação. NÃO cite nem estime o valor do procedimento. Se for um procedimento estético, informe o valor da consulta de avaliação (consulta_avaliacao), como ele é pago e que ele é todo abatido do procedimento quando for realizado.'
         };
     }
     if (busca && busca.tipo === 'ambiguo') {
@@ -77,14 +81,14 @@ export function respostaPrecoParaIa(busca) {
     return {
         encontrado: false,
         consulta_avaliacao: consultaParaIa(),
-        aviso: 'Esse procedimento não está na tabela de preços. NÃO invente nem estime o valor dele. Se for um procedimento estético, informe o valor da consulta de avaliação (consulta_avaliacao) e que ele é abatido se fechar no mesmo dia.'
+        aviso: 'Esse procedimento não está na tabela de preços. NÃO invente nem estime o valor dele. Se for um procedimento estético, informe o valor da consulta de avaliação (consulta_avaliacao), como ele é pago e que ele é todo abatido do procedimento quando for realizado.'
     };
 }
 
 // Sempre anexada ao prompt (qualquer modo). temFerramentaPreco / temFerramentaFoto
 // dizem quais ferramentas estão de fato disponíveis nesta chamada.
 export function valorAntesDeAgendarRule({ temFerramentaPreco = false, temFerramentaFoto = false, temFerramentaPix = false } = {}) {
-    const consulta = `${formatarReais(CONSULTA_AVALIACAO.valor)} (consulta de avaliação com a ${CONSULTA_AVALIACAO.profissional}; ${CONSULTA_AVALIACAO.abatimento})`;
+    const consulta = `${formatarReais(CONSULTA_AVALIACAO.valor)} (consulta de avaliação com a ${CONSULTA_AVALIACAO.profissional}; ${CONSULTA_AVALIACAO.pagamento}; ${CONSULTA_AVALIACAO.abatimento}). Este é o valor atual: se um valor diferente da consulta aparecer antes na conversa, vale este`;
     return `
 
 REGRA DE VALOR ANTES DE AGENDAR (vale mais que qualquer instrução acima, inclusive do contexto, que diga pra não falar de valor ou pra deixar o valor pra avaliação):
@@ -125,8 +129,8 @@ REGRA DE AGENDAMENTO — SÓ O PERÍODO (vale mais que qualquer instrução acim
 - Quando o paciente responder o período (ou já disser um dia/horário que quer), faça o handoff: escreva UMA mensagem curta pedindo um minutinho pra ver os horários (repita o período ou o dia que ele disse, sem prometer que está livre) e, na ÚLTIMA linha, sozinha, a palavra QUALIFICADO_SILENCIO. NUNCA diga que vai passar, transferir ou encaminhar pra equipe, nem que a equipe vai confirmar: pro paciente, a conversa continua com você. Exemplo:
 Perfeito! Me dá só um minutinho que já vejo os horários à tarde pra você 😊
 QUALIFICADO_SILENCIO${temFerramentaPix ? `
-- SINAL DA CONSULTA (vale sobre o exemplo acima): se o que vai ser agendado precisa de consulta de avaliação (você informou a consulta de ${formatarReais(CONSULTA_AVALIACAO.valor)} em vez do valor do procedimento), no handoff chame a ferramenta enviar_pix com tipo "sinal" e valor ${CONSULTA_AVALIACAO.valor}, e a mensagem do handoff explica o sinal. Exemplo:
-Perfeito! Pra garantir seu horário, a gente pede o sinal de ${formatarReais(CONSULTA_AVALIACAO.valor)}, que é o valor da consulta e é abatido do procedimento como combinado 🤎 Te mandei o Pix aqui embaixo: é só tocar em "Copiar código Pix" e colar no app do banco. Assim que você mandar o comprovante, já te passo os horários à tarde 😊
+- SINAL DA CONSULTA (vale sobre o exemplo acima): se o que vai ser agendado precisa de consulta de avaliação (você informou a consulta de ${formatarReais(CONSULTA_AVALIACAO.valor)} em vez do valor do procedimento), no handoff chame a ferramenta enviar_pix com tipo "sinal" e valor ${CONSULTA_AVALIACAO.sinal}, e a mensagem do handoff explica o sinal. Exemplo:
+Perfeito! Pra garantir seu horário, a gente pede o sinal de ${formatarReais(CONSULTA_AVALIACAO.sinal)}, que é metade da consulta; a outra metade você paga aqui na clínica, no dia, e tudo é abatido do procedimento 🤎 Te mandei o Pix aqui embaixo: é só tocar em "Copiar código Pix" e colar no app do banco. Assim que você mandar o comprovante, já te passo os horários à tarde 😊
 QUALIFICADO_SILENCIO
 - Procedimento com valor da tabela (limpeza de pele, depilação, botox etc.) não tem sinal: handoff normal.` : ''}
 - Só faça esse handoff de agendamento se o valor já foi informado nesta conversa. Se ainda não foi, informe o valor primeiro (itens 1 e 2) e pergunte se pode seguir com o agendamento.`;

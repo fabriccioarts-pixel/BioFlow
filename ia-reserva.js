@@ -7,6 +7,10 @@
 // Módulo puro (fetch e relógio injetáveis): test/ia-reserva.test.mjs.
 
 export const MODELO_NATI = 'gemini-3.6-flash';
+import { CONSULTA_AVALIACAO, formatarReais } from './ia-valor.js';
+import { TAXA_LABIO, SINAL_SABADO } from './agenda-marcar.js';
+
+const CONSULTA = formatarReais(CONSULTA_AVALIACAO.valor);
 export const MODELO_NATI_RESERVA = 'gemini-3.5-flash-lite';
 export const LIMITE_PRINCIPAL_MS = 25000;
 export const LIMITE_RESERVA_MS = 30000;
@@ -20,7 +24,7 @@ ATENÇÃO REDOBRADA NESTA RESPOSTA:
 - Responda a TODAS as perguntas das últimas mensagens do paciente antes de seguir para o próximo passo.
 - Se ele disse quando quer ser chamado (ex.: "no início da semana"), use a ferramenta agendar_retorno AGORA, nesta resposta. É proibido escrever que vai chamar, avisar ou "dar um toque" sem a ferramenta ter devolvido agendado: true.
 - Você consegue ouvir as notas de voz que chegam junto da conversa: ouça e responda ao que foi dito. Nunca diga que não consegue ouvir áudio.
-- VALOR EM REAIS: escreva somente valores que consultar_preco devolveu nesta resposta ou que já estão na conversa. Para dizer qualquer preço, chame consultar_preco antes. Se ela devolver encontrado: false ou "ambiguo", é PROIBIDO dizer valor ou "a partir de" do tratamento: em tratamento facial (como HiPRO), apresente a consulta de avaliação de R$ 150,00, abatida se fechar no mesmo dia.`;
+- VALOR EM REAIS: escreva somente valores que consultar_preco devolveu nesta resposta ou que já estão na conversa. Para dizer qualquer preço, chame consultar_preco antes. Se ela devolver encontrado: false ou "ambiguo", é PROIBIDO dizer valor ou "a partir de" do tratamento: em tratamento facial (como HiPRO), apresente a consulta de avaliação de ${CONSULTA}, abatida do procedimento quando ele for realizado.`;
 
 // Vale a pena tentar outro modelo? Pedido inválido (400) ou chave recusada
 // (401/403) falhariam igual.
@@ -87,7 +91,7 @@ export function criarChamadaNati({ apiKey, fetchFn = fetch, agora = Date.now, es
 // Nos testes ele inventou preço de HiPRO ("R$ 2.500", "a partir de R$ 1.500")
 // com a tabela dizendo que não havia valor. A regra no prompt não basta: aqui
 // o código confere antes de sair.
-const VALORES_FIXOS = [150, 50]; // consulta de avaliação / taxa de reserva e sinal de sábado
+const VALORES_FIXOS = [CONSULTA_AVALIACAO.valor, CONSULTA_AVALIACAO.sinal, TAXA_LABIO, SINAL_SABADO]; // consulta e metade dela / reserva do lábio / sábado
 
 export function valoresEmReais(texto) {
     return [...String(texto || '').matchAll(/R\$\s*(\d[\d.]*(?:,\d{1,2})?)(\s*mil\b)?/gi)]
@@ -101,7 +105,7 @@ export function conferirReserva(texto, contents) {
     const conhecidos = new Set([...VALORES_FIXOS, ...partes.flatMap(p => valoresEmReais(p.functionResponse ? JSON.stringify(p.functionResponse.response) : p.text))]);
     const inventados = valoresEmReais(texto).filter(v => !conhecidos.has(v));
     const avisos = [];
-    if (inventados.length) avisos.push('Você escreveu valor em reais que não veio de consultar_preco nem está na conversa. Chame consultar_preco para o procedimento; se ela não devolver o valor, não escreva preço do tratamento (em tratamento facial, apresente a consulta de avaliação de R$ 150,00).');
+    if (inventados.length) avisos.push(`Você escreveu valor em reais que não veio de consultar_preco nem está na conversa. Chame consultar_preco para o procedimento; se ela não devolver o valor, não escreva preço do tratamento (em tratamento facial, apresente a consulta de avaliação de ${CONSULTA}).`);
     const programou = partes.some(p => p.functionResponse?.name === 'agendar_retorno' && p.functionResponse.response?.agendado === true);
     if (!programou && /\bte (chamo|dou um (toque|al[ôo]|oi))\b|\b(vou|pra|para) te (chamar|dar um (toque|al[ôo]|oi))\b/i.test(texto)) avisos.push('Você prometeu chamar o paciente sem programar. Use agendar_retorno agora, ou não prometa.');
     if (/n[ãa]o (consigo|consegui|posso|d[áa] (pra|para)) (te )?(ouvir|escutar)/i.test(texto) && partes.some(p => /^audio\//.test(p.inlineData?.mimeType || ''))) avisos.push('O áudio do paciente está anexado nesta conversa e você consegue ouvir. Ouça e responda ao que foi dito; se não der para entender, pergunte o que ele procura, sem dizer que não ouve áudio.');

@@ -72,7 +72,7 @@ test('preço inventado é grave; da tabela, da conversa e da avaliação passam'
     const conv = [u('quanto é o hipro?'), ferr('consultar_preco', { encontrado: false, ambiguo: true })];
     assert.equal(conferirReserva('O HiPRO fica R$ 2.500, em até 10x', conv).grave, true);
     assert.equal(conferirReserva('A partir de R$ 1.500', conv).grave, true);
-    assert.equal(conferirReserva('A avaliação é R$ 150,00', conv).avisos.length, 0);
+    assert.equal(conferirReserva('A avaliação é R$ 100,00, com sinal de R$ 50,00', conv).avisos.length, 0);
     assert.equal(conferirReserva('Fica R$ 1.000,00 ou 10x de R$ 100,00', [ferr('consultar_preco', { valor: 'R$ 1.000,00', parcelamento: 'em até 10x de R$ 100,00' })]).grave, false);
     assert.equal(conferirReserva('São R$ 179,90', [{ role: 'model', parts: [{ text: 'Investimento: R$ 179,90' }] }]).grave, false);
 });
