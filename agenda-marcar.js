@@ -6,6 +6,12 @@
 // dado inventado nunca vira cadastro nem horário na agenda.
 
 import { ehInjetavelDaEnfermagem } from './agenda-livre.js';
+import { CONSULTA_AVALIACAO, formatarReais } from './ia-valor.js';
+
+// Consulta de avaliação estética: valor, sinal no agendamento e restante na clínica.
+const CONSULTA = formatarReais(CONSULTA_AVALIACAO.valor);
+const SINAL = formatarReais(CONSULTA_AVALIACAO.sinal);
+const RESTANTE = formatarReais(CONSULTA_AVALIACAO.valor - CONSULTA_AVALIACAO.sinal);
 const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim();
 const MESES = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
@@ -119,16 +125,23 @@ export const OBSERVACAO_SINAL = 'SINAL PENDENTE (conferir o Pix)';
 
 // SÁBADO SÓ COM SINAL (escala 5x2, pedido da clínica em 18/12/2026): todo horário de
 // sábado reserva com sinal. Mínimo de R$ 50, abatido do procedimento. Consulta de
-// avaliação e preenchimento labial seguem com a taxa deles (R$ 150), que já é maior.
+// avaliação segue com o sinal dela (metade da consulta) e preenchimento labial com a
+// taxa de R$ 150; não somam com o de sábado.
 // A 1ª sessão cortesia do laser não entra: é de graça, não tem do que abater.
 export const SINAL_SABADO = 50;
+export const TAXA_LABIO = 150;
 export const ehSabado = (data) => /^\d{4}-\d{2}-\d{2}$/.test(String(data || '')) && new Date(`${data}T12:00:00Z`).getUTCDay() === 6;
-export function sinalDoAgendamento({ data, avaliacao = false, labio = false, cortesia = false, taxaPadrao = 150 }) {
-    if (avaliacao || labio) return taxaPadrao;
+export function sinalDoAgendamento({ data, avaliacao = false, labio = false, cortesia = false }) {
+    if (labio) return TAXA_LABIO;
+    if (avaliacao) return CONSULTA_AVALIACAO.sinal;
     if (ehSabado(data) && !cortesia) return SINAL_SABADO;
     return null;
 }
 // Protocolo da taxa pro sinal do sábado: troca só as linhas do valor e do abatimento.
+// Qual explicação vai: a do lábio, a da consulta ou a do sábado. Decide pelo procedimento
+// e não pelo valor: o sinal da consulta e o de sábado são os dois R$ 50.
+export const protocoloDaTaxa = (texto, { labio = false, avaliacao = false, sinal = null } = {}) =>
+    labio ? protocoloTaxaLabio(texto) : sinal && !avaliacao ? protocoloTaxaSabado(texto) : texto;
 export const protocoloTaxaSabado = (texto) => String(texto || '')
     .replace(/^(.*\*Valor:\*).*$/m, `$1 R$ ${SINAL_SABADO},00. Aos sábados todo horário é reservado com esse sinal, e ele já faz parte do valor do procedimento.`)
     .replace(/^(.*\*Volta pra você:\*).*$/m, `$1 os R$ ${SINAL_SABADO},00 são 100% abatidos do valor do procedimento. Você paga só o restante no dia.`);
@@ -136,7 +149,7 @@ export const protocoloTaxaSabado = (texto) => String(texto || '')
 export const WHATSAPP_AI_SINAL_SABADO_RULE = `
 
 SÁBADO SÓ COM SINAL (vale mais que "os outros procedimentos não têm taxa" e que a regra do Pix sobre procedimento com valor da tabela):
-- Todo horário de SÁBADO, de qualquer procedimento, é reservado com um sinal de no mínimo R$ ${SINAL_SABADO},00, abatido do valor do procedimento. Consulta de avaliação e preenchimento labial continuam com a taxa deles de R$ 150,00 (não somam as duas). A 1ª sessão cortesia do laser não tem sinal.
+- Todo horário de SÁBADO, de qualquer procedimento, é reservado com um sinal de no mínimo R$ ${SINAL_SABADO},00, abatido do valor do procedimento. A consulta de avaliação continua com o sinal dela (${SINAL}, metade da consulta) e o preenchimento labial com a taxa de R$ ${TAXA_LABIO},00: o de sábado não soma com eles. A 1ª sessão cortesia do laser não tem sinal.
 - Quando o paciente ESCOLHER um horário de sábado, na MESMA mensagem em que pede o nome e o nascimento, avise em uma frase: "Aos sábados, pra reservar o horário, tem um sinal de R$ ${SINAL_SABADO},00, que é abatido do valor do procedimento". Não fale disso ao oferecer horários de segunda a sexta.
 - Se ele não quiser pagar sinal, ofereça um horário de segunda a sexta (sem sinal), sem pressionar.
 - O resto é igual à TAXA DE RESERVA acima: a cobrança vem só depois do horário escolhido (e confirmado, quando quem lança é a equipe), remarcar ou cancelar com 24 horas de antecedência, e em agendar_horario com agendado: true e sinal_pendente: true chame enviar_pix com tipo "sinal" e o valor de "sinal" que a ferramenta devolveu.`;
@@ -213,7 +226,7 @@ MARCAR O HORÁRIO (ferramenta agendar_horario — vale mais que a regra AGENDA a
 - 1) Quando o paciente ESCOLHER o horário, não faça handoff: repita o procedimento que ele pediu, o dia e a hora ("Botox na terça (dia 22) às 11h, então") e peça, numa mensagem só, o nome completo e a data de nascimento dele, "pra eu já deixar marcado". ANTES de pedir, releia a conversa inteira: se ele já escreveu algum dos dois (mesmo pra outra pessoa da equipe, mesmo muitas mensagens atrás), use o que ele escreveu e peça só o que falta; se já escreveu os dois, não peça nada e vá pro passo 2. Pedir de novo um dado que ele já mandou é erro grave.
 - 2) Com os dois dados escritos por ele, chame agendar_horario. Nunca chame com dado que ele não escreveu.
 - 3) agendado: true → confirme em uma mensagem curta: procedimento, dia e hora, e o endereço de Taguatinga. Aqui (e só aqui) pode dizer "agendado". NÃO escreva QUALIFICADO_SILENCIO e não faça outra pergunta de agendamento.
-- CONSULTA DE AVALIAÇÃO (vale mais que a regra do sinal acima, que manda o Pix antes de marcar): siga os mesmos passos 1 e 2, SEM falar do Pix ainda. Quando agendar_horario devolver agendado: true com sinal_pendente: true, chame enviar_pix com tipo "sinal" e o valor da consulta. Na mensagem final: diga que o horário ficou reservado (dia, hora e endereço), avise que mandou logo abaixo como funciona a taxa de reserva e o Pix, e peça o comprovante aqui. Nunca diga que o pagamento foi recebido. Na ÚLTIMA linha, sozinha, QUALIFICADO_SILENCIO (a equipe confere o Pix). Se agendado for false, NÃO mande o Pix.
+- CONSULTA DE AVALIAÇÃO (vale mais que a regra do sinal acima, que manda o Pix antes de marcar): siga os mesmos passos 1 e 2, SEM falar do Pix ainda. Quando agendar_horario devolver agendado: true com sinal_pendente: true, chame enviar_pix com tipo "sinal" e o valor de "sinal" que a ferramenta devolveu (${SINAL}, metade da consulta). Na mensagem final: diga que o horário ficou reservado (dia, hora e endereço), avise que mandou logo abaixo como funciona a taxa de reserva e o Pix, e peça o comprovante aqui. Nunca diga que o pagamento foi recebido. Na ÚLTIMA linha, sozinha, QUALIFICADO_SILENCIO (a equipe confere o Pix). Se agendado for false, NÃO mande o Pix.
 - Se depois de marcado o paciente disser que o procedimento, o dia ou qualquer dado está errado, você NÃO consegue corrigir: nunca diga que ajustou, trocou ou corrigiu. Peça desculpa, diga que vai verificar a correção e faça o handoff (QUALIFICADO_SILENCIO).
 - agendado: false com combinado: true → o horário está COMBINADO, mas ainda não confirmado. Diga em uma mensagem curta que anotou o procedimento, o dia e a hora, e que vai confirmar esse horário e já retorna por aqui. NUNCA diga "agendado", "marcado", "reservado", "confirmado" ou "te esperamos". NÃO mande Pix nem cobre a taxa agora. Na ÚLTIMA linha, sozinha, QUALIFICADO_SILENCIO. Ex.: "Perfeito, Ana! Anotei aqui: consulta ortomolecular na terça (dia 22) às 9h. Vou confirmar esse horário e já te retorno 😊"
 - agendado: false sem combinado → NUNCA diga que marcou. motivo "horario_ocupado": diga que esse horário não está disponível (nunca "acabou de ser preenchido" nem outro porquê) e ofereça as "opcoes" devolvidas; se não vier nenhuma, faça o handoff. "profissional_em_planaltina": nesse dia o profissional atende em Planaltina; explique isso e ofereça as "opcoes" de Taguatinga. "clinica_fechada": a clínica não abre nesse dia; ofereça as "opcoes". "dia_a_confirmar": NUNCA diga que está ocupado; diga que vai confirmar esse dia e faça o handoff. "data_alem_da_agenda": a data é longe e a equipe é quem confirma; NUNCA diga que está ocupado ou preenchido, diga que vai confirmar esse horário e faça o handoff. "precisa_de_prescricao": pergunte se ele já tem a prescrição médica do soro; sem ela não dá pra combinar. "precisa_de_avaliacao": esse procedimento começa pela consulta de avaliação; ofereça horário de consultar_horarios com procedimento "consulta de avaliação". "falta_nome_completo" ou "falta_nascimento": peça só esse dado. "procedimento_diferente": você mandou um procedimento que não foi falado na conversa; releia o que o paciente pediu e chame de novo com o certo, sem comentar com ele. Qualquer outro motivo: faça o handoff (um minutinho pra confirmar + QUALIFICADO_SILENCIO), sem explicar o motivo.`;
@@ -240,7 +253,7 @@ export const WHATSAPP_AI_TAXA_RESERVA_RULE = `
 
 TAXA DE RESERVA E PROCURA ALTA (vale mais que qualquer instrução acima sobre o sinal da consulta):
 - ORDEM: primeiro o paciente escolhe o dia e o horário; a cobrança vem só DEPOIS, pra reservar aquele horário. Nunca mande nem peça o sinal antes disso. Em Planaltina, onde você não marca, faça o handoff pra ver os horários SEM cobrar e sem chamar enviar_pix: a equipe cobra quando o horário for escolhido.
-- Chame o sinal de "taxa de reserva". Ela existe SÓ em dois casos. Na consulta de avaliação, é o próprio valor da consulta (não é um valor a mais) e é abatida do procedimento como já combinado. No preenchimento labial, é de R$ 150,00 e já faz parte do valor do preenchimento: o paciente paga o restante no dia. Os outros procedimentos com valor da tabela (botox, limpeza de pele, depilação...) não têm taxa.
+- Chame o sinal de "taxa de reserva". Ela existe SÓ em dois casos. Na consulta de avaliação (${CONSULTA}), é metade do valor da consulta: ${SINAL} no agendamento, e os outros ${RESTANTE} a pessoa paga na clínica, no dia (não é um valor a mais). Todo o valor da consulta é abatido do procedimento quando ele for realizado, mesmo que não seja no mesmo dia. Se a pessoa preferir pagar a consulta inteira de uma vez, pode. No preenchimento labial, é de R$ 150,00 e já faz parte do valor do preenchimento: o paciente paga o restante no dia. Os outros procedimentos com valor da tabela (botox, limpeza de pele, depilação...) não têm taxa.
 - PROCURA ALTA: ao oferecer os horários, diga com leveza que a procura está alta e os horários são preenchidos rápido (por isso a clínica já reserva). Uma frase curta. Nunca invente número de vagas ou de pessoas, nem "última vaga" ou prazo pra pagar, e não pressione.
 - PROTOCOLO: a clínica tem uma mensagem pronta que explica a taxa inteira (valor, pra que serve, abatimento, remarcação e devolução). Ela sai SOZINHA logo depois da sua mensagem quando você manda o Pix da taxa: não repita essas explicações, só avise que está logo abaixo.
 - DÚVIDA OU RESISTÊNCIA à taxa antes disso ("não entendi esse sinal", "tem que pagar antes?", "pago no dia", "mando mais perto", "e se eu não puder ir?", "é golpe?"): acolha e responda em uma ou duas frases curtas exatamente o que ele perguntou, chame enviar_protocolo_taxa e avise que está mandando abaixo certinho como funciona. Não discuta, não pressione, não ameace perder a vaga e não dispense a taxa nem ofereça desconto. Se a ferramenta disser ja_enviado, só responda a dúvida. Depois siga do ponto em que a conversa estava (se falta escolher o horário, volte a isso). Se ele recusar de vez, ou pedir pra pagar só no dia, diga que vai verificar e faça o handoff.
@@ -259,11 +272,11 @@ export const protocoloTaxaLabio = (texto) => String(texto || '')
     .replace(/^(.*\*Volta pra você:\*).*$/m, '$1 os R$ 150,00 são 100% abatidos do valor do preenchimento. Você paga só o restante no dia.');
 export const PROTOCOLO_TAXA_PADRAO = `*Como funciona a taxa de reserva* 🤎
 
-✅ *Valor:* R$ 150,00. É o próprio valor da consulta de avaliação, não é uma cobrança a mais.
+✅ *Valor:* ${SINAL}, metade da consulta de avaliação (${CONSULTA}). Não é uma cobrança a mais: os outros ${RESTANTE} você paga na clínica, no dia.
 
 ✅ *Pra que serve:* deixar o horário reservado só pra você. A procura está alta e as vagas são preenchidas rápido.
 
-✅ *Volta pra você:* fechando o procedimento no mesmo dia da avaliação, os R$ 150,00 são 100% abatidos do valor.
+✅ *Volta pra você:* os ${CONSULTA} da consulta são 100% abatidos do valor do procedimento quando você realizar.
 
 ✅ *Precisou remarcar?* Avise até 24 horas antes e você não paga de novo.
 

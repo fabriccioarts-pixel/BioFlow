@@ -111,7 +111,7 @@ test('vaga exata aceita hora fora da grade de 30 min, e data longe não vira "oc
 });
 
 test('protocolo da taxa: conteúdo certo e não repete na conversa', () => {
-    for (const re of [/R\$ 150,00/, /não é uma cobrança a mais/, /no mesmo dia/, /remarcar\?\* Avise até 24 horas antes/, /cancelar\?\* Avise até 24 horas antes e a gente devolve/]) assert.match(PROTOCOLO_TAXA_PADRAO, re);
+    for (const re of [/R\$ 50,00, metade da consulta de avaliação \(R\$ 100,00\)/, /Não é uma cobrança a mais/, /quando você realizar/, /remarcar\?\* Avise até 24 horas antes/, /cancelar\?\* Avise até 24 horas antes e a gente devolve/]) assert.match(PROTOCOLO_TAXA_PADRAO, re);
     assert.equal(protocoloJaEnviado(PROTOCOLO_TAXA_PADRAO, ['Oi', PROTOCOLO_TAXA_PADRAO.replace(/\*/g, '')]), true);
     assert.equal(protocoloJaEnviado(PROTOCOLO_TAXA_PADRAO, ['a taxa de reserva é de R$ 150,00']), false);
 });

@@ -48,7 +48,7 @@ import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idade
 import { norm as normSuplemento, limparFicha, lerFoto } from './suplementos-busca.js';
 import { bloqueioNoHorario, horaTexto } from './agenda-bloqueio.js';
 import { montarHistorico, periodoValido } from './agenda-historico.js';
-import { WHATSAPP_AI_COMBINAR_RULE, protocoloTaxaLabio, semMarcaNati, telefoneAmigo, mesmoPrimeiroNome, quemAtende, ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE, PROTOCOLO_TOOL_DECLARATION, PROTOCOLO_TAXA_ATALHO, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado, ehCortesiaLaser, CORTESIA_TAG, OBSERVACAO_CORTESIA, sinalDoAgendamento, ehSabado, protocoloTaxaSabado, WHATSAPP_AI_SINAL_SABADO_RULE } from './agenda-marcar.js';
+import { WHATSAPP_AI_COMBINAR_RULE, semMarcaNati, telefoneAmigo, mesmoPrimeiroNome, quemAtende, ehConsultaAvaliacao, mesmoProcedimento, procedimentoFoiFalado, validarDadosPaciente, horaFoiFalada, agendamentoDoFone, pacienteExistente, montarAtendimento, AGENDAR_TOOL_DECLARATION, WHATSAPP_AI_AGENDAR_RULE, WHATSAPP_AI_TAXA_RESERVA_RULE, PROTOCOLO_TOOL_DECLARATION, PROTOCOLO_TAXA_ATALHO, PROTOCOLO_TAXA_PADRAO, protocoloJaEnviado, ehCortesiaLaser, CORTESIA_TAG, OBSERVACAO_CORTESIA, sinalDoAgendamento, ehSabado, protocoloDaTaxa, TAXA_LABIO, WHATSAPP_AI_SINAL_SABADO_RULE } from './agenda-marcar.js';
 import { comAusencias, ehInjetavelDaEnfermagem, vagaParaEquipe, combinadosComoAgenda, vagasDoAmigo, comDuracaoDoLabio, ehLabio, LABIO, acharProcedimento, horariosLivres, motivoSemVaga, vagaExata, somarDias, HORARIOS_TOOL_DECLARATION, WHATSAPP_AI_HORARIOS_RULE, HORIZONTE_DIAS, HISTORICO_DIAS } from './agenda-livre.js';
 import { regraDddParaIa } from './ddd-regiao.js';
 import { respostaBioestimuladorParaIa, respostaGrupoParaIa, respostaDepilacaoParaIa } from './ia-grupos-preco.js';
@@ -2931,7 +2931,7 @@ async function marcarHorarioParaIa(phone, args) {
     // 1ª sessão de axila ou buço por nossa conta (oferta de 18/12/2026).
     const cortesia = args.cortesia_laser === true && ehCortesiaLaser(args.procedimento);
     // Sábado (escala 5x2, 18/12/2026): todo horário entra com sinal, mínimo de R$ 50.
-    const sinalValor = sinalDoAgendamento({ data, avaliacao, labio: ehLabio(args.procedimento), cortesia, taxaPadrao: CONSULTA_AVALIACAO.valor });
+    const sinalValor = sinalDoAgendamento({ data, avaliacao, labio: ehLabio(args.procedimento), cortesia });
     const comTaxa = sinalValor != null;
     const textoSinal = comTaxa ? `R$ ${sinalValor},00${ehSabado(data) && !avaliacao && !ehLabio(args.procedimento) ? ' (sinal de sábado)' : ''}` : '';
     const avisoCortesia = cortesia ? ` 🎁 ${OBSERVACAO_CORTESIA}` : '';
@@ -2980,7 +2980,7 @@ async function marcarHorarioParaIa(phone, args) {
         if (ja) {
             const igual = ja.start_date.slice(0, 16) === `${data}T${hora}` && mesmoProcedimento(ja.agenda_event?.name, avaliacao ? args.procedimento : proc.eventoNome || proc.nome);
             if (!igual) await schedNotify(`⚠️ ${dados.nome} pediu ${proc.nome} em ${diaBr(data)} às ${hora}, mas já tem ${ja.agenda_event?.name || 'um horário'} em ${diaBr(ja.start_date.slice(0, 10))} às ${ja.start_date.slice(11, 16)}. A Nati não mexeu: confira no Amigo.`, phone).catch(() => {});
-            return igual ? { agendado: true, ja_estava_marcado: true, dia: diaBr(data), hora, ...(comTaxa ? { procedimento: proc.nome, sinal_pendente: true, sinal: sinalValor } : {}) } : nao('ja_tem_agendamento');
+            return igual ? { agendado: true, ja_estava_marcado: true, dia: diaBr(data), hora, ...(comTaxa ? { procedimento: proc.nome, sinal_pendente: true, sinal: sinalValor, avaliacao } : {}) } : nao('ja_tem_agendamento');
         }
         const livre = vagaExata({ ...ag, procedimento: args.procedimento, profissional, data, hora });
         const vaga = sozinha ? livre : null;
@@ -3051,7 +3051,7 @@ async function marcarHorarioParaIa(phone, args) {
                 await fireCapiForLead(lead.id, 'Lead').catch(() => {});
             }
         } catch (e) { console.error('agendar_horario: marcado, mas falhou o registro no CRM:', e.message); }
-        return { agendado: true, procedimento: vaga.procedimento, dia: diaBr(data), hora, unidade: 'Taguatinga', ...(cortesia ? { cortesia: 'a 1ª sessão é por nossa conta: confirme isso a ela' } : {}), ...(comTaxa ? { sinal_pendente: true, sinal: sinalValor } : {}) };
+        return { agendado: true, procedimento: vaga.procedimento, dia: diaBr(data), hora, unidade: 'Taguatinga', ...(cortesia ? { cortesia: 'a 1ª sessão é por nossa conta: confirme isso a ela' } : {}), ...(comTaxa ? { sinal_pendente: true, sinal: sinalValor, avaliacao } : {}) };
     } finally {
         await queryD1('DELETE FROM ia_agenda_travas WHERE chave = ?', [chave]).catch(() => {});
     }
@@ -3681,7 +3681,7 @@ async function callGeminiForWhatsappReply(phone) {
     const jaAgendado = agendarAtivo ? await agendamentoIaContexto(phone) : { texto: '', avaliacao: false };
     const valorRule = valorAntesDeAgendarRule({ temFerramentaPreco: precoAtivo, temFerramentaFoto: mediaEnabled, temFerramentaPix: pixAtivo });
     // DDD depois das regras de valor: vale sobre o "você é de Brasília ou região?" do contexto.
-    const pixRule = pixAtivo ? whatsappAiPixRule({ sinalValor: CONSULTA_AVALIACAO.valor, abatimento: CONSULTA_AVALIACAO.abatimento }) : '';
+    const pixRule = pixAtivo ? whatsappAiPixRule({ sinalValor: CONSULTA_AVALIACAO.sinal, pagamento: CONSULTA_AVALIACAO.pagamento, abatimento: CONSULTA_AVALIACAO.abatimento }) : '';
     // ORDEM (17/12/2026): primeiro tudo que é IGUAL em toda conversa, depois o
     // que muda (hora, anúncio, segundo cérebro, DDD, agendamento, retomada,
     // abertura). O Gemini cobra menos pelo começo do prompt que se repete entre
@@ -3742,7 +3742,7 @@ async function callGeminiForWhatsappReply(phone) {
         const labio = agendou ? ehLabio(agendou.procedimento) : jaAgendado.texto ? jaAgendado.labio
             : daClinica.some(ehLabio) && !daClinica.some(t => /consulta de avalia/i.test(t));
         const base = await getProtocoloTaxa();
-        const texto = agendou?.sinal && agendou.sinal !== CONSULTA_AVALIACAO.valor ? protocoloTaxaSabado(base) : labio ? protocoloTaxaLabio(base) : base;
+        const texto = protocoloDaTaxa(base, { labio, avaliacao: agendou?.avaliacao, sinal: agendou?.sinal });
         if (protocoloJaEnviado(texto, daClinica)) return { enviado: false, ja_enviado: true, motivo: 'A explicação da taxa já foi enviada nesta conversa. Só responda a dúvida, sem dizer que mandou de novo.' };
         protocoloTaxa = texto;
         return { enviado: true, aviso: 'A explicação completa vai logo depois da sua mensagem. Não repita o conteúdo dela.' };
@@ -3766,7 +3766,7 @@ async function callGeminiForWhatsappReply(phone) {
                 const daClinica = msgs.filter(m => m.out).map(m => m.texto);
                 const pixRecentes = daClinica.map(t => valorDoPixNoHistorico(t.trim())).filter(x => x != null);
                 const permitidos = valoresPermitidos(await getPrecosIa(), podeInformarValor, [CONSULTA_AVALIACAO.valor, 150]);
-                const r = validarPixDaIa({ valor: args.valor, textosPaciente: doPaciente, mensagensDaClinica: daClinica.filter(m => !m.startsWith('💠')), permitidos, pixRecentes, tipo: args.tipo === 'sinal' ? 'sinal' : 'pagamento', sinalValor: agendou?.sinal || CONSULTA_AVALIACAO.valor });
+                const r = validarPixDaIa({ valor: args.valor, textosPaciente: doPaciente, mensagensDaClinica: daClinica.filter(m => !m.startsWith('💠')), permitidos, pixRecentes, tipo: args.tipo === 'sinal' ? 'sinal' : 'pagamento', sinalValor: agendou?.sinal || (jaAgendado.labio ? TAXA_LABIO : CONSULTA_AVALIACAO.sinal) });
                 if (!r.ok) return { enviado: false, motivo: r.motivo, ...(r.ja_enviado ? { ja_enviado: true } : {}) };
                 pixPedido = { valor: r.valor, item: String(args.referente || '').slice(0, 60) || (args.tipo === 'sinal' ? 'Taxa de reserva' : 'Atendimento Natuclinic') };
                 const comProtocolo = agendarAtivo && args.tipo === 'sinal' && (await pedirProtocolo()).enviado;
