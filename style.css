@@ -9269,11 +9269,42 @@ body:has(#login-overlay.active) header { display: none; }
     box-sizing: border-box;
 }
 
-.chat-empty-fallback-icon {
-    font-size: 4rem;
-    opacity: 0.16;
-    margin-bottom: 1.2rem;
-    color: var(--accent-success);
+/* Nati no notebook: 6 quadros lado a lado em nati-notebook.webp. Digita e pisca
+   uma vez a cada volta. Só o transform se move (ver .nati-rosto). */
+.nati-notebook {
+    position: relative; display: block; flex: none; overflow: hidden;
+    width: 132px; height: 170px; margin-bottom: 1.1rem;
+}
+.nati-notebook::before {
+    content: ''; position: absolute; top: 0; left: 0; width: 600%; height: 100%;
+    background: url('nati-notebook.webp') 0 0 / 100% 100% no-repeat;
+    animation: natiDigita 4.8s step-end infinite !important;
+}
+@keyframes natiDigita {
+    0% { transform: translateX(0); }
+    4.17% { transform: translateX(-50%); }
+    8.33% { transform: translateX(-66.6667%); }
+    12.5% { transform: translateX(-83.3333%); }
+    16.67% { transform: translateX(0); }
+    20.83% { transform: translateX(-50%); }
+    25% { transform: translateX(-66.6667%); }
+    29.17% { transform: translateX(-83.3333%); }
+    33.33% { transform: translateX(0); }
+    37.5% { transform: translateX(-50%); }
+    41.67% { transform: translateX(-66.6667%); }
+    45.83% { transform: translateX(-83.3333%); }
+    50% { transform: translateX(0); }
+    54.17% { transform: translateX(-50%); }
+    58.33% { transform: translateX(-66.6667%); }
+    62.5% { transform: translateX(-83.3333%); }
+    66.67% { transform: translateX(0); }
+    70.83% { transform: translateX(-50%); }
+    75% { transform: translateX(-66.6667%); }
+    79.17% { transform: translateX(-83.3333%); }
+    83.33% { transform: translateX(0); }
+    87.5% { transform: translateX(-16.6667%); }
+    91.67% { transform: translateX(-33.3333%); }
+    95.83% { transform: translateX(-16.6667%); }
 }
 
 .chat-empty-title {
@@ -9822,7 +9853,8 @@ h1, h2,
 }
 
 /* --- Painel "Agente de IA" (topbar) --- */
-#ai-agent-panel.open { transform: translateX(0) !important; }
+/* Sombra só com o painel aberto: fechado, ela vazava na borda direita da tela. */
+#ai-agent-panel.open { transform: translateX(0) !important; box-shadow: -8px 0 24px rgba(0, 0, 0, 0.25); }
 
 .ai-agent-chip {
     text-align: left;
