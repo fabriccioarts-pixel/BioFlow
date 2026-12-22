@@ -28,6 +28,8 @@
         return nome ? `${oi}, ${nome.charAt(0).toUpperCase() + nome.slice(1)}` : oi;
     }
 
+    const horaDoResumo = (r) => r && r.gerado_em ? new Date(r.gerado_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }) : '';
+
     function renderCabeca(d) {
         const data = diaUTC(d.dia);
         const semana = data.toLocaleDateString('pt-BR', { weekday: 'long', timeZone: 'UTC' });
@@ -38,8 +40,7 @@
         const r = d.resumo;
         let meta = '';
         if (r && r.gerado_em) {
-            const hora = new Date(r.gerado_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
-            meta = `Resumo das ${hora}`;
+            meta = `Resumo das ${horaDoResumo(r)}`;
         } else if (d.antes_do_horario) {
             meta = `O resumo sai às ${d.hora_resumo}`;
         } else if (d.gerando) {
@@ -183,16 +184,19 @@
     // Agenda Completa lê com getUTCHours. Converter pra Brasília adiantava 3 horas.
     const horaAmigo = (iso) => { const d = new Date(iso); return isNaN(d) ? null : d.getUTCHours() * 60 + d.getUTCMinutes(); };
     const hhmm = (min) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+    // Quem chegou e ninguém finalizou no Amigo ficava "em atendimento" o dia todo.
+    // Passados 15 min do fim marcado, conta como horário que passou.
+    const TOLERANCIA_FIM = 15;
     function situacaoAtt(att, agoraMin, ini, fim) {
         if (att.canceled || att.status === 'canceled') return 'cancelou';
         if (att.missed || att.status === 'missed') return 'faltou';
         if (att.done || att.status === 'done') return 'feito';
-        if (att.arrived || att.in_attendance || att.status === 'arrived' || att.status === 'in_attendance') return 'agora';
+        if (att.arrived || att.in_attendance || att.status === 'arrived' || att.status === 'in_attendance') return agoraMin < fim + TOLERANCIA_FIM ? 'agora' : 'passou';
         if (ini <= agoraMin && agoraMin < fim) return 'agora';
         if (fim <= agoraMin) return 'passou';
         return att.confirmed_at || att.status === 'confirmed' ? 'confirmado' : 'aguardando';
     }
-    const ROTULO_SIT = { cancelou: 'Cancelou', faltou: 'Faltou', feito: 'Atendido', agora: 'Em atendimento', passou: 'Horário passou', confirmado: 'Confirmado', aguardando: 'Não confirmou' };
+    const ROTULO_SIT = { cancelou: 'Cancelou', faltou: 'Faltou', feito: 'Atendido', agora: 'Em atendimento', passou: 'Passou do horário, sem finalizar', confirmado: 'Confirmado', aguardando: 'Não confirmou' };
 
     async function carregarAgendaHoje(forcar) {
         const bloco = $('hoje-agenda-bloco');
@@ -250,6 +254,8 @@
             proxHtml += `<div class="hoje-prox"><span class="hoje-prox-rot">Próximo</span><strong>Sem mais atendimentos hoje</strong></div>`;
         }
         if (agora.length) proxHtml += `<div class="hoje-prox hoje-prox--agora"><span class="hoje-prox-rot"><i class="hoje-pulso"></i>Agora</span><strong>${agora.length} em atendimento</strong><small>${esc(agora.slice(0, 2).map(nomeDe).join(', '))}${agora.length > 2 ? '…' : ''}</small></div>`;
+        const semFinalizar = ativos.filter(x => x.sit === 'passou');
+        if (semFinalizar.length) proxHtml += `<div class="hoje-prox"><span class="hoje-prox-rot">Passou do horário</span><strong>${semFinalizar.length} sem finalizar</strong><small>${esc(semFinalizar.slice(0, 2).map(nomeDe).join(', '))}${semFinalizar.length > 2 ? '…' : ''}</small></div>`;
         const semConfirmar = ativos.filter(x => x.sit === 'aguardando').length;
         if (semConfirmar) proxHtml += `<div class="hoje-prox"><span class="hoje-prox-rot">Ainda não confirmaram</span><strong>${semConfirmar} atendimento${semConfirmar > 1 ? 's' : ''}</strong><small>depois de agora</small></div>`;
         $('hoje-agenda-proximo').innerHTML = proxHtml;
@@ -279,12 +285,12 @@
         const agoraDentro = agoraMin >= ini0 && agoraMin <= fim0;
         $('hoje-agenda-trilho').innerHTML = `
             <div class="hoje-ag-pista" style="--ag-n:${nFaixas}">
-                ${horas.map((h, i) => `<span class="hoje-ag-hora${i % passo ? ' is-menor' : ''}" style="left:${pos(h)}%"><b>${i % passo || (agoraDentro && Math.abs(h - agoraMin) < total / 24) ? '' : String(h / 60).padStart(2, '0') + 'h'}</b></span>`).join('')}
+                ${horas.map((h, i) => `<span class="hoje-ag-hora${i % passo ? ' is-menor' : ''}${agoraDentro && Math.abs(h - agoraMin) < total / 9 ? ' is-perto' : ''}" style="left:${pos(h)}%"><b>${i % passo || (agoraDentro && Math.abs(h - agoraMin) < total / 24) ? '' : String(h / 60).padStart(2, '0') + 'h'}</b></span>`).join('')}
                 ${blocos}
                 ${agoraDentro ? `<span class="hoje-ag-agora" style="left:${pos(agoraMin)}%"><b>${hhmm(agoraMin)}</b></span>` : ''}
             </div>
             <div class="hoje-ag-legenda">
-                <span><i class="is-feito"></i>Atendido</span><span><i class="is-agora"></i>Agora</span><span><i class="is-confirmado"></i>Confirmado</span><span><i class="is-aguardando"></i>Não confirmou</span><span><i class="is-faltou"></i>Faltou</span>
+                <span><i class="is-feito"></i>Atendido</span><span><i class="is-agora"></i>Agora</span><span><i class="is-passou"></i>Passou do horário</span><span><i class="is-confirmado"></i>Confirmado</span><span><i class="is-aguardando"></i>Não confirmou</span><span><i class="is-faltou"></i>Faltou</span>
             </div>`;
     }
 
@@ -355,7 +361,9 @@
             box.innerHTML = `<p class="hoje-vazio">Não consegui gerar o resumo com o Gemini agora${r.erro_ia ? ` (${esc(r.erro_ia)})` : ''}. Tente “Atualizar resumo” em alguns minutos.</p>`;
             return;
         }
-        box.innerHTML = `<p>${esc(ia.resumo)}</p>`;
+        // O texto é uma foto da hora em que foi escrito; a agenda acima é ao vivo.
+        const feitoAs = horaDoResumo(r);
+        box.innerHTML = `<p>${esc(ia.resumo)}</p>${feitoAs ? `<small class="hoje-nota">Escrito às ${esc(feitoAs)}. Os números podem ter mudado; a agenda acima está ao vivo.</small>` : ''}`;
         renderPrioridades(d, (Array.isArray(ia.prioridades) ? ia.prioridades : []).slice(0, 4).map(String));
     }
 
