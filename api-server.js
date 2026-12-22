@@ -593,7 +593,7 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                     }
                     if (e) throw e;
                 }
-                await waChatsCacheTouch(from, msg_body, 'in', msgTimestamp);
+                await waChatsCacheTouch(from, msg_body, 'in', msgTimestamp, bizPhoneIdIn);
                 await waMarcarConversa(from, bizPhoneIdIn, msgTimestamp);
 
                 // 2. Verifica se o lead já existe no Kanban — casa qualquer forma equivalente
@@ -631,9 +631,10 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                         'INSERT INTO leads (id, nome, telefone, origem, born, owner_id, column_id, fb_click_id, email, notas, ctwa_clid, ad_referral) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                         [newLeadId, profileName, normalizePhoneBR(from), origemLead, '', '', 'col-entrada', '', '', notasAdicionais, ctwaClid, adRefJson]
                     );
-                    // Já conversava com a equipe pelo celular: a Nati não entra no meio.
+                    // Lead NOVO num número da equipe: a Nati atende, se estiver liberada nele. Quem já
+                    // está no CRM ou já conversava pelo celular fica com a equipe.
                     if (numeroSoDaEquipe(bizPhoneIdIn, waNumeroPadrao())) {
-                        try { if (await equipeAtendePeloCelular(from)) await natiSaiDaConversa(from); } catch (e) { console.error('lead do celular:', e.message); }
+                        try { if (!(await equipeAtendePeloCelular(from))) await natiEntraNaConversa(newLeadId, from, waBizNorm(bizPhoneIdIn)); } catch (e) { console.error('lead do celular:', e.message); }
                     }
                     console.log(`Novo lead criado a partir do WhatsApp: ${profileName} (${from}) - Origem: ${origemLead}`);
 
@@ -709,7 +710,7 @@ app.post('/api/whatsapp/webhook', webhookLimiter, async (req, res) => {
                     // a lista de conversas SEM refazer a consulta cara (só remendo local).
                     try {
                         broadcastLeadsUpdate('wa_message', resolvedLeadId, {
-                            phone: from, preview: msg_body, msg_ts: msgTimestamp
+                            phone: from, preview: msg_body, msg_ts: msgTimestamp, biz: waBizNorm(bizPhoneIdIn)
                         });
                     } catch (e) {}
                 }
@@ -1044,6 +1045,10 @@ function waNumerosTabelas() {
                 historico_progresso INTEGER, conectado_em DATETIME, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)`);
             // Nati liberada nesse número (além do principal, onde ela sempre atende).
             await queryD1('ALTER TABLE wa_numeros ADD COLUMN nati INTEGER DEFAULT 0').catch(() => {});
+            // Número da equipe em que a Nati atende ESTE lead (lead novo que chegou por ele,
+            // ou "Ligar IA" na conversa dele). Vazio = nesse número quem responde é a equipe.
+            await queryD1('ALTER TABLE leads ADD COLUMN nati_biz TEXT').catch(() => {});
+            await queryD1('CREATE INDEX IF NOT EXISTS idx_wa_messages_biz ON wa_messages (biz_phone_id, phone, timestamp)').catch(() => {});
             await queryD1(`CREATE TABLE IF NOT EXISTS wa_conversa_numero (
                 phone TEXT PRIMARY KEY, biz_phone_id TEXT NOT NULL, ultima_msg DATETIME, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)`);
             await queryD1(`CREATE TABLE IF NOT EXISTS wa_contatos_celular (
@@ -1120,8 +1125,8 @@ async function waInfoDaMidia(mediaId, { signal } = {}) {
 
 // Os modelos (templates) aprovados são da conta do número principal. Conversa
 // num número de outra conta do WhatsApp: o modelo sai pelo principal.
-async function waNumeroParaTemplate(to) {
-    const id = await waNumeroPara(to), padrao = waNumeroPadrao();
+async function waNumeroParaTemplate(to, biz = null) {
+    const id = await waNumeroPara(to, biz), padrao = waNumeroPadrao();
     if (id === padrao) return id;
     try {
         const r = await queryD1('SELECT waba_id FROM wa_numeros WHERE phone_number_id = ?', [id]);
@@ -1131,11 +1136,31 @@ async function waNumeroParaTemplate(to) {
     return id;
 }
 
-// Número por onde responder essa conversa. Cache curto (60 s) pra não consultar
-// o banco a cada balão da Nati.
+// Conversa = telefone + número da clínica. O mesmo paciente falando com dois
+// números tem duas conversas (a janela de 24 h da Meta também é por número).
+// biz: '' = principal; id = outro número; null = não informado (vale o telefone todo).
+// Mensagem antiga, sem número gravado, é do principal.
+const waBizNorm = (b) => { const d = waSoDigitos(b); return d === waSoDigitos(waNumeroPadrao()) ? '' : d; };
+const waBizPedido = (v) => (v === undefined || v === null ? null : waBizNorm(v));
+function waFiltroBiz(biz, col = 'biz_phone_id') {
+    if (biz === null || biz === undefined) return { sql: '', params: [] };
+    if (biz === '') return { sql: ` AND (${col} IS NULL OR ${col} = ?)`, params: [waNumeroPadrao()] };
+    return { sql: ` AND ${col} = ?`, params: [biz] };
+}
+
+// Número por onde responder essa conversa. Com biz (conversa aberta na tela), é
+// ele; sem biz, o da última mensagem do paciente. Cache curto (60 s) pra não
+// consultar o banco a cada balão da Nati.
 const waNumeroCache = new Map();
-async function waNumeroPara(to) {
+async function waNumeroPara(to, biz = null) {
     const padrao = waNumeroPadrao();
+    if (biz === '') return padrao;
+    if (biz) {
+        await waNumerosTabelas();
+        const n = await queryD1('SELECT status FROM wa_numeros WHERE phone_number_id = ?', [biz]);
+        if (!n || !n[0] || !n[0].status || n[0].status === 'desconectado') throw new Error('O número da clínica desta conversa está desconectado do CRM.');
+        return biz;
+    }
     const chave = waSoDigitos(to);
     if (!chave) return padrao;
     const c = waNumeroCache.get(chave);
@@ -1188,29 +1213,50 @@ async function waNumeroDaEquipe(phone) {
         const r = await queryD1(`SELECT c.biz_phone_id, n.nati FROM wa_conversa_numero c LEFT JOIN wa_numeros n ON n.phone_number_id = c.biz_phone_id
             WHERE c.phone IN (${v.map(() => '?').join(',')}) ORDER BY c.ultima_msg DESC LIMIT 1`, v);
         const l = (r && r[0]) || {};
-        return { equipe: numeroSoDaEquipe(l.biz_phone_id, waNumeroPadrao()), nati: Number(l.nati) === 1 };
-    } catch (e) { console.error('waNumeroDaEquipe:', e.message); return { equipe: false, nati: false }; }
+        return { equipe: numeroSoDaEquipe(l.biz_phone_id, waNumeroPadrao()), nati: Number(l.nati) === 1, biz: waBizNorm(l.biz_phone_id) };
+    } catch (e) { console.error('waNumeroDaEquipe:', e.message); return { equipe: false, nati: false, biz: '' }; }
 }
-// A Nati não responde nessa conversa.
+// A Nati não responde nessa conversa. Num número da equipe ela só atende se estiver
+// liberada no número E nesse lead (ver leads.nati_biz). Na dúvida, fica com a equipe.
 async function conversaSoDaEquipe(phone) {
     const n = await waNumeroDaEquipe(phone);
-    return n.equipe && !n.nati;
+    if (!n.equipe) return false;
+    if (!n.nati) return true;
+    try {
+        const v = phoneVariants(phone);
+        const r = await queryD1(`SELECT 1 AS x FROM leads WHERE telefone IN (${v.map(() => '?').join(',')}) AND nati_biz = ? LIMIT 1`, [...v, n.biz]);
+        return !(r && r.length);
+    } catch (e) { console.error('conversaSoDaEquipe:', e.message); return true; }
+}
+// Libera a Nati nesse lead, no número da conversa. Sem biz, o da última mensagem.
+// Devolve false quando o número é da equipe e a Nati não está liberada nele.
+async function natiEntraNaConversa(leadId, phone, biz = null) {
+    let alvo = biz, liberada = true;
+    if (alvo === null) { const n = await waNumeroDaEquipe(phone); alvo = n.equipe ? n.biz : ''; liberada = n.nati; }
+    else if (alvo) {
+        await waNumerosTabelas();
+        const r = await queryD1('SELECT nati FROM wa_numeros WHERE phone_number_id = ?', [alvo]);
+        liberada = !!(r && r[0] && Number(r[0].nati) === 1);
+    }
+    if (!alvo) return true;
+    if (!liberada) return false;
+    await queryD1('UPDATE leads SET nati_biz = ? WHERE id = ?', [alvo, leadId]);
+    return true;
 }
 // Fluxos e follow-up automático só rodam no número principal, mesmo com a Nati
 // liberada em outro: o histórico do celular traz centenas de conversas antigas.
 async function conversaForaDaAutomacao(phone) {
     return (await waNumeroDaEquipe(phone)).equipe;
 }
-// Alguém da equipe respondeu pelo celular: a Nati sai da conversa, igual a quando
-// a equipe responde pelo CRM. "Ligar IA" traz ela de volta.
-const DIAS_EQUIPE_NO_CELULAR = 30;
-async function natiSaiDaConversa(phone) {
+// Alguém da equipe respondeu nesse número: a Nati sai DESSA conversa (a do outro
+// número continua como estava). "Ligar IA" traz ela de volta.
+async function natiSaiDaConversa(phone, biz) {
     const v = phoneVariants(phone);
-    await queryD1(`UPDATE leads SET ai_enabled = 0 WHERE telefone IN (${v.map(() => '?').join(',')}) AND ai_enabled = 1`, v);
+    await queryD1(`UPDATE leads SET nati_biz = NULL WHERE telefone IN (${v.map(() => '?').join(',')}) AND nati_biz = ?`, [...v, waBizNorm(biz)]);
 }
 async function equipeAtendePeloCelular(phone) {
     const v = phoneVariants(phone);
-    const r = await queryD1(`SELECT 1 AS x FROM wa_messages WHERE phone IN (${v.map(() => '?').join(',')}) AND sent_by = 'celular' AND timestamp >= datetime('now', '-${DIAS_EQUIPE_NO_CELULAR} days') LIMIT 1`, v);
+    const r = await queryD1(`SELECT 1 AS x FROM wa_messages WHERE phone IN (${v.map(() => '?').join(',')}) AND sent_by = 'celular' LIMIT 1`, v);
     return !!(r && r.length);
 }
 
@@ -1277,15 +1323,15 @@ async function waProcessarCoexistencia(change) {
         const linhas = linhasDoEco(value);
         await waGravarLinhas(linhas);
         for (const l of linhas) {
-            await waChatsCacheTouch(l.phone, l.message, 'out', l.timestamp);
+            await waChatsCacheTouch(l.phone, l.message, 'out', l.timestamp, l.biz_phone_id);
             await waMarcarConversa(l.phone, l.biz_phone_id, l.timestamp);
-            await natiSaiDaConversa(l.phone).catch(e => console.error('eco: Nati não saiu da conversa:', e.message));
+            await natiSaiDaConversa(l.phone, l.biz_phone_id).catch(e => console.error('eco: Nati não saiu da conversa:', e.message));
             try {
                 const v = phoneVariants(l.phone);
                 const ph = v.map(() => '?').join(', ');
                 await queryD1(`UPDATE leads SET last_msg_at = ?, last_msg_direction = 'out' WHERE telefone IN (${ph})`, [l.timestamp, ...v]);
                 const lr = await queryD1(`SELECT id FROM leads WHERE telefone IN (${ph}) LIMIT 1`, v);
-                if (lr && lr[0]) broadcastLeadsUpdate('wa_message', lr[0].id, { phone: l.phone, preview: l.message, msg_ts: l.timestamp });
+                if (lr && lr[0]) broadcastLeadsUpdate('wa_message', lr[0].id, { phone: l.phone, preview: l.message, msg_ts: l.timestamp, biz: waBizNorm(l.biz_phone_id), dir: 'out' });
             } catch (e) {}
         }
         return;
@@ -1312,7 +1358,7 @@ async function waProcessarCoexistencia(change) {
                     const tOutro = outro && outro[0] && outro[0].t;
                     if (!tOutro || String(tOutro) <= l.timestamp) {
                         await waMarcarConversa(l.phone, l.biz_phone_id, l.timestamp);
-                        if (await equipeAtendePeloCelular(l.phone)) await natiSaiDaConversa(l.phone);
+                        if (await equipeAtendePeloCelular(l.phone)) await natiSaiDaConversa(l.phone, l.biz_phone_id);
                     }
                 } catch (e) {}
             }));
@@ -1580,7 +1626,11 @@ app.post('/api/whatsapp/send', async (req, res) => {
         return res.status(400).json({ error: "Número de destino (to) é obrigatório." });
     }
 
-    const phone_id = isTemplate ? await waNumeroParaTemplate(to) : await waNumeroPara(to);
+    // Conversa aberta na tela: sai pelo número dela, não pelo da última mensagem.
+    const bizConversa = waBizPedido(req.body.biz);
+    let phone_id;
+    try { phone_id = isTemplate ? await waNumeroParaTemplate(to, bizConversa) : await waNumeroPara(to, bizConversa); }
+    catch (e) { return res.status(409).json({ error: e.message }); }
     const token = await waTokenDoNumero(phone_id);
 
     if (!phone_id || !token) {
@@ -1855,11 +1905,11 @@ app.post('/api/whatsapp/send', async (req, res) => {
             let msg_id = result.messages ? result.messages[0].id : Date.now().toString();
             const sentBy = (req.user && req.user.username) ? req.user.username : null;
             await queryD1(
-                'INSERT INTO wa_messages (id, phone, direction, message, status, quoted_id, sent_by) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                [msg_id, finalTo, 'out', db_message_body, 'sent', quoted_id || null, sentBy]
+                'INSERT INTO wa_messages (id, phone, direction, message, status, quoted_id, sent_by, biz_phone_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                [msg_id, finalTo, 'out', db_message_body, 'sent', quoted_id || null, sentBy, phone_id]
             );
             await waApplyPendingStatus(msg_id);
-            await waChatsCacheTouch(finalTo, db_message_body, 'out');
+            await waChatsCacheTouch(finalTo, db_message_body, 'out', null, phone_id);
 
             // Essa rota só é chamada pelo atendente logado no CRM (a IA manda mensagem
             // direto por sendWhatsappTextInternal, sem passar por aqui) — então qualquer
@@ -1884,7 +1934,10 @@ app.post('/api/whatsapp/send', async (req, res) => {
                     }
                 }
 
-                await queryD1(`UPDATE leads SET ai_enabled = 0, last_msg_at = CURRENT_TIMESTAMP, last_msg_direction = 'out' WHERE telefone IN (${placeholders})`, variants);
+                // Número da equipe: a Nati sai só dessa conversa; a do principal fica como estava.
+                const bizEnvio = waBizNorm(phone_id);
+                if (bizEnvio) await natiSaiDaConversa(finalTo, bizEnvio);
+                await queryD1(`UPDATE leads SET ${bizEnvio ? '' : 'ai_enabled = 0, '}last_msg_at = CURRENT_TIMESTAMP, last_msg_direction = 'out' WHERE telefone IN (${placeholders})`, variants);
                 // Envio manual do atendente também interrompe follow-up automático em andamento.
                 await queryD1(`UPDATE crm_followup_runs SET status = 'parado', updated_at = CURRENT_TIMESTAMP WHERE status IN ('agendado','enviando') AND phone IN (${placeholders})`, variants);
 
@@ -1922,7 +1975,7 @@ app.post('/api/whatsapp/send', async (req, res) => {
             console.error("Erro ao salvar mensagem enviada no DB:", e);
         }
 
-        res.status(200).json({ success: true, data: result });
+        res.status(200).json({ success: true, data: result, biz: waBizNorm(phone_id) });
     } catch (error) {
         console.error("Erro ao enviar mensagem WhatsApp:", error.message);
         console.error(error);
@@ -1939,11 +1992,10 @@ app.post('/api/whatsapp/send', async (req, res) => {
 // Envio de texto simples reaproveitável pela rota HTTP e pela IA, sem duplicar
 // a lógica de mídia/template/reação de /api/whatsapp/send (que continua sendo
 // o único caminho pra esses casos, usados só pelo atendente humano no CRM).
-async function sendWhatsappTextInternal(to, text, sentBy = 'ia') {
+async function sendWhatsappTextInternal(to, text, sentBy = 'ia', biz = null) {
     // Texto da IA: **negrito** do Markdown vira *negrito* do WhatsApp.
     if (sentBy === 'ia') text = formatoWhatsapp(text);
-    const phone_id = await waNumeroPara(to);
-    const token = await waTokenDoNumero(phone_id);
+    const phone_id = await waNumeroPara(to, biz);    const token = await waTokenDoNumero(phone_id);
     if (!phone_id || !token) throw new Error('Credenciais do WhatsApp não configuradas no servidor.');
 
     const sendRes = await postMetaMessage(phone_id, token, { messaging_product: 'whatsapp', to, type: 'text', text: { body: text } });
@@ -1954,11 +2006,11 @@ async function sendWhatsappTextInternal(to, text, sentBy = 'ia') {
 
     const msg_id = resultJson.messages ? resultJson.messages[0].id : Date.now().toString();
     await queryD1(
-        'INSERT INTO wa_messages (id, phone, direction, message, status, sent_by) VALUES (?, ?, ?, ?, ?, ?)',
-        [msg_id, finalTo, 'out', text, 'sent', sentBy]
+        'INSERT INTO wa_messages (id, phone, direction, message, status, sent_by, biz_phone_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [msg_id, finalTo, 'out', text, 'sent', sentBy, phone_id]
     );
     await waApplyPendingStatus(msg_id);
-    await waChatsCacheTouch(finalTo, text, 'out');
+    await waChatsCacheTouch(finalTo, text, 'out', null, phone_id);
     try {
         const v = phoneVariants(finalTo);
         await queryD1(`UPDATE leads SET last_msg_at = CURRENT_TIMESTAMP, last_msg_direction = 'out' WHERE telefone IN (${v.map(() => '?').join(', ')})`, v);
@@ -1986,9 +2038,8 @@ function textoPixParaHistorico({ valor, item, nome, tipo, chave, codigo }) {
 // Manda a cobrança Pix: primeiro como cartão de pagamento do WhatsApp (botão
 // "Copiar código Pix"); se a Meta recusar esse formato, cai pra texto, com o
 // código sozinho numa mensagem pra o paciente segurar e copiar.
-async function sendWhatsappPixInternal(to, { valor, item }, sentBy) {
-    const phone_id = await waNumeroPara(to);
-    const token = await waTokenDoNumero(phone_id);
+async function sendWhatsappPixInternal(to, { valor, item }, sentBy, biz = null) {
+    const phone_id = await waNumeroPara(to, biz);    const token = await waTokenDoNumero(phone_id);
     if (!phone_id || !token) throw new Error('Credenciais do WhatsApp não configuradas no servidor.');
     const cfg = await getPixConfig();
     if (!cfg) throw new Error('Cadastre a chave Pix da clínica antes de cobrar.');
@@ -2021,11 +2072,11 @@ async function sendWhatsappPixInternal(to, { valor, item }, sentBy) {
     const historico = textoPixParaHistorico({ valor, item: nomeItem, nome: cfg.nome, tipo: pix.tipo, chave: pix.chave, codigo: pix.codigo });
     const msg_id = resultJson.messages ? resultJson.messages[0].id : Date.now().toString();
     await queryD1(
-        'INSERT INTO wa_messages (id, phone, direction, message, status, sent_by) VALUES (?, ?, ?, ?, ?, ?)',
-        [msg_id, finalTo, 'out', historico, 'sent', sentBy]
+        'INSERT INTO wa_messages (id, phone, direction, message, status, sent_by, biz_phone_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [msg_id, finalTo, 'out', historico, 'sent', sentBy, phone_id]
     );
     await waApplyPendingStatus(msg_id);
-    await waChatsCacheTouch(finalTo, historico, 'out');
+    await waChatsCacheTouch(finalTo, historico, 'out', null, phone_id);
     try {
         const v = phoneVariants(finalTo);
         await queryD1(`UPDATE leads SET last_msg_at = CURRENT_TIMESTAMP, last_msg_direction = 'out' WHERE telefone IN (${v.map(() => '?').join(', ')})`, v);
@@ -2066,11 +2117,11 @@ async function sendWhatsappMediaLibraryInternal(to, mediaLibId, caption, sentBy 
     const ext = (media.nome && media.nome.includes('.')) ? media.nome.split('.').pop() : (uploadMime.split('/')[1] || 'bin');
     const db_message_body = `[FILE:${media.nome || 'arquivo'}]/api/whatsapp/media/${metaMediaId}.${ext}${captionFinal ? `[CAPTION:${captionFinal}]` : ''}`;
     await queryD1(
-        'INSERT INTO wa_messages (id, phone, direction, message, status, sent_by) VALUES (?, ?, ?, ?, ?, ?)',
-        [msg_id, finalTo, 'out', db_message_body, 'sent', sentBy]
+        'INSERT INTO wa_messages (id, phone, direction, message, status, sent_by, biz_phone_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [msg_id, finalTo, 'out', db_message_body, 'sent', sentBy, phone_id]
     );
     await waApplyPendingStatus(msg_id);
-    await waChatsCacheTouch(finalTo, db_message_body, 'out');
+    await waChatsCacheTouch(finalTo, db_message_body, 'out', null, phone_id);
     try {
         const v = phoneVariants(finalTo);
         await queryD1(`UPDATE leads SET last_msg_at = CURRENT_TIMESTAMP, last_msg_direction = 'out' WHERE telefone IN (${v.map(() => '?').join(', ')})`, v);
@@ -2157,7 +2208,7 @@ function renderTemplateForHistory(templateName, meta, templateParams) {
 // máximo UMA variável de corpo, com opts.nome (mesma convenção do disparo em
 // massa). Template com 2+ variáveis não é suportado por aqui.
 async function sendWhatsappTemplateInternal(to, templateName, opts = {}) {
-    const phone_id = await waNumeroParaTemplate(to);
+    const phone_id = await waNumeroParaTemplate(to, opts.biz ?? null);
     const token = await waTokenDoNumero(phone_id);
     if (!phone_id || !token) throw new Error('Credenciais do WhatsApp não configuradas no servidor.');
 
@@ -2201,11 +2252,11 @@ async function sendWhatsappTemplateInternal(to, templateName, opts = {}) {
 
     const msg_id = resultJson.messages ? resultJson.messages[0].id : Date.now().toString();
     await queryD1(
-        'INSERT INTO wa_messages (id, phone, direction, message, status, sent_by) VALUES (?, ?, ?, ?, ?, ?)',
-        [msg_id, finalTo, 'out', renderTemplateForHistory(name, meta, bodyParams), 'sent', opts.sentBy || 'followup']
+        'INSERT INTO wa_messages (id, phone, direction, message, status, sent_by, biz_phone_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [msg_id, finalTo, 'out', renderTemplateForHistory(name, meta, bodyParams), 'sent', opts.sentBy || 'followup', phone_id]
     );
     await waApplyPendingStatus(msg_id);
-    await waChatsCacheTouch(finalTo, renderTemplateForHistory(name, meta, bodyParams), 'out');
+    await waChatsCacheTouch(finalTo, renderTemplateForHistory(name, meta, bodyParams), 'out', null, phone_id);
     try {
         const v = phoneVariants(finalTo);
         await queryD1(`UPDATE leads SET last_msg_at = CURRENT_TIMESTAMP, last_msg_direction = 'out' WHERE telefone IN (${v.map(() => '?').join(', ')})`, v);
@@ -2232,11 +2283,11 @@ async function sendWhatsappAudioInternal(to, buffer, fileName = 'audio.ogg', sen
 
     const msg_id = resultJson.messages ? resultJson.messages[0].id : Date.now().toString();
     await queryD1(
-        'INSERT INTO wa_messages (id, phone, direction, message, status, sent_by) VALUES (?, ?, ?, ?, ?, ?)',
-        [msg_id, finalTo, 'out', `[FILE:${fileName}]/api/whatsapp/media/${mediaId}.ogg`, 'sent', sentBy]
+        'INSERT INTO wa_messages (id, phone, direction, message, status, sent_by, biz_phone_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [msg_id, finalTo, 'out', `[FILE:${fileName}]/api/whatsapp/media/${mediaId}.ogg`, 'sent', sentBy, phone_id]
     );
     await waApplyPendingStatus(msg_id);
-    await waChatsCacheTouch(finalTo, `[FILE:${fileName}]/api/whatsapp/media/${mediaId}.ogg`, 'out');
+    await waChatsCacheTouch(finalTo, `[FILE:${fileName}]/api/whatsapp/media/${mediaId}.ogg`, 'out', null, phone_id);
     try {
         const v = phoneVariants(finalTo);
         await queryD1(`UPDATE leads SET last_msg_at = CURRENT_TIMESTAMP, last_msg_direction = 'out' WHERE telefone IN (${v.map(() => '?').join(', ')})`, v);
@@ -5268,9 +5319,10 @@ app.post('/api/whatsapp/delete-message', async (req, res) => {
 
     try {
         // 1. Busca a mensagem no banco para verificar se foi enviada (direction = out)
-        const rows = await queryD1('SELECT direction, phone FROM wa_messages WHERE id = ?', [message_id]);
+        await waNumerosTabelas().catch(() => {});
+        const rows = await queryD1('SELECT direction, phone, biz_phone_id FROM wa_messages WHERE id = ?', [message_id]);
         const msg = rows[0];
-        if (msg && msg.phone) { phone_id = await waNumeroPara(msg.phone); token = await waTokenDoNumero(phone_id); }
+        if (msg && msg.phone) { phone_id = msg.biz_phone_id || await waNumeroPara(msg.phone); token = await waTokenDoNumero(phone_id); }
 
         if (msg && msg.direction === 'out' && phone_id && token) {
             try {
@@ -5322,19 +5374,33 @@ async function buildWaChatsList() {
     // Não dá pra confiar no "bare column + MAX()" do SQLite aqui (o D1 não
     // garante que a coluna solta venha da linha do MAX) — por isso subquery
     // explícita ordenando por timestamp e, no empate de segundo, por rowid.
-    return await queryD1(`
-        SELECT m.phone,
+    // Uma linha por telefone + número da clínica: as do principal e, à parte (pelo
+    // índice de biz_phone_id), as de cada outro número.
+    await waNumerosTabelas();
+    const padrao = waSoDigitos(waNumeroPadrao());
+    const outros = ((await queryD1('SELECT phone_number_id FROM wa_numeros')) || []).map(n => waSoDigitos(n.phone_number_id)).filter(id => id && id !== padrao);
+    const doPrincipal = (t) => (outros.length ? `(${t}.biz_phone_id IS NULL OR ${t}.biz_phone_id NOT IN (${outros.map(o => `'${o}'`).join(',')}))` : '1 = 1');
+    const consultas = [waChatsDoNumero('', doPrincipal, 500), ...outros.map(o => waChatsDoNumero(o, (t) => `${t}.biz_phone_id = '${o}'`, 300))];
+    const rows = (await Promise.all(consultas)).flat();
+    return outros.length ? rows.sort((a, b) => String(b.last_interaction || '').localeCompare(String(a.last_interaction || ''))) : rows;
+}
+
+async function waChatsDoNumero(biz, cond, limite) {
+    const rows = await queryD1(`
+        SELECT m.phone, '${biz}' as biz,
                MAX(m.timestamp) as last_interaction,
-               (SELECT x.message   FROM wa_messages x WHERE x.phone = m.phone ORDER BY x.timestamp DESC, x.rowid DESC LIMIT 1) as message,
-               (SELECT x.direction FROM wa_messages x WHERE x.phone = m.phone ORDER BY x.timestamp DESC, x.rowid DESC LIMIT 1) as direction,
-               (SELECT x.status    FROM wa_messages x WHERE x.phone = m.phone ORDER BY x.timestamp DESC, x.rowid DESC LIMIT 1) as status,
-               (SELECT MAX(x.timestamp) FROM wa_messages x WHERE x.phone = m.phone AND x.direction = 'in') as last_inbound_at,
+               (SELECT x.message   FROM wa_messages x WHERE x.phone = m.phone AND ${cond('x')} ORDER BY x.timestamp DESC, x.rowid DESC LIMIT 1) as message,
+               (SELECT x.direction FROM wa_messages x WHERE x.phone = m.phone AND ${cond('x')} ORDER BY x.timestamp DESC, x.rowid DESC LIMIT 1) as direction,
+               (SELECT x.status    FROM wa_messages x WHERE x.phone = m.phone AND ${cond('x')} ORDER BY x.timestamp DESC, x.rowid DESC LIMIT 1) as status,
+               (SELECT MAX(x.timestamp) FROM wa_messages x WHERE x.phone = m.phone AND ${cond('x')} AND x.direction = 'in') as last_inbound_at,
                SUM(CASE WHEN m.direction = 'in' AND (m.status IS NULL OR m.status != 'read') THEN 1 ELSE 0 END) as unread_count
         FROM wa_messages m
+        WHERE ${cond('m')}
         GROUP BY m.phone
         ORDER BY last_interaction DESC
-        LIMIT 500
+        LIMIT ${limite}
     `);
+    return rows || [];
 }
 
 // ---- Busca do chat em TODAS as conversas (a lista só traz as 500 mais recentes) ----
@@ -5358,9 +5424,13 @@ app.get('/api/whatsapp/busca', async (req, res) => {
         const q = String(req.query.q || '').trim().slice(0, 80);
         if (q.length < 2) return res.json({ success: true, data: [] });
         const like = (s) => '%' + String(s).replace(/[\\%_]/g, (c) => '\\' + c) + '%';
+        await waNumerosTabelas();
+        const BIZ = `CASE WHEN m.biz_phone_id IS NULL OR m.biz_phone_id = '${waSoDigitos(waNumeroPadrao())}' THEN '' ELSE m.biz_phone_id END`;
+        const trechos = new Map(); // phone|número -> trecho achado naquela conversa
         const achados = new Map(); // phone -> { tipo, trecho }
-        const marca = (phone, tipo, trecho = null) => {
+        const marca = (phone, tipo, trecho = null, biz = '') => {
             if (!phone) return;
+            if (trecho) trechos.set(phone + '|' + biz, trecho);
             const atual = achados.get(phone);
             if (!atual) achados.set(phone, { tipo, trecho });
             else if (trecho && !atual.trecho) atual.trecho = trecho;
@@ -5380,27 +5450,33 @@ app.get('/api/whatsapp/busca', async (req, res) => {
             const ls = await queryD1("SELECT telefone FROM leads WHERE nome LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 20", [like(q)]);
             (ls || []).forEach(l => marca(l.telefone, 'nome'));
             if (q.length >= 3) {
-                const ms = await queryD1(`SELECT m.phone, MAX(m.timestamp) t,
-                        (SELECT x.message FROM wa_messages x WHERE x.phone = m.phone AND x.message LIKE ? ESCAPE '\\' ORDER BY x.timestamp DESC LIMIT 1) AS trecho
+                const ms = await queryD1(`SELECT m.phone, ${BIZ} AS biz, MAX(m.timestamp) t,
+                        (SELECT x.message FROM wa_messages x WHERE x.phone = m.phone AND x.biz_phone_id IS m.biz_phone_id AND x.message LIKE ? ESCAPE '\\' ORDER BY x.timestamp DESC LIMIT 1) AS trecho
                     FROM wa_messages m WHERE m.message LIKE ? ESCAPE '\\'
-                    GROUP BY m.phone ORDER BY t DESC LIMIT 30`, [like(q), like(q)]);
-                (ms || []).forEach(r => marca(r.phone, 'mensagem', r.trecho));
+                    GROUP BY m.phone, m.biz_phone_id ORDER BY t DESC LIMIT 30`, [like(q), like(q)]);
+                (ms || []).forEach(r => marca(r.phone, 'mensagem', r.trecho, r.biz));
             }
         }
 
         const phones = [...achados.keys()].slice(0, 40);
         if (!phones.length) return res.json({ success: true, data: [] });
         const ultimas = await queryD1(`
-            SELECT m.phone, MAX(m.timestamp) AS last_interaction,
-                   (SELECT x.message   FROM wa_messages x WHERE x.phone = m.phone ORDER BY x.timestamp DESC, x.rowid DESC LIMIT 1) AS message,
-                   (SELECT x.direction FROM wa_messages x WHERE x.phone = m.phone ORDER BY x.timestamp DESC, x.rowid DESC LIMIT 1) AS direction,
-                   (SELECT x.status    FROM wa_messages x WHERE x.phone = m.phone ORDER BY x.timestamp DESC, x.rowid DESC LIMIT 1) AS status
-            FROM wa_messages m WHERE m.phone IN (${phones.map(() => '?').join(',')}) GROUP BY m.phone`, phones);
-        const porPhone = new Map((ultimas || []).map(r => [r.phone, r]));
-        const data = phones.map(p => {
-            const u = porPhone.get(p) || { phone: p, message: '', direction: null, status: null, last_interaction: null };
+            SELECT phone, biz, timestamp AS last_interaction, message, direction, status FROM (
+                SELECT m.phone, ${BIZ} AS biz, m.timestamp, m.message, m.direction, m.status,
+                       ROW_NUMBER() OVER (PARTITION BY m.phone, ${BIZ} ORDER BY m.timestamp DESC, m.rowid DESC) AS n
+                FROM wa_messages m WHERE m.phone IN (${phones.map(() => '?').join(',')})
+            ) WHERE n = 1 ORDER BY last_interaction DESC`, phones);
+        const porPhone = new Map();
+        for (const r of (ultimas || [])) { if (!porPhone.has(r.phone)) porPhone.set(r.phone, []); porPhone.get(r.phone).push(r); }
+        const data = phones.flatMap(p => {
             const a = achados.get(p);
-            return { ...u, unread_count: 0, busca_tipo: a.tipo, busca_trecho: a.trecho ? String(a.trecho).slice(0, 160) : null };
+            let linhas = porPhone.get(p) || [{ phone: p, biz: '', message: '', direction: null, status: null, last_interaction: null }];
+            // Achado pelo que foi falado: só a conversa (número) onde o trecho está.
+            if (a.tipo === 'mensagem') linhas = linhas.filter(u => trechos.has(p + '|' + u.biz));
+            return linhas.map(u => {
+                const trecho = trechos.get(p + '|' + u.biz);
+                return { ...u, unread_count: 0, busca_tipo: a.tipo, busca_trecho: trecho ? String(trecho).slice(0, 160) : null };
+            });
         });
         res.json({ success: true, data });
     } catch (e) {
@@ -5427,6 +5503,7 @@ async function ensureWaChatEvents() {
         ts TEXT,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )`);
+    await queryD1('ALTER TABLE wa_chat_events ADD COLUMN biz TEXT').catch(() => {});
     _waChatEventsReady = true;
 }
 
@@ -5467,12 +5544,12 @@ async function refreshWaChatsCache() {
     return cached;
 }
 
-async function waChatsCacheTouch(phone, message, direction, ts = null) {
+async function waChatsCacheTouch(phone, message, direction, ts = null, biz = null) {
     try {
         await ensureWaChatEvents();
-        await queryD1('INSERT INTO wa_chat_events (phone, kind, message, ts) VALUES (?, ?, ?, ?)',
+        await queryD1('INSERT INTO wa_chat_events (phone, kind, message, ts, biz) VALUES (?, ?, ?, ?, ?)',
             [String(phone), direction === 'in' ? 'in' : 'out', message == null ? '' : String(message),
-             ts || new Date().toISOString().slice(0, 19).replace('T', ' ')]);
+             ts || new Date().toISOString().slice(0, 19).replace('T', ' '), waBizNorm(biz)]);
     } catch (e) {
         console.error('wa_chat_events: gravação falhou:', e.message);
     }
@@ -5480,17 +5557,17 @@ async function waChatsCacheTouch(phone, message, direction, ts = null) {
 
 // Conversa apagada: sem isso a foto em cache continuava mostrando a conversa
 // até a próxima reconstrução, e parecia que "apagar conversa" não funcionava.
-async function waChatsCacheMarkDeleted(phone) {
+async function waChatsCacheMarkDeleted(phone, biz = null) {
     try {
         await ensureWaChatEvents();
-        await queryD1("INSERT INTO wa_chat_events (phone, kind) VALUES (?, 'delete')", [String(phone)]);
+        await queryD1("INSERT INTO wa_chat_events (phone, kind, biz) VALUES (?, 'delete', ?)", [String(phone), biz]);
     } catch (e) { console.error('wa_chat_events: delete falhou:', e.message); }
 }
 
-async function waChatsCacheMarkRead(phonesArr) {
+async function waChatsCacheMarkRead(phonesArr, biz = null) {
     try {
         await ensureWaChatEvents();
-        await queryD1("INSERT INTO wa_chat_events (phone, kind) VALUES (?, 'read')", [String(phonesArr[0] || '')]);
+        await queryD1("INSERT INTO wa_chat_events (phone, kind, biz) VALUES (?, 'read', ?)", [String(phonesArr[0] || ''), biz]);
     } catch (e) { /* best-effort */ }
 }
 
@@ -5499,21 +5576,22 @@ function mergeWaChatEvents(rows, events) {
     const out = rows.slice();
     for (const ev of events) {
         const alvo = new Set(phoneVariants(ev.phone).map(so));
-        const idx = out.findIndex(c => alvo.has(so(c.phone)));
-        if (ev.kind === 'delete') {
-            if (idx >= 0) out.splice(idx, 1);
-            continue;
-        }
-        if (ev.kind === 'read') {
-            if (idx >= 0) {
-                out[idx] = { ...out[idx], unread_count: 0 };
-                if (out[idx].direction === 'in') out[idx].status = 'read';
+        // Apagar e ler sem número informado (biz null) valem pra todas as conversas do telefone.
+        if (ev.kind === 'delete' || ev.kind === 'read') {
+            const todas = ev.biz === null || ev.biz === undefined;
+            for (let i = out.length - 1; i >= 0; i--) {
+                if (!alvo.has(so(out[i].phone)) || !(todas || (out[i].biz || '') === ev.biz)) continue;
+                if (ev.kind === 'delete') { out.splice(i, 1); continue; }
+                out[i] = { ...out[i], unread_count: 0 };
+                if (out[i].direction === 'in') out[i].status = 'read';
             }
             continue;
         }
+        const biz = ev.biz || '';
+        const idx = out.findIndex(c => (c.biz || '') === biz && alvo.has(so(c.phone)));
         // Nunca volta uma conversa pra uma mensagem mais antiga que a da foto.
         if (idx >= 0 && String(out[idx].last_interaction || '') > String(ev.ts || '')) continue;
-        const linha = idx >= 0 ? { ...out.splice(idx, 1)[0] } : { phone: ev.phone, unread_count: 0 };
+        const linha = idx >= 0 ? { ...out.splice(idx, 1)[0] } : { phone: ev.phone, biz, unread_count: 0 };
         linha.message = ev.message;
         linha.direction = ev.kind;
         linha.status = ev.kind === 'in' ? 'received' : 'sent';
@@ -5545,7 +5623,7 @@ async function getWaChatsList() {
     let events = [];
     try {
         await ensureWaChatEvents();
-        events = await queryD1('SELECT id, phone, kind, message, ts FROM wa_chat_events WHERE id > ? ORDER BY id ASC LIMIT 2000', [cached.event_id || 0]) || [];
+        events = await queryD1('SELECT id, phone, kind, message, ts, biz FROM wa_chat_events WHERE id > ? ORDER BY id ASC LIMIT 2000', [cached.event_id || 0]) || [];
     } catch (e) {}
     const ultimo = events.length ? events[events.length - 1].id : (cached.event_id || 0);
     return { rows: mergeWaChatEvents(cached.rows, events), rev: `${cached.rev || 0}.${ultimo}` };
@@ -5657,6 +5735,7 @@ app.get('/api/profile-photos/pending', async (req, res) => {
                 const dias = Number(v.tem) ? FOTO_RECHECAR_COM : FOTO_RECHECAR_SEM;
                 if (agora - t < dias * 86400000) continue;
             }
+            if (pendentes.includes(String(c.phone))) continue; // mesma pessoa em dois números
             pendentes.push(String(c.phone));
             if (pendentes.length >= limite) break;
         }
@@ -6034,6 +6113,8 @@ app.get('/api/whatsapp/chat/:phone', async (req, res) => {
         const placeholders = phonesArr.map(() => '?').join(', ');
         const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 0, 0), 200);
         const before = req.query.before ? String(req.query.before) : null;
+        const biz = waBizPedido(req.query.biz);
+        const fb = waFiltroBiz(biz, 'm.biz_phone_id');
 
         let sql = `
             SELECT m.*,
@@ -6041,9 +6122,9 @@ app.get('/api/whatsapp/chat/:phone', async (req, res) => {
                    q.direction as quoted_direction
             FROM wa_messages m
             LEFT JOIN wa_messages q ON m.quoted_id = q.id
-            WHERE m.phone IN (${placeholders})
+            WHERE m.phone IN (${placeholders})${fb.sql}
         `;
-        const params = [...phonesArr];
+        const params = [...phonesArr, ...fb.params];
         if (before) { sql += ' AND m.timestamp < ?'; params.push(before); }
 
         if (limit > 0) {
@@ -6062,6 +6143,8 @@ app.get('/api/whatsapp/chat/:phone', async (req, res) => {
                              OR (estado = 'na_fila' AND desde >= datetime('now', '-15 minutes')))
                          ORDER BY desde DESC LIMIT 1`, phonesArr);
                     ia_estado = e && e[0] ? e[0].estado : null;
+                    // A Nati escreve no número da última mensagem: só a conversa dele mostra.
+                    if (ia_estado && biz !== null && waBizNorm(await waNumeroPara(req.params.phone)) !== biz) ia_estado = null;
                 } catch (e) { /* tabela ainda não criada */ }
             }
             const hasMore = (rows || []).length === limit;
@@ -6083,10 +6166,12 @@ app.delete('/api/whatsapp/chat/:phone', async (req, res) => {
     try {
         const phonesArr = buildPhoneVariants(req.params.phone);
         const placeholders = phonesArr.map(() => '?').join(', ');
-        await queryD1(`DELETE FROM wa_messages WHERE phone IN (${placeholders})`, phonesArr);
+        const biz = waBizPedido(req.query.biz);
+        const fb = waFiltroBiz(biz);
+        await queryD1(`DELETE FROM wa_messages WHERE phone IN (${placeholders})${fb.sql}`, [...phonesArr, ...fb.params]);
         // Sem conversa, o aviso "pronto pra ser atendido" não tem o que mostrar.
         await queryD1(`UPDATE leads SET qualificado_em = NULL WHERE telefone IN (${placeholders})`, phonesArr);
-        await waChatsCacheMarkDeleted(req.params.phone);
+        await waChatsCacheMarkDeleted(req.params.phone, biz);
         res.json({ success: true });
     } catch (e) {
         console.error('Erro ao apagar conversa:', e);
@@ -6097,18 +6182,22 @@ app.delete('/api/whatsapp/chat/:phone', async (req, res) => {
 // Apaga o histórico de VÁRIAS conversas de uma vez (seleção múltipla no front).
 app.delete('/api/whatsapp/chats', async (req, res) => {
     try {
-        const { phones } = req.body;
-        if (!Array.isArray(phones) || phones.length === 0) {
+        // conversas: [{ phone, biz }] apaga só a daquele número; phones[] (telas antigas) apaga todas.
+        const { phones, conversas } = req.body;
+        const alvos = Array.isArray(conversas) ? conversas.filter(c => c && c.phone) : (Array.isArray(phones) ? phones.map(p => ({ phone: p })) : []);
+        if (alvos.length === 0) {
             return res.status(400).json({ error: 'Informe ao menos um número (phones[]).' });
         }
-        for (const phone of phones) {
+        for (const { phone, biz: bizPedido } of alvos) {
             const variants = buildPhoneVariants(String(phone));
             const placeholders = variants.map(() => '?').join(', ');
-            await queryD1(`DELETE FROM wa_messages WHERE phone IN (${placeholders})`, variants);
+            const biz = waBizPedido(bizPedido);
+            const fb = waFiltroBiz(biz);
+            await queryD1(`DELETE FROM wa_messages WHERE phone IN (${placeholders})${fb.sql}`, [...variants, ...fb.params]);
             await queryD1(`UPDATE leads SET qualificado_em = NULL WHERE telefone IN (${placeholders})`, variants);
-            await waChatsCacheMarkDeleted(phone);
+            await waChatsCacheMarkDeleted(phone, biz);
         }
-        res.json({ success: true, deleted: phones.length });
+        res.json({ success: true, deleted: alvos.length });
     } catch (e) {
         console.error('Erro ao apagar conversas em lote:', e);
         res.status(500).json({ error: 'Erro interno ao apagar conversas.' });
@@ -6208,7 +6297,7 @@ app.post('/api/whatsapp/send-pix', async (req, res) => {
     if (!to) return res.status(400).json({ error: 'Número de destino é obrigatório.' });
     if (!Number.isFinite(v) || v <= 0) return res.status(400).json({ error: 'Informe um valor válido.' });
     try {
-        const r = await sendWhatsappPixInternal(String(to), { valor: Math.round(v * 100) / 100, item }, (req.user && req.user.username) || null);
+        const r = await sendWhatsappPixInternal(String(to), { valor: Math.round(v * 100) / 100, item }, (req.user && req.user.username) || null, waBizPedido(req.body.biz));
         res.json({ success: true, ...r });
     } catch (e) {
         console.error('Erro ao enviar Pix:', e.message);
@@ -6217,9 +6306,8 @@ app.post('/api/whatsapp/send-pix', async (req, res) => {
 });
 
 // Enquete (botões ou lista) e Evento (cartão com "Adicionar à agenda"), do menu + do chat.
-async function sendWhatsappInterativoInternal(to, pedido, historico, sentBy) {
-    const phone_id = await waNumeroPara(to);
-    const token = await waTokenDoNumero(phone_id);
+async function sendWhatsappInterativoInternal(to, pedido, historico, sentBy, biz = null) {
+    const phone_id = await waNumeroPara(to, biz);    const token = await waTokenDoNumero(phone_id);
     if (!phone_id || !token) throw new Error('Credenciais do WhatsApp não configuradas no servidor.');
     const sendRes = await postMetaMessage(phone_id, token, pedido);
     const resultJson = sendRes.resultJson;
@@ -6228,11 +6316,11 @@ async function sendWhatsappInterativoInternal(to, pedido, historico, sentBy) {
     if (finalTo !== to) await migrateChatPhone(to, finalTo);
     const msg_id = resultJson.messages ? resultJson.messages[0].id : Date.now().toString();
     await queryD1(
-        'INSERT INTO wa_messages (id, phone, direction, message, status, sent_by) VALUES (?, ?, ?, ?, ?, ?)',
-        [msg_id, finalTo, 'out', historico, 'sent', sentBy]
+        'INSERT INTO wa_messages (id, phone, direction, message, status, sent_by, biz_phone_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [msg_id, finalTo, 'out', historico, 'sent', sentBy, phone_id]
     );
     await waApplyPendingStatus(msg_id);
-    await waChatsCacheTouch(finalTo, historico, 'out');
+    await waChatsCacheTouch(finalTo, historico, 'out', null, phone_id);
     try {
         const v = phoneVariants(finalTo);
         await queryD1(`UPDATE leads SET last_msg_at = CURRENT_TIMESTAMP, last_msg_direction = 'out' WHERE telefone IN (${v.map(() => '?').join(', ')})`, v);
@@ -6249,7 +6337,7 @@ app.post('/api/whatsapp/send-enquete', async (req, res) => {
         historico = textoEnqueteHistorico({ pergunta, opcoes });
     } catch (e) { return res.status(400).json({ error: e.message }); }
     try {
-        const r = await sendWhatsappInterativoInternal(String(to), pedido, historico, (req.user && req.user.username) || null);
+        const r = await sendWhatsappInterativoInternal(String(to), pedido, historico, (req.user && req.user.username) || null, waBizPedido(req.body.biz));
         res.json({ success: true, ...r });
     } catch (e) {
         console.error('Erro ao enviar enquete:', e.message);
@@ -6266,7 +6354,7 @@ app.post('/api/whatsapp/send-evento', async (req, res) => {
         historico = textoEventoHistorico(b);
     } catch (e) { return res.status(400).json({ error: e.message }); }
     try {
-        const r = await sendWhatsappInterativoInternal(String(b.to), pedido, historico, (req.user && req.user.username) || null);
+        const r = await sendWhatsappInterativoInternal(String(b.to), pedido, historico, (req.user && req.user.username) || null, waBizPedido(b.biz));
         res.json({ success: true, ...r });
     } catch (e) {
         console.error('Erro ao enviar evento:', e.message);
@@ -6383,8 +6471,10 @@ app.post('/api/whatsapp/mark-read', async (req, res) => {
         }
         const phonesArr = Array.from(phonesSet);
         const placeholders = phonesArr.map(() => '?').join(', ');
-        await queryD1(`UPDATE wa_messages SET status = 'read' WHERE phone IN (${placeholders}) AND direction = 'in'`, phonesArr);
-        await waChatsCacheMarkRead(phonesArr);
+        const biz = waBizPedido(req.body.biz);
+        const fb = waFiltroBiz(biz);
+        await queryD1(`UPDATE wa_messages SET status = 'read' WHERE phone IN (${placeholders}) AND direction = 'in'${fb.sql}`, [...phonesArr, ...fb.params]);
+        await waChatsCacheMarkRead(phonesArr, biz);
         // Alguém abriu a conversa: a notificação agrupada "lead respondeu" já
         // cumpriu o papel — sai da lista de todo mundo.
         await queryD1(`DELETE FROM crm_notifications WHERE kind = 'reply' AND action_phone IN (${placeholders})`, phonesArr).catch(() => {});
@@ -11612,9 +11702,15 @@ app.put('/api/leads/:id', async (req, res) => {
             updates.push('campaign_opt_out = ?');
             params.push(campaign_opt_out ? 1 : 0);
         }
+        // Com o número da conversa (biz): desligar num número da equipe tira a Nati só de lá.
+        const bizIa = ai_enabled !== undefined ? waBizPedido(req.body.biz) : null;
         if (ai_enabled !== undefined) {
-            updates.push('ai_enabled = ?');
-            params.push(ai_enabled ? 1 : 0);
+            if (bizIa && !ai_enabled) updates.push('nati_biz = NULL');
+            else {
+                updates.push('ai_enabled = ?');
+                params.push(ai_enabled ? 1 : 0);
+                if (ai_enabled && lead.telefone) await natiEntraNaConversa(id, lead.telefone, bizIa);
+            }
         }
         if (cpf !== undefined) {
             updates.push('cpf = ?');
@@ -11642,8 +11738,9 @@ app.put('/api/leads/:id', async (req, res) => {
 
             // Atendente assumiu (pausou a IA) ou devolveu pra IA: fica marcado na
             // conversa, entre as mensagens, com o nome de quem fez.
+            const iaAntes = Number(lead.ai_enabled) && (!bizIa || lead.nati_biz === bizIa) ? 1 : 0;
             if (ai_enabled !== undefined && req.user && req.user.username && lead.telefone
-                && (ai_enabled ? 1 : 0) !== (Number(lead.ai_enabled) ? 1 : 0)) {
+                && (ai_enabled ? 1 : 0) !== iaAntes) {
                 registrarEventoChat(lead.telefone, ai_enabled ? 'ia' : 'assumiu', req.user.username)
                     .catch(e => console.error('Evento do chat:', e.message));
             }
@@ -12056,9 +12153,9 @@ app.post('/api/leads/:id/transfer', async (req, res) => {
 // Devolve um lead pra IA: tira o dono, liga a IA, põe numa etapa em que ela atende
 // e encerra os fluxos do número (senão flowDispatchInbound continua interceptando
 // e a IA nunca responde). Usado pelo "Ligar IA" de uma conversa e pelo de várias.
-async function devolverLeadParaIa(lead, actor) {
+async function devolverLeadParaIa(lead, actor, biz = null) {
     const id = lead.id;
-    if (await conversaSoDaEquipe(lead.telefone)) return { targetCol: lead.column_id, warning: AVISO_SO_EQUIPE };
+    if (!(await natiEntraNaConversa(id, lead.telefone, biz))) return { targetCol: lead.column_id, warning: AVISO_SO_EQUIPE };
     const AI_COLS = ETAPAS_DA_IA;
     const LOCKED_COLS = ['col-ganho', 'col-perdido'];
     let warning = null;
@@ -12106,7 +12203,7 @@ app.post('/api/leads/handoff-ai-lote', async (req, res) => {
         const travadas = [];
         const limite24h = flowDbTime(-24 * 60 * 60 * 1000);
         for (const lead of leadsLote) {
-            const { targetCol, warning } = await devolverLeadParaIa(lead, req.user?.username);
+            const { targetCol, warning } = await devolverLeadParaIa(lead, req.user?.username, waBizPedido((req.body.bizes || {})[lead.id]));
             ligadas++;
             if (warning) { travadas.push({ id: lead.id, column_id: targetCol }); continue; }
             if (!filaViva) continue;
@@ -12143,14 +12240,18 @@ app.post('/api/leads/:id/handoff-ai', async (req, res) => {
         const lead = rows && rows[0];
         if (!lead) return res.status(404).json({ error: 'Lead não encontrado.' });
 
-        const { targetCol, warning } = await devolverLeadParaIa(lead, req.user?.username);
+        const biz = waBizPedido(req.body && req.body.biz);
+        const { targetCol, warning } = await devolverLeadParaIa(lead, req.user?.username, biz);
 
         // Se o lead mandou a última mensagem (está esperando resposta), a IA assume
         // agora — responde a pendência lendo o histórico. Se a última foi nossa,
         // só religa e aguarda a próxima mensagem dele.
         let respondeuAgora = false;
         let resultado = 'aguardando'; // aguardando | respondeu | passou_equipe | nao_respondeu
-        if (!warning) {
+        // A Nati responde no número da última mensagem: se a conversa pedida é a do outro
+        // número, só fica ligada e aguarda.
+        const naUltima = biz === null || waBizNorm(await waNumeroPara(lead.telefone)) === biz;
+        if (!warning && naUltima) {
             try {
                 const variants = phoneVariants(lead.telefone || '');
                 if (variants.length) {
@@ -15127,10 +15228,11 @@ let _schedProcColOk = false;
 async function schedProcCol() {
     if (_schedProcColOk) return;
     try { await queryD1('ALTER TABLE crm_scheduled_msgs ADD COLUMN procedimento TEXT'); } catch (e) { /* já existe */ }
+    try { await queryD1('ALTER TABLE crm_scheduled_msgs ADD COLUMN biz TEXT'); } catch (e) { /* já existe */ }
     _schedProcColOk = true;
 }
 
-async function createScheduledMsg({ phone, texto, templateName, sendAt, cancelarSeResponder = true, origem = 'manual', motivo = null, createdBy = null, procedimento = null }) {
+async function createScheduledMsg({ phone, texto, templateName, sendAt, cancelarSeResponder = true, origem = 'manual', motivo = null, createdBy = null, procedimento = null, biz = null }) {
     const t = schedValidar({ texto, sendAt });
     const tel = String(phone || '').replace(/\D/g, '');
     if (!tel) throw new Error('Telefone não informado.');
@@ -15141,6 +15243,11 @@ async function createScheduledMsg({ phone, texto, templateName, sendAt, cancelar
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [id, tel, lead ? lead.id : null, t, String(templateName || '').trim() || null, followupAtSql(sendAt), cancelarSeResponder ? 1 : 0, origem, motivo, createdBy]
     );
+    // Programada numa conversa: sai pelo número dela.
+    if (biz !== null) {
+        await schedProcCol();
+        await queryD1('UPDATE crm_scheduled_msgs SET biz = ? WHERE id = ?', [biz, id]);
+    }
     const proc = String(procedimento || '').trim().slice(0, 80);
     if (proc) {
         await schedProcCol();
@@ -15239,7 +15346,8 @@ async function scheduledMsgsTick() {
         const lock = await queryD1Meta("UPDATE crm_scheduled_msgs SET status = 'enviando' WHERE id = ? AND status = 'agendada'", [m.id]);
         if (!lock.meta || !lock.meta.changes) continue;
         const v = phoneVariants(m.phone);
-        const lastIn = await queryD1(`SELECT timestamp FROM wa_messages WHERE direction = 'in' AND phone IN (${v.map(() => '?').join(', ')}) ORDER BY timestamp DESC LIMIT 1`, v);
+        const bizMsg = m.biz ?? null, fb = waFiltroBiz(bizMsg);
+        const lastIn = await queryD1(`SELECT timestamp FROM wa_messages WHERE direction = 'in' AND phone IN (${v.map(() => '?').join(', ')})${fb.sql} ORDER BY timestamp DESC LIMIT 1`, [...v, ...fb.params]);
         const lastInDate = followupParseTs(lastIn && lastIn[0] && lastIn[0].timestamp);
         // Folga de 30 min: a janela da Meta é de 24h exatas.
         const naJanela = !!lastInDate && (Date.now() - lastInDate.getTime()) < 23.5 * 3600000;
@@ -15247,7 +15355,7 @@ async function scheduledMsgsTick() {
         try {
             let via;
             if (naJanela) {
-                await sendWhatsappTextInternal(m.phone, m.texto, 'programada');
+                await sendWhatsappTextInternal(m.phone, m.texto, 'programada', bizMsg);
                 via = 'texto';
             } else if (m.template_name) {
                 const nomeRow = lead ? await queryD1('SELECT nome FROM leads WHERE id = ?', [lead.id]) : null;
@@ -15256,7 +15364,7 @@ async function scheduledMsgsTick() {
                 // Template de 2+ variáveis: nome e o procedimento combinado (ver ia-retorno.js).
                 const tplMeta = await getWhatsappTemplateMeta(m.template_name);
                 const vars = tplMeta.bodyVarCount > 1 ? varsDoTemplateRetorno(tplMeta.bodyVarNames, { nome: primeiro, procedimento: m.procedimento }) : undefined;
-                await sendWhatsappTemplateInternal(m.phone, m.template_name, { nome: primeiro, vars, sentBy: 'programada' });
+                await sendWhatsappTemplateInternal(m.phone, m.template_name, { nome: primeiro, vars, sentBy: 'programada', biz: bizMsg });
                 via = 'template ' + m.template_name;
             } else {
                 throw new Error('Fora da janela de 24h do WhatsApp e sem template de reserva.');
@@ -15300,7 +15408,8 @@ app.post('/api/scheduled-msgs', async (req, res) => {
             sendAt: new Date(req.body.send_at),
             cancelarSeResponder: req.body.cancelar_se_responder !== false,
             origem: 'manual',
-            createdBy: req.user.username
+            createdBy: req.user.username,
+            biz: waBizPedido(req.body.biz)
         });
         res.json(r);
     } catch (e) {

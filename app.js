@@ -622,7 +622,7 @@ function initKanbanSSE() {
 
     es.onmessage = (e) => {
         try {
-            const { action, leadId, phone, preview, msg_ts } = JSON.parse(e.data);
+            const { action, leadId, phone, preview, msg_ts, biz, dir } = JSON.parse(e.data);
             if (loggedUser && ['created', 'updated', 'deleted'].includes(action)) {
                 fetchLeadsFromServer(true);
             }
@@ -638,13 +638,13 @@ function initKanbanSSE() {
             // segundo plano, ao contrário do polling, que fica pausado nesse caso).
             if (action === 'wa_message') {
                 const jaAberta = window.currentActiveChat && typeof isSamePhone === 'function'
-                    && phone && isSamePhone(window.currentActiveChat.phone, phone);
+                    && phone && isConversaAberta(phone, biz);
                 // Remenda a lista LOCALMENTE (topo, prévia, não-lidas) — sem refazer a
                 // consulta cara. A reconciliação com o servidor vem no poll de 90s.
                 if (typeof patchChatListFromSSE === 'function') {
-                    try { patchChatListFromSSE({ phone, preview, ts: msg_ts, leadId }); } catch (_) {}
+                    try { patchChatListFromSSE({ phone, preview, ts: msg_ts, leadId, biz, dir }); } catch (_) {}
                 }
-                if (!jaAberta && typeof playNotificationSound === 'function') {
+                if (!jaAberta && dir !== 'out' && typeof playNotificationSound === 'function') {
                     try { playNotificationSound(); } catch (_) {}
                 }
                 // Se a conversa está aberta na tela, atualiza ela também (barato: filtra por telefone).
@@ -1635,7 +1635,7 @@ function kanbanContarEsperando(leadsDoFunil) {
     const porFone = new Map();
     (typeof allChatsList !== 'undefined' ? allChatsList : []).forEach(c => {
         const k = String(c.phone || '').replace(/\D/g, '').slice(-8);
-        if (k) porFone.set(k, c);
+        if (k && !porFone.has(k)) porFone.set(k, c); // a mais recente (o contato pode ter conversa em dois números)
     });
     const contagem = {};
     leadsDoFunil.forEach(l => {
@@ -2261,7 +2261,7 @@ const fiOpcoes = {
         const porFone = new Map();
         (typeof allChatsList !== 'undefined' ? allChatsList : []).forEach(c => {
             const k = String(c.phone || '').replace(/\D/g, '').slice(-8);
-            if (k) porFone.set(k, c);
+            if (k && !porFone.has(k)) porFone.set(k, c); // a mais recente (o contato pode ter conversa em dois números)
         });
         return (l) => {
             const k = String(l.telefone || '').replace(/\D/g, '').slice(-8);
@@ -12740,11 +12740,12 @@ async function midxLibPick(id, legendaPadrao) {
     if (caption === null) return;
     const to = window.currentActiveChat && window.currentActiveChat.phone;
     if (!to) return;
+    const biz = window.currentActiveChat.biz || '';
     const msg = '[MEDIALIB:' + id + ']' + (caption.trim() ? ('[CAPTION:' + caption.trim() + ']') : '');
     closeModals();
     try {
         const res = await fetch('/api/whatsapp/send', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ to: to, message: msg }) });
+            body: JSON.stringify({ to: to, biz: biz, message: msg }) });
         const j = await res.json().catch(function () { return {}; });
         if (!res.ok || j.success === false) throw new Error(j.error || 'Falha no envio');
         if (typeof openChat === 'function') openChat(to, window.currentActiveChat.name, true);
