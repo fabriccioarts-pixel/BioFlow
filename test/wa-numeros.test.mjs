@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alvoDaMensagemWa, corpoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero, MIDIA_HISTORICO } from '../wa-numeros.js';
+import { alvoDaMensagemWa, corpoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero, numeroSoDaEquipe, MIDIA_HISTORICO } from '../wa-numeros.js';
 
 const meta = { phone_number_id: '999', display_phone_number: '+55 61 99999-0000' };
 
@@ -55,4 +55,12 @@ test('reação aponta pra mensagem que recebeu o emoji', () => {
     const l = linhasDoEco({ metadata: meta, message_echoes: [{ to: '5561988887777', id: 'wamid.R', timestamp: '1765000000', type: 'reaction', reaction: { message_id: 'wamid.ALVO', emoji: '👍' } }] });
     assert.equal(l[0].quoted_id, 'wamid.ALVO');
     assert.equal(l[0].message, '[Reagiu com: 👍]');
+});
+
+test('só o número principal tem resposta automática', () => {
+    assert.equal(numeroSoDaEquipe('111', '111'), false);
+    assert.equal(numeroSoDaEquipe('222', '111'), true);
+    // Conversa antiga sem número gravado, ou ambiente sem número principal: como sempre foi.
+    assert.equal(numeroSoDaEquipe(null, '111'), false);
+    assert.equal(numeroSoDaEquipe('222', ''), false);
 });

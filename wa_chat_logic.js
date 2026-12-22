@@ -8243,6 +8243,7 @@ function waNumeroCartaoHTML(n) {
     if (n.padrao) tags.push('<span class="wa-numeros__tag">Principal</span>');
     if (Number(n.coexistencia) === 1 || m.is_on_biz_app) tags.push('<span class="wa-numeros__tag wa-numeros__tag--cel">Também no celular</span>');
     tags.push(desconectado ? '<span class="wa-numeros__tag wa-numeros__tag--erro">Desconectado</span>' : '<span class="wa-numeros__tag wa-numeros__tag--ok">Conectado</span>');
+    const quemResponde = n.padrao ? 'A Nati e a equipe respondem.' : 'Só a equipe responde. A Nati e as mensagens automáticas ficam desligadas aqui.';
     const sync = n.sync_estado && WA_SYNC_TEXTO[n.sync_estado]
         ? `<div class="wa-numeros__sync">${WA_SYNC_TEXTO[n.sync_estado]}${n.sync_estado === 'historico_recebendo' && n.historico_progresso != null ? ` (${n.historico_progresso}%)` : ''}${n.sync_erro ? `<br><small>${escapeHtml(n.sync_erro)}</small>` : ''}${n.sync_estado === 'erro_sync' && waNumerosCfg && waNumerosCfg.podeConectar ? ` <button type="button" class="wa-numeros__link" onclick="waPedirHistorico('${n.phone_number_id}')">Tentar de novo</button>` : ''}</div>`
         : '';
@@ -8255,6 +8256,7 @@ function waNumeroCartaoHTML(n) {
             </div>
             <div class="wa-numeros__tags">${tags.join('')}</div>
         </div>
+        <div class="wa-numeros__nome-verif">${quemResponde}</div>
         ${waNumerosCfg && waNumerosCfg.podeConectar ? `<div class="wa-numeros__apelido">
             <input type="text" id="wa-num-nome-${id}" maxlength="40" placeholder="Apelido no CRM (ex.: Recepção)" value="${escapeHtml(n.nome || '')}">
             <button type="button" onclick="waSalvarApelido('${id}')">Salvar</button>

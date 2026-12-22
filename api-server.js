@@ -40,7 +40,7 @@ import { SQL_CRIAR_FIGURINHAS, SQL_GUARDAR_FIGURINHA, pareceFigurinha, listaDoPa
 import { SQL_CRIAR_SESSOES, SQL_INDICE_SESSOES, SQL_CRIAR_TENTATIVAS, ROTAS_DURANTE_TROCA, SESSAO_CACHE_MS, ipDaRequisicao, resumoAparelho, sessaoValida, precisaGravarUso } from './sessoes.js';
 import { SQL_CRIAR_TRANSCRICOES, PROMPT_TRANSCRICAO, origemDoAudio, textoDaResposta, linhasDeContatos } from './transcricao.js';
 import { montarPedidoEnquete, textoEnqueteHistorico, montarPedidoEvento, textoEventoHistorico } from './wa-interativo.js';
-import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero } from './wa-numeros.js';
+import { CAMPOS_COEXISTENCIA, MIDIA_HISTORICO, alvoDaMensagemWa, linhasDoEco, linhasDoHistorico, contatosDoSync, estadoDaConta, emLotes, rotuloDoNumero, numeroSoDaEquipe } from './wa-numeros.js';
 import { separarEsperando, motivoIgnorarEsperando } from './conversas-esperando.js';
 import { montarTravas } from './funil-travas.js';
 import { pastaCaminho, quaseIgual, expandirSinonimos, MEDIA_TOKENS_FRACOS, idadeDaFoto, pontosIdade, regiaoIncompativel, mesmaRegiaoDoCorpo } from './media-match.js';
@@ -1100,6 +1100,26 @@ async function waMarcarConversa(phone, bizPhoneId, ts = null) {
             WHERE excluded.ultima_msg >= COALESCE(wa_conversa_numero.ultima_msg, '')`, [p, String(bizPhoneId), quando]);
         waNumeroCache.delete(p);
     } catch (e) { console.error('waMarcarConversa:', e.message); }
+}
+
+// A conversa está num número só da equipe? (ver numeroSoDaEquipe). Sem cache e
+// sem olhar o status: número desconectado continua sendo da equipe.
+const AVISO_SO_EQUIPE = 'Essa conversa está no número da equipe, onde a Nati não responde.';
+async function telefonesSoDaEquipe(phones) {
+    const v = [...new Set((phones || []).map(waSoDigitos).filter(Boolean))];
+    if (!v.length) return new Set();
+    await waNumerosTabelas();
+    const r = await queryD1(`SELECT phone, biz_phone_id FROM wa_conversa_numero WHERE phone IN (${v.map(() => '?').join(',')}) ORDER BY ultima_msg DESC`, v);
+    return new Set((r || []).filter(x => numeroSoDaEquipe(x.biz_phone_id, waNumeroPadrao())).map(x => x.phone));
+}
+async function conversaSoDaEquipe(phone) {
+    try {
+        const v = phoneVariants(waSoDigitos(phone)).map(waSoDigitos);
+        await waNumerosTabelas();
+        // Com e sem o 9º dígito: vale a linha mais recente.
+        const r = await queryD1(`SELECT biz_phone_id FROM wa_conversa_numero WHERE phone IN (${v.map(() => '?').join(',')}) ORDER BY ultima_msg DESC LIMIT 1`, v);
+        return numeroSoDaEquipe(r && r[0] && r[0].biz_phone_id, waNumeroPadrao());
+    } catch (e) { console.error('conversaSoDaEquipe:', e.message); return false; }
 }
 
 // Número que já estava no CRM (META_WA_PHONE_ID) entra na tabela na 1ª vez.
@@ -4443,6 +4463,7 @@ async function sendTypingIndicator(incomingWamid) {
 // IA ainda ligada nesse lead? (atendente pode ter assumido no meio do ritmo)
 async function aiStillOnForPhone(phone) {
     try {
+        if (await conversaSoDaEquipe(phone)) return false;
         const v = phoneVariants(phone);
         const rows = await queryD1(`SELECT ai_enabled FROM leads WHERE telefone IN (${v.map(() => '?').join(',')}) LIMIT 1`, v);
         return !!(rows && rows[0] && Number(rows[0].ai_enabled) === 1);
@@ -4696,6 +4717,7 @@ async function rotinaPorMinutoViva() {
 }
 
 async function responderOuAgendarIa(leadId, phone, incomingWamid, triggerTs = null) {
+    if (await conversaSoDaEquipe(phone)) return;
     let espera = 0;
     try {
         const cfg = await getRitmoIaConfig();
@@ -4777,6 +4799,7 @@ async function handleWhatsappAiAutoReply(leadId, phone, incomingWamid, triggerTs
         const globalSetting = await queryD1("SELECT value FROM crm_settings WHERE key = 'whatsapp_ai_enabled'");
         const globalEnabled = globalSetting && globalSetting[0] ? globalSetting[0].value === '1' : true;
         if (!globalEnabled) return;
+        if (await conversaSoDaEquipe(phone)) return;
 
         const leadRows = await queryD1('SELECT ai_enabled, column_id FROM leads WHERE id = ?', [leadId]);
         const lead = leadRows && leadRows[0];
@@ -5044,6 +5067,7 @@ async function handleTemplateButtonClick(leadId, phone, clickWamid, clickTs, quo
 
     const globalSetting = await queryD1("SELECT value FROM crm_settings WHERE key = 'whatsapp_ai_enabled'");
     if (globalSetting && globalSetting[0] && globalSetting[0].value !== '1') return true;
+    if (await conversaSoDaEquipe(phone)) return true;
 
     await sendTypingIndicator(clickWamid);
     const text = await generateRetomadaText(phone, WHATSAPP_AI_RETOMADA_RULE);
@@ -6574,7 +6598,8 @@ async function aplicarPedidoExclusao(leadId, phone, texto) {
         [`${notaAtual}${notaAtual ? '\n' : ''}🗑️ Pediu exclusão dos dados (LGPD) em ${quando} — concluir até ${prazo} e avisar o paciente.`, leadId]);
     logLeadEvent(leadId, 'pedido_exclusao_dados', 'paciente', String(texto || '').slice(0, 120));
 
-    try { await sendWhatsappTextInternal(phone, RESPOSTA_PEDIDO_EXCLUSAO, 'sistema'); }
+    // No número da equipe quem confirma é a equipe (o aviso abaixo sai igual).
+    try { if (!(await conversaSoDaEquipe(phone))) await sendWhatsappTextInternal(phone, RESPOSTA_PEDIDO_EXCLUSAO, 'sistema'); }
     catch (e) { console.error('confirmação do pedido de exclusão não saiu:', e.message); }
 
     const nomeBruto = (rows?.[0]?.nome || '').replace(' [MKT]', '').trim();
@@ -9805,7 +9830,7 @@ async function notifyLeadReply(leadId, phone, texto) {
 
     // Mesma regra do handleWhatsappAiAutoReply: se a IA vai responder, ela é a
     // responsável e a equipe não precisa ser chamada.
-    if (Number(lead.ai_enabled) === 1 && ETAPAS_DA_IA.includes(lead.column_id)) {
+    if (Number(lead.ai_enabled) === 1 && ETAPAS_DA_IA.includes(lead.column_id) && !(await conversaSoDaEquipe(phone))) {
         const g = await queryD1("SELECT value FROM crm_settings WHERE key = 'whatsapp_ai_enabled'");
         const iaLigada = g && g[0] ? g[0].value === '1' : true;
         if (iaLigada) return;
@@ -11910,6 +11935,7 @@ app.post('/api/leads/:id/transfer', async (req, res) => {
 // e a IA nunca responde). Usado pelo "Ligar IA" de uma conversa e pelo de várias.
 async function devolverLeadParaIa(lead, actor) {
     const id = lead.id;
+    if (await conversaSoDaEquipe(lead.telefone)) return { targetCol: lead.column_id, warning: AVISO_SO_EQUIPE };
     const AI_COLS = ETAPAS_DA_IA;
     const LOCKED_COLS = ['col-ganho', 'col-perdido'];
     let warning = null;
@@ -14534,6 +14560,7 @@ async function flowFindTrigger(lead, phone, msgBody) {
 
 // Chamado pelo webhook. Retorna true se um fluxo assumiu a mensagem (a IA não responde).
 async function flowDispatchInbound(leadId, phone, msgBody) {
+    if (await conversaSoDaEquipe(phone)) return false;
     const variants = phoneVariants(phone);
     const ph = variants.map(() => '?').join(', ');
 
@@ -14712,6 +14739,8 @@ app.all('/api/flow-tick', async (req, res) => {
             "SELECT * FROM crm_flow_runs WHERE status IN ('sleeping','waiting_reply') AND next_wake_at IS NOT NULL AND next_wake_at <= ? ORDER BY next_wake_at ASC LIMIT 25", [now]);
         let processed = 0;
         for (const run of (due || [])) {
+            // A conversa foi pro número da equipe enquanto o fluxo esperava: encerra.
+            if (await conversaSoDaEquipe(run.phone)) { await queryD1("UPDATE crm_flow_runs SET status = 'done' WHERE id = ?", [run.id]); continue; }
             const fr = await queryD1('SELECT * FROM crm_flows WHERE id = ?', [run.flow_id]);
             if (!fr || !fr[0]) { await queryD1("UPDATE crm_flow_runs SET status = 'failed' WHERE id = ?", [run.id]); continue; }
             let graph; try { graph = JSON.parse(fr[0].graph_json || '{}'); } catch (e) { continue; }
@@ -15035,6 +15064,7 @@ async function aiAgendarRetorno(phone, args) {
 // Paciente reagiu com 👍 à nossa proposta de retorno (ver ia-retorno.js): programa
 // o retorno como se ela tivesse escrito "pode" e confirma a data pra ela.
 async function retornoPorReacao(leadId, phone, quotedId) {
+    if (await conversaSoDaEquipe(phone)) return;
     const g = await queryD1("SELECT value FROM crm_settings WHERE key = 'whatsapp_ai_enabled'");
     if (g && g[0] && g[0].value !== '1') return;
     const lr = await queryD1('SELECT nome, ai_enabled FROM leads WHERE id = ?', [leadId]);
@@ -15344,7 +15374,7 @@ async function followupCriarRascunho(run, lead, passoIdx, total, texto, midiaId 
 async function followupTick() {
     const cfg = await followupGetConfig();
     let opened = 0, processed = 0;
-    const dbg = { ativo: !!cfg.ativo, janela: 0, ja_terminado: 0, fora_das_colunas: 0, humano_desligado: 0, ja_tem_run: 0, ja_concluiu_antes: 0, mesma_ancora: 0, flow_esperando: 0 };
+    const dbg = { ativo: !!cfg.ativo, janela: 0, ja_terminado: 0, fora_das_colunas: 0, humano_desligado: 0, numero_da_equipe: 0, ja_tem_run: 0, ja_concluiu_antes: 0, mesma_ancora: 0, flow_esperando: 0 };
     // 'col-ganho' (lead fechado) e 'col-agendado' (já marcou horário) sempre param; o resto é escolha do admin.
     const termCols = (cfg.parar_em_colunas || []).concat(['col-ganho', 'col-agendado']);
 
@@ -15419,6 +15449,7 @@ async function followupTick() {
                 ? await queryD1(`SELECT DISTINCT phone FROM crm_flow_runs WHERE status = 'waiting_reply' AND phone IN (${phPh})`, allPhones)
                 : [];
             const flowWaitingPhones = new Set(flowRows.map(r => r.phone));
+            const daEquipe = await telefonesSoDaEquipe(allPhones);
 
             // 3) última mensagem recebida por telefone
             const lastInRows = allPhones.length
@@ -15436,6 +15467,7 @@ async function followupTick() {
 
                     const vph = phonesByLead.get(lead.id) || [];
                     if (vph.some(p => flowWaitingPhones.has(p))) { dbg.flow_esperando++; continue; }
+                    if (vph.some(p => daEquipe.has(waSoDigitos(p)))) { dbg.numero_da_equipe++; continue; }
 
                     let lastInTs = null;
                     for (const p of vph) {
@@ -15482,6 +15514,9 @@ async function followupTick() {
             if (inAfter && inAfter[0]) { await queryD1("UPDATE crm_followup_runs SET status = 'respondido', updated_at = CURRENT_TIMESTAMP WHERE id = ?", [run.id]); processed++; continue; }
             if (Number(lead.campaign_opt_out) === 1) { await queryD1("UPDATE crm_followup_runs SET status = 'opt_out', updated_at = CURRENT_TIMESTAMP WHERE id = ?", [run.id]); processed++; continue; }
             if (termCols.includes(lead.column_id) || (run.origem === 'global' && !cfg.ativo)) { await queryD1("UPDATE crm_followup_runs SET status = 'parado', updated_at = CURRENT_TIMESTAMP WHERE id = ?", [run.id]); processed++; continue; }
+
+            // Conversa no número da equipe: só segue o follow-up que alguém iniciou à mão.
+            if (run.origem === 'global' && await conversaSoDaEquipe(run.phone || lead.telefone)) { await queryD1("UPDATE crm_followup_runs SET status = 'parado', updated_at = CURRENT_TIMESTAMP WHERE id = ?", [run.id]); processed++; continue; }
 
             const steps = Array.isArray(cfg.steps) ? cfg.steps : [];
             if (run.step_idx >= steps.length) {
